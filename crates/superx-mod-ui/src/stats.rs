@@ -2884,43 +2884,25 @@ fn note_bright_line(code: &mut CodeAgg, path: &str) {
     }
 }
 
-/// One in-engine `count() GROUP ALL` over a table.
-async fn count_rows(kernel: &Kernel, query: &'static str) -> Result<i64> {
-    let rows: Vec<Value> =
-        crate::answered("row count", || async move { Ok(kernel.db().query(query).await?.take(0)?) }).await?;
-    Ok(rows.first().and_then(|r| obj(r).map(|o| get_int(o, "c"))).unwrap_or(0))
-}
-
-/// Output tokens, one count per reply (#409), over every row or over the
-/// rows emitted after `since` on the agent's clock.
+/// Output tokens, one count per reply (#409), over the rows emitted after
+/// `since` on the agent's clock.
 ///
 /// A reply's rows share a key — Claude Code's `message.id`, Gemini's
 /// record `id` — and each carries the reply's whole usage, so the engine
 /// takes one value per key before it sums. Summing the rows counted a
 /// Claude reply two to four times over. A row with neither key is its
 /// own reply.
-async fn reply_output_tokens(
-    kernel: &Kernel,
-    since: Option<chrono::DateTime<chrono::Utc>>,
-) -> Result<i64> {
-    let window = if since.is_some() {
-        "AND valid_from > $cut AND (emitted_at ?? valid_from) > $cut"
-    } else {
-        ""
-    };
+async fn reply_output_tokens(kernel: &Kernel, since: chrono::DateTime<chrono::Utc>) -> Result<i64> {
     let query = format!(
         "SELECT math::sum(o) AS c FROM (\
              SELECT {REPLY_KEY_SQL} AS k, math::max({OUT_TOKENS_SQL}) AS o FROM message \
-             WHERE (raw.message.usage != NONE OR raw.tokens != NONE) {window} \
+             WHERE (raw.message.usage != NONE OR raw.tokens != NONE) \
+             AND valid_from > $cut AND (emitted_at ?? valid_from) > $cut \
              GROUP BY k\
          ) GROUP ALL"
     );
     let rows: Vec<Value> = crate::answered("reply output tokens", || async {
-        let mut q = kernel.db().query(query.as_str());
-        if let Some(cut) = since {
-            q = q.bind(("cut", cut));
-        }
-        Ok(q.await?.take(0)?)
+        Ok(kernel.db().query(query.as_str()).bind(("cut", since)).await?.take(0)?)
     })
     .await?;
     Ok(rows.first().and_then(|r| obj(r).map(|o| get_int(o, "c"))).unwrap_or(0))
@@ -2981,11 +2963,56 @@ pub async fn stats_for_range_capped(
     row_cap: u32,
     clock: chrono::FixedOffset,
 ) -> Result<StatsSummary> {
-    // ── cheap in-engine totals ──────────────────────────────────────
-    let events_total =
-        count_rows(kernel, "SELECT count() AS c FROM telemetry_stream GROUP ALL").await?;
-    let messages_total = count_rows(kernel, "SELECT count() AS c FROM message GROUP ALL").await?;
-    let output_tokens_total = reply_output_tokens(kernel, None).await?;
+    let mut tally = crate::tally::Tally::default();
+    tally.refresh(kernel).await?;
+    stats_with(kernel, Totals::of(tally.history()), window, range, row_cap, clock).await
+}
+
+/// All of history's counts, which every range shows beside its own.
+#[derive(Clone, Copy, Debug)]
+pub struct Totals {
+    /// Every event row.
+    pub events: i64,
+    /// Every message row.
+    pub messages: i64,
+    /// Every reply's output tokens, a reply counted once.
+    pub output_tokens: i64,
+}
+
+impl Totals {
+    /// The counts as `history` holds them.
+    #[must_use]
+    pub fn of(history: &crate::history::History) -> Self {
+        Self { events: history.events(), messages: history.messages(), output_tokens: history.output_tokens() }
+    }
+}
+
+/// The aggregation over `range` on the viewer's `clock`, beside `totals`:
+/// all of history's counts as the sessions tally holds them (#587). Each
+/// was a pass over a whole table, made again by every range at every poll.
+///
+/// # Errors
+///
+/// [`superx_kernel::KernelError::Db`] for engine errors.
+pub async fn stats_for_range_beside(
+    kernel: &Kernel,
+    totals: Totals,
+    window: u32,
+    range: &str,
+    clock: chrono::FixedOffset,
+) -> Result<StatsSummary> {
+    stats_with(kernel, totals, window, range, RANGE_ROW_CAP, clock).await
+}
+
+async fn stats_with(
+    kernel: &Kernel,
+    totals: Totals,
+    window: u32,
+    range: &str,
+    row_cap: u32,
+    clock: chrono::FixedOffset,
+) -> Result<StatsSummary> {
+    let Totals { events: events_total, messages: messages_total, output_tokens: output_tokens_total } = totals;
 
     // Active sessions: distinct sessions with a message inside the
     // activity threshold (parameter on the ui entity; default matches
@@ -4732,7 +4759,7 @@ pub async fn stats_for_range_capped(
         .await?;
         rows.first().and_then(|r| obj(r).map(|o| get_int(o, "c"))).unwrap_or(0)
     };
-    let tokens_last_hour = reply_output_tokens(kernel, Some(hour_ago)).await?;
+    let tokens_last_hour = reply_output_tokens(kernel, hour_ago).await?;
     // Clock coverage: which of the last 24 CLOCK hours — this one and the
     // 23 before it, the buckets the strip draws — saw any activity. A cut
     // 24 hours back reached into a 25th bucket, so the tile could read

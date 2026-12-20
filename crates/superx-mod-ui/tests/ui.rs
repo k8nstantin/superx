@@ -5866,3 +5866,97 @@ async fn the_sessions_tally_looks_back_from_before_the_late_commit_window() {
     assert_eq!(tally.lines(&ua), 3, "the late row counted");
     assert_eq!(tally.lines(&ua), kernel.session_message_count(a.clone()).await.expect("count"));
 }
+
+/// All of history's figures come from the tally the UI keeps (#587): read
+/// once and read again, they are the engine's own counts, a row counted
+/// once however often the tally reads, and a week day is the engine's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_kept_tally_holds_all_of_history_as_the_engine_counts_it() {
+    use chrono::{Datelike as _, TimeZone as _};
+    use superx_kernel::message::json_to_object;
+    use superx_kernel::types::Value;
+
+    let kernel = fresh_kernel().await;
+    let (agent, session) = seed_agent_and_session(&kernel, "claude_code", "src-history").await;
+    // A Sunday, 23:30 UTC: Monday 00:30 an hour east.
+    let sunday = chrono::Utc.with_ymd_and_hms(2026, 12, 6, 23, 30, 0).single().expect("a time");
+    let reply = |id: &str, out: i64| superx_kernel::NewMessage {
+        session: session.clone(),
+        agent: agent.clone(),
+        role: "assistant".to_string(),
+        content: String::new(),
+        raw: Some(json_to_object(&serde_json::json!({
+            "message": {"id": id, "model": "claude-fable-5", "usage": {"input_tokens": 4, "output_tokens": out}}
+        }))),
+        seq: None,
+        emitted_at: Some(sunday),
+    };
+    let event = "CREATE telemetry_stream SET lifecycle_event = 'module_failed', payload = { name: 'ui' }, valid_from = time::now()";
+    // One reply in two lines, its usage on both; then an event.
+    kernel.log_message(reply("msg_a", 3)).await.expect("line");
+    kernel.log_message(reply("msg_a", 11)).await.expect("line");
+    kernel.db().query(event).await.expect("event").check().expect("ok");
+
+    let mut tally = superx_mod_ui::tally::Tally::default();
+    tally.refresh(&kernel).await.expect("first read");
+    tally.refresh(&kernel).await.expect("read again, nothing new");
+    kernel.log_message(reply("msg_b", 5)).await.expect("line");
+    tally.refresh(&kernel).await.expect("the new row");
+
+    let count = |table: &'static str| {
+        let kernel = kernel.clone();
+        async move {
+            let rows: Vec<Value> = kernel
+                .db()
+                .query(format!("SELECT count() AS c FROM {table} GROUP ALL"))
+                .await
+                .expect("count")
+                .take(0)
+                .expect("rows");
+            match rows.first() {
+                Some(Value::Object(o)) => match o.get("c") {
+                    Some(Value::Number(n)) => n.to_int().unwrap_or(0),
+                    _ => 0,
+                },
+                _ => 0,
+            }
+        }
+    };
+    let totals = superx_mod_ui::stats::Totals::of(tally.history());
+    assert_eq!(totals.messages, 3);
+    assert_eq!(totals.messages, count("message").await, "every message row, once");
+    assert_eq!(totals.events, count("telemetry_stream").await, "every event row, once");
+    assert_eq!(totals.output_tokens, 16, "a reply's largest, once: 11 + 5");
+
+    let utc = superx_mod_ui::insights::insights_from(
+        &kernel,
+        superx_mod_ui::insights::fold(tally.history(), chrono::Offset::fix(&chrono::Utc)),
+    )
+    .await
+    .expect("insights");
+    assert_eq!(utc.tokens.output, 16);
+    assert_eq!(utc.events_per_day.iter().map(|d| (d.t.as_str(), d.value)).collect::<Vec<_>>(), [("2026-12-06", 2)]);
+    assert_eq!(utc.event_kinds.iter().find(|k| k.name == "module_failed").map(|k| k.value), Some(1));
+    assert_eq!(utc.events_last_hour, 1);
+    assert_eq!(utc.module_health.iter().find(|m| m.name == "ui").map(|m| m.failures_total), Some(1));
+    let table = |name: &str| utc.tables.iter().find(|t| t.name == name).map(|t| t.rows);
+    assert_eq!(table("message"), Some(3));
+
+    // The week day is the engine's: what `time::wday` says of the same instant.
+    let wday: Option<i64> = kernel
+        .db()
+        .query("RETURN time::wday($at)")
+        .bind(("at", sunday))
+        .await
+        .expect("wday")
+        .take(0)
+        .expect("a number");
+    assert_eq!(sunday.weekday(), chrono::Weekday::Sun);
+    assert_eq!(utc.hour_weekday.iter().map(|c| (c.hour, Some(c.weekday), c.value)).collect::<Vec<_>>(), [(23, wday, 2)]);
+
+    // An hour east the same replies fall on Monday.
+    let east = superx_mod_ui::insights::fold(tally.history(), chrono::FixedOffset::east_opt(3600).expect("an offset"));
+    let east = superx_mod_ui::insights::insights_from(&kernel, east).await.expect("insights");
+    assert_eq!(east.events_per_day.iter().map(|d| (d.t.as_str(), d.value)).collect::<Vec<_>>(), [("2026-12-07", 2)]);
+    assert_eq!(east.hour_weekday.iter().map(|c| (c.hour, c.weekday, c.value)).collect::<Vec<_>>(), [(0, 1, 2)]);
+}

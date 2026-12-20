@@ -44,9 +44,10 @@ use crate::thrown::{key_of, obj, str_of, time_of};
 /// Rows read at once from one table.
 const PAGE: i64 = 5_000; // skill-allow: §9-const — read-path bound, not a policy tunable
 
-/// What each action event gives the tally: who emitted it, for which
-/// session, and when it was captured.
-const EVENT_FIELDS: &str = "id, valid_from, agent, subject, payload.session AS src";
+/// What each event gives the tally: who emitted it, for which session, when
+/// it was captured, and its kind and name, which all of history counts by.
+const EVENT_FIELDS: &str =
+    "id, valid_from, agent, subject, payload.session AS src, lifecycle_event AS kind, payload.name AS name";
 
 /// Who emitted an action event, its subject and its source key.
 type Emitted = (Option<String>, Option<String>, Option<String>);
@@ -57,6 +58,8 @@ pub struct Tally {
     messages: Cursor,
     events: Cursor,
     figures: Figures,
+    /// All of history's figures, folded from the same rows (#587).
+    history: crate::history::History,
 }
 
 /// Where a table's next read starts: the ids read within the late-commit
@@ -65,6 +68,11 @@ pub struct Tally {
 #[derive(Debug, Default)]
 struct Cursor {
     recent: BTreeMap<Uuid, DateTime<Utc>>,
+    /// The rows read whose id is no UUID. The kernel mints a UUIDv7 for
+    /// every row, so these are rows something else wrote: they have no
+    /// place in the order of ids, and are met only while no UUID is held,
+    /// when a read starts at the table's first row.
+    other: HashSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -98,18 +106,29 @@ impl Tally {
     /// the rows read before it are kept, and the next read goes on from them.
     pub async fn refresh(&mut self, kernel: &Kernel) -> Result<()> {
         let fields = format!(
-            "id, session, valid_from, emitted_at, {key} AS k, raw.message.usage AS cu, raw.tokens AS gu, \
+            "id, session, agent, valid_from, emitted_at, {key} AS k, raw.message.usage AS cu, raw.tokens AS gu, \
              (raw.message.model ?? raw.model) AS model, raw.effort AS effort",
             key = crate::stats::REPLY_KEY_SQL,
         );
-        let figures = &mut self.figures;
-        read(kernel, "message", &fields, &mut self.messages, |o| figures.message(o)).await?;
+        let (figures, history) = (&mut self.figures, &mut self.history);
+        read(kernel, "message", &fields, &mut self.messages, |o| {
+            figures.message(o);
+            history.message(o);
+        })
+        .await?;
         read(kernel, "telemetry_stream", EVENT_FIELDS, &mut self.events, |o| {
             let key = (record_key(o.get("agent")), record_key(o.get("subject")), str_of(o, "src").map(str::to_string));
             *figures.emitted.entry(key).or_default() += 1;
+            history.event(o);
         })
         .await?;
         Ok(())
+    }
+
+    /// All of history's figures, as of the newest read.
+    #[must_use]
+    pub fn history(&self) -> &crate::history::History {
+        &self.history
     }
 
     /// A session's message rows.
@@ -232,7 +251,12 @@ async fn read<F: FnMut(&Object)>(kernel: &Kernel, table: &str, fields: &str, cur
         let rows = page(kernel, table, fields, from, again).await?;
         again = false;
         for o in rows.iter().filter_map(obj) {
-            let Some(id) = uuid_of(o.get("id")) else { continue };
+            let Some(id) = uuid_of(o.get("id")) else {
+                if record_key(o.get("id")).is_some_and(|id| cursor.other.insert(id)) {
+                    take(o);
+                }
+                continue;
+            };
             if cursor.recent.contains_key(&id) {
                 continue;
             }
@@ -251,10 +275,14 @@ async fn read<F: FnMut(&Object)>(kernel: &Kernel, table: &str, fields: &str, cur
 }
 
 /// Up to [`PAGE`] rows of `table` from `from` (`again`: that id too), in id
-/// order.
+/// order; with no `from`, from the table's first row, whatever its id is.
 async fn page(kernel: &Kernel, table: &str, fields: &str, from: Option<Uuid>, again: bool) -> Result<Vec<Value>> {
-    let range = if again || from.is_none() { "$from.." } else { "$from>.." };
-    let sql = format!("SELECT {fields} FROM type::record('{table}', {range}) LIMIT $limit");
+    let rows = match (from, again) {
+        (None, _) => table.to_string(),
+        (Some(_), true) => format!("type::record('{table}', $from..)"),
+        (Some(_), false) => format!("type::record('{table}', $from>..)"),
+    };
+    let sql = format!("SELECT {fields} FROM {rows} LIMIT $limit");
     let from = from.unwrap_or_else(Uuid::nil);
     crate::answered("sessions tally", || async {
         Ok(kernel.db().query(sql.as_str()).bind(("from", from)).bind(("limit", PAGE)).await?.take(0)?)
@@ -295,7 +323,8 @@ mod tests {
         let mut ids = [Uuid::new_v7(), Uuid::new_v7(), Uuid::new_v7(), Uuid::new_v7()];
         ids.sort();
         let [oldest, before, inside, newest] = ids;
-        let mut cursor = Cursor { recent: BTreeMap::from([(oldest, ago(90)), (before, ago(30)), (inside, ago(5)), (newest, ago(1))]) };
+        let recent = BTreeMap::from([(oldest, ago(90)), (before, ago(30)), (inside, ago(5)), (newest, ago(1))]);
+        let mut cursor = Cursor { recent, ..Cursor::default() };
         cursor.prune(began);
         assert_eq!(cursor.recent.keys().copied().collect::<Vec<_>>(), [before, inside, newest]);
         cursor.prune(began + TimeDelta::seconds(60));
