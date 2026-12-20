@@ -265,6 +265,46 @@ async fn bounded(
     }
 }
 
+/// The port HTTP leaves out of a request's Host.
+const HTTP_DEFAULT_PORT: u16 = 80; // skill-allow: §9-const — HTTP's own default port (RFC 9110), not a policy tunable
+
+/// Every request, before any route: answered only when it names this
+/// server, refused otherwise. The server holds the operator's prompts and
+/// transcripts, and a page from anywhere else could read them by pointing
+/// a name of its own at 127.0.0.1 (DNS rebinding); the browser sends that
+/// name as the request's Host. The recon module's rule, on the core UI.
+async fn only_its_own_name(
+    State(port): State<u16>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse as _;
+    let named = request
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|host| host.to_str().ok())
+        .or_else(|| request.uri().authority().map(axum::http::uri::Authority::as_str));
+    if named.is_some_and(|host| is_its_own(host, port)) {
+        next.run(request).await
+    } else {
+        (StatusCode::FORBIDDEN, format!("the SuperX UI answers only at http://127.0.0.1:{port}\n")).into_response()
+    }
+}
+
+/// Whether a request's Host names this server: `127.0.0.1` or `localhost`,
+/// at `port`, which HTTP leaves out when it is 80.
+#[must_use]
+pub fn is_its_own(host: &str, port: u16) -> bool {
+    let (name, named_port) = match host.rsplit_once(':') {
+        Some((name, p)) => match p.parse::<u16>() {
+            Ok(p) => (name, p),
+            Err(_) => return false,
+        },
+        None => (host, HTTP_DEFAULT_PORT),
+    };
+    named_port == port && (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
+}
+
 /// Bind and spawn the server, the live events' poller and the sessions
 /// tally's keeper, each reading over its own socket.
 pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
@@ -306,7 +346,9 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
         .route("/api/compare", get(api_compare))
         .route("/api/tasks", get(api_tasks))
         .fallback(get(static_assets))
-        .with_state(state);
+        .with_state(state)
+        // Outermost, so every route and the page itself are behind it.
+        .layer(axum::middleware::from_fn_with_state(port, only_its_own_name));
     let addr = format!("127.0.0.1:{port}");
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
@@ -1128,6 +1170,27 @@ impl<T: serde::Serialize> axum::response::IntoResponse for Response<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn its_own_name_is_the_loopback_address_or_localhost_at_its_port() {
+        for host in ["127.0.0.1:5150", "localhost:5150", "LOCALHOST:5150"] {
+            assert!(super::is_its_own(host, 5150), "{host}");
+        }
+        for host in [
+            "evil.example:5150",
+            "127.0.0.1.evil.example:5150",
+            "localhost.:5150",
+            "127.0.0.1:5151",
+            "127.0.0.1",
+            "[::1]:5150",
+            "0.0.0.0:5150",
+            "127.0.0.1:",
+            "",
+        ] {
+            assert!(!super::is_its_own(host, 5150), "{host}");
+        }
+        assert!(super::is_its_own("127.0.0.1", 80), "HTTP leaves out port 80");
+    }
 
     #[test]
     fn the_viewers_clock_is_what_the_browser_reports_else_utc() {
