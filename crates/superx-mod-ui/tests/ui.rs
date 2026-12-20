@@ -5898,6 +5898,7 @@ async fn the_kept_tally_holds_all_of_history_as_the_engine_counts_it() {
     kernel.db().query(event).await.expect("event").check().expect("ok");
 
     let mut tally = superx_mod_ui::tally::Tally::default();
+    assert!(tally.history().is_none(), "nothing read yet: no part of history is shown as the whole");
     tally.refresh(&kernel).await.expect("first read");
     tally.refresh(&kernel).await.expect("read again, nothing new");
     kernel.log_message(reply("msg_b", 5)).await.expect("line");
@@ -5922,7 +5923,8 @@ async fn the_kept_tally_holds_all_of_history_as_the_engine_counts_it() {
             }
         }
     };
-    let totals = superx_mod_ui::stats::Totals::of(tally.history());
+    let history = tally.history().expect("read to its end");
+    let totals = superx_mod_ui::stats::Totals::of(history);
     assert_eq!(totals.messages, 3);
     assert_eq!(totals.messages, count("message").await, "every message row, once");
     assert_eq!(totals.events, count("telemetry_stream").await, "every event row, once");
@@ -5930,7 +5932,7 @@ async fn the_kept_tally_holds_all_of_history_as_the_engine_counts_it() {
 
     let utc = superx_mod_ui::insights::insights_from(
         &kernel,
-        superx_mod_ui::insights::fold(tally.history(), chrono::Offset::fix(&chrono::Utc)),
+        superx_mod_ui::insights::fold(history, chrono::Offset::fix(&chrono::Utc)),
     )
     .await
     .expect("insights");
@@ -5955,7 +5957,7 @@ async fn the_kept_tally_holds_all_of_history_as_the_engine_counts_it() {
     assert_eq!(utc.hour_weekday.iter().map(|c| (c.hour, Some(c.weekday), c.value)).collect::<Vec<_>>(), [(23, wday, 2)]);
 
     // An hour east the same replies fall on Monday.
-    let east = superx_mod_ui::insights::fold(tally.history(), chrono::FixedOffset::east_opt(3600).expect("an offset"));
+    let east = superx_mod_ui::insights::fold(history, chrono::FixedOffset::east_opt(3600).expect("an offset"));
     let east = superx_mod_ui::insights::insights_from(&kernel, east).await.expect("insights");
     assert_eq!(east.events_per_day.iter().map(|d| (d.t.as_str(), d.value)).collect::<Vec<_>>(), [("2026-12-07", 2)]);
     assert_eq!(east.hour_weekday.iter().map(|c| (c.hour, c.weekday, c.value)).collect::<Vec<_>>(), [(0, 1, 2)]);

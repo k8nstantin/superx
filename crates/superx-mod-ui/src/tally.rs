@@ -60,6 +60,8 @@ pub struct Tally {
     figures: Figures,
     /// All of history's figures, folded from the same rows (#587).
     history: crate::history::History,
+    /// A read has reached the newest row of both tables.
+    whole: bool,
 }
 
 /// Where a table's next read starts: the ids read within the late-commit
@@ -122,13 +124,17 @@ impl Tally {
             history.event(o);
         })
         .await?;
+        self.whole = true;
         Ok(())
     }
 
-    /// All of history's figures, as of the newest read.
+    /// All of history's figures as of the newest read, once one has reached
+    /// the newest row of both tables: until then the tally holds part of
+    /// history, and part is not shown as the whole. After that a read that
+    /// fails leaves the figures as the read before it left them.
     #[must_use]
-    pub fn history(&self) -> &crate::history::History {
-        &self.history
+    pub fn history(&self) -> Option<&crate::history::History> {
+        self.whole.then_some(&self.history)
     }
 
     /// A session's message rows.

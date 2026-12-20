@@ -151,7 +151,12 @@ pub async fn insights_summary(kernel: &Kernel) -> Result<InsightsSummary> {
 pub async fn insights_summary_on(kernel: &Kernel, clock: chrono::FixedOffset) -> Result<InsightsSummary> {
     let mut tally = crate::tally::Tally::default();
     tally.refresh(kernel).await?;
-    insights_from(kernel, fold(tally.history(), clock)).await
+    insights_from(kernel, fold(whole(&tally)?, clock)).await
+}
+
+/// The history of a tally that has just read all of it.
+fn whole(tally: &crate::tally::Tally) -> Result<&crate::history::History> {
+    tally.history().ok_or_else(|| superx_kernel::KernelError::Module("history was not read to its end".to_string()))
 }
 
 /// What all of history folds to on one clock: every figure of the deep

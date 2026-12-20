@@ -2965,7 +2965,10 @@ pub async fn stats_for_range_capped(
 ) -> Result<StatsSummary> {
     let mut tally = crate::tally::Tally::default();
     tally.refresh(kernel).await?;
-    stats_with(kernel, Totals::of(tally.history()), window, range, row_cap, clock).await
+    let history = tally
+        .history()
+        .ok_or_else(|| superx_kernel::KernelError::Module("history was not read to its end".to_string()))?;
+    stats_with(kernel, Totals::of(history), window, range, row_cap, clock).await
 }
 
 /// All of history's counts, which every range shows beside its own.

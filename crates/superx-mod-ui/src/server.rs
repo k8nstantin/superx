@@ -82,12 +82,15 @@ impl AppState {
     }
 
     /// What `take` makes of all of history's figures (#587), as the tally
-    /// holds them; held only while `take` runs, never across a read.
+    /// holds them; held only while `take` runs, never across a read. Once
+    /// all of history has been read, a poll of the newest rows that fails
+    /// leaves them seconds old, and they are answered still.
     async fn history<T>(&self, take: impl FnOnce(&crate::history::History) -> T) -> std::result::Result<T, String> {
-        if let Some(why) = self.unread("all of history's figures are") {
-            return Err(why);
+        const WHAT: &str = "all of history's figures are";
+        match self.tally.lock().await.history() {
+            Some(history) => Ok(take(history)),
+            None => Err(self.unread(WHAT).unwrap_or_else(|| format!("{WHAT} being read"))),
         }
-        Ok(take(self.tally.lock().await.history()))
     }
 }
 
