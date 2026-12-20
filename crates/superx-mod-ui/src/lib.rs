@@ -25,6 +25,7 @@ pub mod compare;
 pub mod completeness;
 pub mod export;
 pub mod api;
+pub mod history;
 pub mod insights;
 pub mod landed;
 pub mod models;

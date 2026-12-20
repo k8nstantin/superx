@@ -2,10 +2,10 @@
 //! ever read: the four token counters, model names, the per-agent link
 //! on every message, the telemetry kind mix, module startup cost.
 //!
-//! Everything here aggregates IN THE ENGINE (`GROUP BY`, `math::sum`)
-//! rather than walking rows in Rust, so the cost does not grow with
-//! history the way [`crate::stats`]'s window walk does. Pure SELECT —
-//! readers never mutate the stream they observe.
+//! All of history is folded from [`crate::history::History`], which the
+//! sessions tally fills as it reads each row once (#587): aggregated in
+//! the engine, each figure was a pass over a whole table at every poll.
+//! Pure SELECT — readers never mutate the stream they observe.
 
 use std::collections::HashMap;
 
@@ -15,10 +15,6 @@ use superx_kernel::{Kernel, Result};
 use crate::api::{
     AgentSplit, HeatCell, InsightsSummary, ModuleHealth, NameCount, TimeCount, TokenTotals, TableStat,
 };
-use crate::stats::{OUT_TOKENS_SQL, REPLY_KEY_SQL};
-
-/// The "is capture alive?" window.
-const RECENT_SECS: i64 = 3600; // skill-allow: §9-const — display window for the capture-lag tile
 
 /// Newest module lifecycle events scanned for per-module health (#367).
 /// A working instance emits a few hundred a day; this covers days.
@@ -63,11 +59,6 @@ fn get_int(o: &Object, key: &str) -> i64 {
     }
 }
 
-/// Everything the Status page's deep panels need, in one pass.
-///
-/// # Errors
-///
-/// [`superx_kernel::KernelError::Db`] for engine errors.
 /// Rows sampled per table to measure an average row (#398).
 const SIZE_SAMPLE: usize = 64; // skill-allow: §9-const — read-path bound, not a policy tunable
 
@@ -79,7 +70,11 @@ const SIZE_SAMPLE: usize = 64; // skill-allow: §9-const — read-path bound, no
 /// and the average row is multiplied by the count. RocksDB compresses
 /// what it writes, so the on-disk figure will be smaller — this is
 /// what the rows weigh, which is the question a row count raises.
-async fn table_stats(kernel: &Kernel) -> Result<Vec<TableStat>> {
+///
+/// `counted` holds the rows of the tables already counted as they were
+/// read (#587): counting `message` and `telemetry_stream` again is a pass
+/// over each.
+async fn table_stats(kernel: &Kernel, counted: &HashMap<&'static str, i64>) -> Result<Vec<TableStat>> {
     // The table list comes from the engine, so a module's own tables
     // are counted without this knowing their names.
     let info: Vec<Value> =
@@ -97,15 +92,16 @@ async fn table_stats(kernel: &Kernel) -> Result<Vec<TableStat>> {
     for name in names {
         // The name comes from the engine's own catalogue, never from a
         // request, so it cannot carry anything but a table name.
-        let count: Vec<Value> = crate::answered("table rows", || async {
-            Ok(kernel.db().query(format!("SELECT count() AS c FROM {name} GROUP ALL")).await?.take(0)?)
-        })
-        .await?;
-        let rows = count
-            .first()
-            .and_then(obj)
-            .map(|o| get_int(o, "c"))
-            .unwrap_or(0);
+        let rows = match counted.get(name.as_str()) {
+            Some(rows) => *rows,
+            None => {
+                let count: Vec<Value> = crate::answered("table rows", || async {
+                    Ok(kernel.db().query(format!("SELECT count() AS c FROM {name} GROUP ALL")).await?.take(0)?)
+                })
+                .await?;
+                count.first().and_then(obj).map(|o| get_int(o, "c")).unwrap_or(0)
+            }
+        };
         if rows == 0 {
             out.push(TableStat { name, rows: 0, bytes_est: 0, avg_row_bytes: 0, sampled: 0 });
             continue;
@@ -135,112 +131,157 @@ async fn table_stats(kernel: &Kernel) -> Result<Vec<TableStat>> {
     Ok(out)
 }
 
+/// Everything the Status page's deep panels need, on the UTC clock.
+///
+/// # Errors
+///
+/// [`superx_kernel::KernelError::Db`] for engine errors.
 pub async fn insights_summary(kernel: &Kernel) -> Result<InsightsSummary> {
     insights_summary_on(kernel, chrono::Offset::fix(&chrono::Utc)).await
 }
 
 /// [`insights_summary`] with its days and hours on the viewer's `clock`
-/// (#415 review), as the Status page's own charts are.
+/// (#415 review), as the Status page's own charts are. Reads all of history
+/// for this one answer; the server answers from the tally it keeps, with
+/// [`fold`] and [`insights_from`].
 ///
 /// # Errors
 ///
 /// [`superx_kernel::KernelError::Db`] for engine errors.
 pub async fn insights_summary_on(kernel: &Kernel, clock: chrono::FixedOffset) -> Result<InsightsSummary> {
-    // ── one pass over the messages ──────────────────────────────────
-    // The calendar, the week's rhythm, the token totals, the models and the
-    // agents all count REPLIES (#409, #415 review), and each used to re-read
-    // the whole message table to fold them: six passes, ten of the fourteen
-    // seconds this took on a 37k-row replay, polled every minute — and as
-    // capture landed rows between them, two token totals of one page
-    // disagreed. One pass folds the rows into replies; the rest read that.
-    //
-    // A reply's lines share its key, its agent and its model, so folding on
-    // all three is folding on the key. Claude Code repeats a reply's usage
-    // on every line, and Gemini re-emits a record as it streams, so each
-    // counter keeps its reply's largest value. Gemini's `input` includes
-    // what it read from cache, and its `output` excludes its `thoughts` —
-    // both adjusted to read like Claude's. A row with no usage folds to
-    // zeros and still counts as a message.
-    //
-    // By the AGENT'S clock, not ours: `emitted_at` is the source's own
-    // timestamp, `valid_from` merely when capture first saw the row, and
-    // bucketing on the latter draws the ingest run (#239) — shifted by the
-    // viewer's offset from UTC, so the days and hours are the viewer's.
-    let shift = clock.local_minus_utc();
-    let at = if shift >= 0 { format!("(at + {shift}s)") } else { format!("(at - {}s)", -shift) };
-    let pass = format!(
-            "LET $r = (SELECT agent, (raw.message.model ?? raw.model) AS model, {REPLY_KEY_SQL} AS k,
-                    time::min(emitted_at ?? valid_from) AS at,
-                    math::max(raw.message.usage.input_tokens
-                        ?? ((raw.tokens.input ?? 0) - (raw.tokens.cached ?? 0))) AS input,
-                    math::max({OUT_TOKENS_SQL} ?? 0) AS output,
-                    math::max(raw.message.usage.cache_read_input_tokens ?? raw.tokens.cached ?? 0) AS cache_read,
-                    math::max(raw.message.usage.cache_creation_input_tokens ?? 0) AS cache_write
-                FROM message GROUP BY agent, model, k);
-             SELECT time::format({at}, '%Y-%m-%d') AS t, count() AS value FROM $r GROUP BY t ORDER BY t;
-             SELECT time::hour({at}) AS hour, time::wday({at}) AS weekday, count() AS value
-                FROM $r GROUP BY hour, weekday;
-             SELECT math::sum(input) AS input, math::sum(output) AS output,
-                    math::sum(cache_read) AS cache_read, math::sum(cache_write) AS cache_write
-                FROM $r GROUP ALL;
-             SELECT model, count() AS value FROM $r WHERE model != NONE GROUP BY model;
-             SELECT agent, count() AS messages, math::sum(output) AS output FROM $r GROUP BY agent;"
-    );
-    let mut res = crate::answered("insights pass", || async { Ok(kernel.db().query(pass.as_str()).await?) }).await?;
-    let days: Vec<Value> = res.take(1)?;
-    let cells: Vec<Value> = res.take(2)?;
-    let totals: Vec<Value> = res.take(3)?;
-    let by_model: Vec<Value> = res.take(4)?;
-    let by_agent: Vec<Value> = res.take(5)?;
+    let mut tally = crate::tally::Tally::default();
+    tally.refresh(kernel).await?;
+    insights_from(kernel, fold(whole(&tally)?, clock)).await
+}
 
-    // ── the work calendar ───────────────────────────────────────────
-    let events_per_day = days
-        .iter()
-        .filter_map(obj)
-        .filter_map(|o| {
-            Some(TimeCount {
-                t: get_str(o, "t")?.to_string(),
-                value: get_int(o, "value"),
-            })
-        })
-        .collect();
+/// The history of a tally that has just read all of it.
+fn whole(tally: &crate::tally::Tally) -> Result<&crate::history::History> {
+    tally.history().ok_or_else(|| superx_kernel::KernelError::Module("history was not read to its end".to_string()))
+}
 
-    // ── the week's rhythm: hour × weekday, same clock as above ──────
-    let hour_weekday = cells
-        .iter()
-        .filter_map(obj)
-        .map(|o| HeatCell {
-            hour: get_int(o, "hour"),
-            weekday: get_int(o, "weekday"),
-            value: get_int(o, "value"),
-        })
-        .collect();
+/// What all of history folds to on one clock: every figure of the deep
+/// panels that was a pass over a whole table (#587).
+#[derive(Debug)]
+pub struct Folded {
+    events_per_day: Vec<TimeCount>,
+    hour_weekday: Vec<HeatCell>,
+    tokens: TokenTotals,
+    models: Vec<NameCount>,
+    /// Each agent's replies and their output tokens, by the agent's uuid;
+    /// `None` for the replies no agent is named on.
+    agents: Vec<(Option<String>, i64, i64)>,
+    event_kinds: Vec<NameCount>,
+    /// How often each module ever failed.
+    failures_total: HashMap<String, i64>,
+    last_event_at: Option<chrono::DateTime<chrono::Utc>>,
+    events_last_hour: i64,
+    /// The rows of the tables the tally reads whole.
+    rows: HashMap<&'static str, i64>,
+}
 
-    // ── token economics ─────────────────────────────────────────────
-    let t = totals.first().and_then(obj);
-    let tokens = TokenTotals {
-        input: t.map_or(0, |o| get_int(o, "input")),
-        output: t.map_or(0, |o| get_int(o, "output")),
-        cache_read: t.map_or(0, |o| get_int(o, "cache_read")),
-        cache_write: t.map_or(0, |o| get_int(o, "cache_write")),
-    };
+/// Fold all of history onto the viewer's `clock`.
+///
+/// The calendar, the week's rhythm, the token totals, the models and the
+/// agents all count REPLIES (#409, #415 review). A reply's lines share its
+/// key, its agent and its model; Claude Code repeats a reply's usage on
+/// every line, and Gemini re-emits a record as it streams, so each counter
+/// keeps its reply's largest value. Gemini's `input` includes what it read
+/// from cache, and its `output` excludes its `thoughts` — both adjusted to
+/// read like Claude's. A row with no usage folds to zeros and still counts
+/// as a message.
+///
+/// By the AGENT'S clock, not ours: `emitted_at` is the source's own
+/// timestamp, `valid_from` merely when capture first saw the row, and
+/// bucketing on the latter draws the ingest run (#239) — shifted by the
+/// viewer's offset from UTC, so the days and hours are the viewer's.
+#[must_use]
+pub fn fold(history: &crate::history::History, clock: chrono::FixedOffset) -> Folded {
+    use chrono::{Datelike as _, Timelike as _};
+    let shift = chrono::Duration::seconds(i64::from(clock.local_minus_utc()));
+    let mut days: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    let mut cells: std::collections::BTreeMap<(i64, i64), i64> = std::collections::BTreeMap::new();
+    let mut tokens = TokenTotals { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+    let mut by_model: HashMap<&str, i64> = HashMap::new();
+    let mut by_agent: HashMap<Option<&str>, (i64, i64)> = HashMap::new();
+    for (agent, model, reply) in history.replies() {
+        let at = reply.at + shift;
+        *days.entry(at.format("%Y-%m-%d").to_string()).or_insert(0) += 1;
+        // The week's rhythm: Monday is 1, as the engine's `time::wday` is.
+        *cells.entry((i64::from(at.hour()), i64::from(at.weekday().number_from_monday()))).or_insert(0) += 1;
+        tokens.input += reply.input;
+        tokens.output += reply.output;
+        tokens.cache_read += reply.cache_read;
+        tokens.cache_write += reply.cache_write;
+        // Replies, not lines (#409): a model that thinks and calls tools in
+        // one reply writes more lines per reply, so counting lines tilted
+        // the split toward it. `<synthetic>` is the runtime's own marker,
+        // not a model (#367).
+        if let Some(model) = model.filter(|m| !m.starts_with('<')) {
+            *by_model.entry(model).or_insert(0) += 1;
+        }
+        // Replies, once each, as every "messages" on the page (#415
+        // review): counted in rows, Claude's three lines a reply
+        // out-weighed Gemini's one record in "who did the work".
+        let of = by_agent.entry(agent).or_insert((0, 0));
+        of.0 += 1;
+        of.1 += reply.output;
+    }
+    let mut models: Vec<NameCount> =
+        by_model.into_iter().map(|(name, value)| NameCount { name: name.to_string(), value }).collect();
+    models.sort_by(|a, b| b.value.cmp(&a.value).then(a.name.cmp(&b.name)));
 
-    // ── which models did the work ───────────────────────────────────
-    // Replies, not lines (#409): a model that thinks and calls tools in
-    // one reply writes more lines per reply, so counting lines tilted the
-    // split toward it. `<synthetic>` is the runtime's own marker, not a
-    // model (#367).
-    let mut models: Vec<NameCount> = by_model
-        .iter()
-        .filter_map(obj)
-        .filter_map(|o| {
-            Some(NameCount {
-                name: get_str(o, "model").filter(|m| !m.starts_with('<'))?.to_string(),
-                value: get_int(o, "value"),
-            })
-        })
-        .collect();
-    models.sort_by_key(|m| std::cmp::Reverse(m.value));
+    // What capture spends itself on, whether it is alive, how busy the last
+    // hour was and how often each module ever failed.
+    let mut kinds: HashMap<&str, i64> = HashMap::new();
+    let mut failures_total: HashMap<String, i64> = HashMap::new();
+    let mut last_event_at = None;
+    for (kind, name, k) in history.kinds() {
+        *kinds.entry(kind).or_insert(0) += k.count;
+        last_event_at = Some(last_event_at.map_or(k.newest, |t: chrono::DateTime<chrono::Utc>| t.max(k.newest)));
+        if is_failure(kind) {
+            if let Some(name) = name {
+                *failures_total.entry(name.to_string()).or_insert(0) += k.count;
+            }
+        }
+    }
+    let mut event_kinds: Vec<NameCount> =
+        kinds.into_iter().map(|(name, value)| NameCount { name: name.to_string(), value }).collect();
+    event_kinds.sort_by(|a, b| b.value.cmp(&a.value).then(a.name.cmp(&b.name)));
+    let cutoff = chrono::Utc::now() - chrono::Duration::seconds(crate::history::RECENT_SECS);
+
+    Folded {
+        events_per_day: days.into_iter().map(|(t, value)| TimeCount { t, value }).collect(),
+        hour_weekday: cells.into_iter().map(|((hour, weekday), value)| HeatCell { hour, weekday, value }).collect(),
+        tokens,
+        models,
+        agents: by_agent.into_iter().map(|(agent, (n, out))| (agent.map(str::to_string), n, out)).collect(),
+        event_kinds,
+        failures_total,
+        last_event_at,
+        events_last_hour: history.events_since(cutoff),
+        rows: HashMap::from([("message", history.messages()), ("telemetry_stream", history.events())]),
+    }
+}
+
+/// Everything the Status page's deep panels need: all of history as
+/// `folded` holds it, and the few bounded reads beside it.
+///
+/// # Errors
+///
+/// [`superx_kernel::KernelError::Db`] for engine errors.
+pub async fn insights_from(kernel: &Kernel, folded: Folded) -> Result<InsightsSummary> {
+    let Folded {
+        events_per_day,
+        hour_weekday,
+        tokens,
+        models,
+        agents,
+        event_kinds,
+        failures_total,
+        last_event_at: last_event_at_dt,
+        events_last_hour,
+        rows,
+    } = folded;
 
     // ── per agent: message.agent is indexed and, until now, unread ──
     let mut agent_name: HashMap<String, String> = HashMap::new();
@@ -251,68 +292,17 @@ pub async fn insights_summary_on(kernel: &Kernel, clock: chrono::FixedOffset) ->
         };
         agent_name.insert(superx_ops::record_uuid(&a.entity_id), name);
     }
-    let agent_of = |o: &Object| match o.get("agent") {
-        Some(Value::RecordId(r)) => superx_ops::record_uuid(r),
-        _ => String::new(),
-    };
-    // Replies, once each, as every "messages" on the page (#415 review):
-    // counted in rows, Claude's three lines a reply out-weighed Gemini's
-    // one record in "who did the work".
-    let mut per_agent: Vec<AgentSplit> = by_agent
-        .iter()
-        .filter_map(obj)
-        .map(|o| AgentSplit {
-            name: agent_name.get(&agent_of(o)).cloned().unwrap_or_else(|| "unattributed".into()),
-            messages: get_int(o, "messages"),
-            output_tokens: get_int(o, "output"),
+    let mut per_agent: Vec<AgentSplit> = agents
+        .into_iter()
+        .map(|(agent, messages, output_tokens)| AgentSplit {
+            name: agent.and_then(|a| agent_name.get(&a).cloned()).unwrap_or_else(|| "unattributed".into()),
+            messages,
+            output_tokens,
         })
         .collect();
-    per_agent.sort_by_key(|a| std::cmp::Reverse(a.messages));
+    per_agent.sort_by(|a, b| b.messages.cmp(&a.messages).then(a.name.cmp(&b.name)));
 
-    // ── the telemetry stream, in two passes (#415 review) ───────────
-    // Six queries each read the whole stream: 4.4 of the 9 seconds this
-    // took on a replay. One grouped pass says what capture spends itself
-    // on, whether it is alive, how busy the last hour was and how often each
-    // module ever failed; one bounded scan of module lifecycle events says
-    // how each module is and what it cost to start.
     let now = chrono::Utc::now();
-    let cutoff = now - chrono::Duration::seconds(RECENT_SECS);
-    let groups: Vec<Value> = crate::answered("telemetry groups", || async move {
-        Ok(kernel
-            .db()
-            .query(
-                // `count(cond)` counts the rows where `cond` holds.
-                "SELECT lifecycle_event AS kind, payload.name AS name, count() AS n,
-                        time::max(valid_from) AS newest, count(valid_from > $cutoff) AS recent
-                 FROM telemetry_stream GROUP BY kind, name",
-            )
-            .bind(("cutoff", cutoff))
-            .await?
-            .take(0)?)
-    })
-    .await?;
-    let mut kinds: HashMap<String, i64> = HashMap::new();
-    let mut failures_total: HashMap<String, i64> = HashMap::new();
-    let mut last_event_at_dt: Option<chrono::DateTime<chrono::Utc>> = None;
-    let mut events_last_hour = 0i64;
-    for g in groups.iter().filter_map(obj) {
-        let Some(kind) = get_str(g, "kind") else { continue };
-        let n = get_int(g, "n");
-        *kinds.entry(kind.to_string()).or_insert(0) += n;
-        events_last_hour += get_int(g, "recent");
-        if let Some(Value::Datetime(d)) = g.get("newest") {
-            last_event_at_dt = Some(last_event_at_dt.map_or(**d, |t| t.max(**d)));
-        }
-        if is_failure(kind) {
-            if let Some(name) = get_str(g, "name") {
-                *failures_total.entry(name.to_string()).or_insert(0) += n;
-            }
-        }
-    }
-
-    // ── what capture actually spends itself on ──────────────────────
-    let mut event_kinds: Vec<NameCount> = kinds.into_iter().map(|(name, value)| NameCount { name, value }).collect();
-    event_kinds.sort_by(|a, b| b.value.cmp(&a.value).then(a.name.cmp(&b.name)));
 
     // ── is capture alive? ───────────────────────────────────────────
     let last_event_secs = last_event_at_dt.map(|d| (now - d).num_seconds().max(0));
@@ -395,7 +385,7 @@ pub async fn insights_summary_on(kernel: &Kernel, clock: chrono::FixedOffset) ->
     let module_health = health;
 
     // What the substrate holds (#398).
-    let tables = table_stats(kernel).await?;
+    let tables = table_stats(kernel, &rows).await?;
     let db_rows_total = tables.iter().map(|t| t.rows).sum();
     let db_bytes_est = tables.iter().map(|t| t.bytes_est).sum();
 

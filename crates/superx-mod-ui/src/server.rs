@@ -65,6 +65,33 @@ impl AppState {
     fn remember(&self, key: &str, body: &str) {
         self.answers.remember(key, body);
     }
+
+    /// Why the tally cannot be answered from, if it cannot: until a read
+    /// has reached the newest row it holds part of history, and showing
+    /// part as the whole is worse than saying so.
+    fn unread(&self, what: &str) -> Option<String> {
+        match self.tally_read.lock().map(|went| went.clone()).unwrap_or_default() {
+            TallyRead::Read => None,
+            TallyRead::Reading => Some(format!(
+                "{what} being read for the first time since the UI started; they show once that read is done"
+            )),
+            TallyRead::Failed(e) => {
+                Some(format!("the newest rows could not be read: {e}; they are read again at every poll"))
+            }
+        }
+    }
+
+    /// What `take` makes of all of history's figures (#587), as the tally
+    /// holds them; held only while `take` runs, never across a read. Once
+    /// all of history has been read, a poll of the newest rows that fails
+    /// leaves them seconds old, and they are answered still.
+    async fn history<T>(&self, take: impl FnOnce(&crate::history::History) -> T) -> std::result::Result<T, String> {
+        const WHAT: &str = "all of history's figures are";
+        match self.tally.lock().await.history() {
+            Some(history) => Ok(take(history)),
+            None => Err(self.unread(WHAT).unwrap_or_else(|| format!("{WHAT} being read"))),
+        }
+    }
 }
 
 /// How the sessions tally's newest read went (#576).
@@ -640,17 +667,7 @@ async fn api_sessions(
     if let Some(body) = state.cached(&key, ttl) {
         return json_body(body);
     }
-    let unread = match state.tally_read.lock().map(|went| went.clone()).unwrap_or_default() {
-        TallyRead::Read => None,
-        TallyRead::Reading => Some(
-            "the sessions are being read for the first time since the UI started; the list shows them once that read is done"
-                .to_string(),
-        ),
-        TallyRead::Failed(e) => Some(format!(
-            "the sessions' newest rows could not be read: {e}; they are read again at every poll"
-        )),
-    };
-    if let Some(output) = unread {
+    if let Some(output) = state.unread("the sessions are") {
         return not_answered(StatusCode::SERVICE_UNAVAILABLE, &output);
     }
     let mut out = Vec::new();
@@ -932,9 +949,10 @@ async fn api_stats(
     let clock = viewer_clock(q.tz);
     let ttl = crate::resolved_cache_secs(kernel).await;
     let key = format!("stats:{range}:{window}:{}", clock.local_minus_utc());
-    let (kernel, walk) = (state.kernel.clone(), range.clone());
+    let (kernel, walk, history) = (state.kernel.clone(), range.clone(), state.clone());
     let work = async move {
-        let s = crate::stats::stats_for_range_on(&kernel, window, &walk, clock)
+        let totals = history.history(crate::stats::Totals::of).await?;
+        let s = crate::stats::stats_for_range_beside(&kernel, totals, window, &walk, clock)
             .await
             .map_err(|e| e.to_string())?;
         serde_json::to_string(&s).map_err(|e| e.to_string())
@@ -958,9 +976,10 @@ async fn api_insights(State(state): State<AppState>, Query(q): Query<ClockQuery>
     let clock = viewer_clock(q.tz);
     let ttl = crate::resolved_cache_secs(&state.live).await;
     let key = format!("insights:{}", clock.local_minus_utc());
-    let kernel = state.kernel.clone();
+    let (kernel, history) = (state.kernel.clone(), state.clone());
     let work = async move {
-        let s = crate::insights::insights_summary_on(&kernel, clock).await.map_err(|e| e.to_string())?;
+        let folded = history.history(|h| crate::insights::fold(h, clock)).await?;
+        let s = crate::insights::insights_from(&kernel, folded).await.map_err(|e| e.to_string())?;
         serde_json::to_string(&s).map_err(|e| e.to_string())
     };
     match state.answers.computed(&key, ttl, work).await {
