@@ -91,19 +91,70 @@ impl Line {
     }
 }
 
-const MESSAGES_AT: &str = "SELECT id, session, agent, raw, raw_text, emitted_at, valid_from \
+/// A page is scanned first, each row's id with the size of its text, and
+/// the lines are then read in batches bounded by that size (#585): 500
+/// conversation lines of one dense stretch held 119 MB of text, and one
+/// answer that large resets the database's connection.
+const MESSAGES_AT: &str = "SELECT id, string::len(raw_text ?? '') AS size \
      FROM type::record('message', $from..) LIMIT $limit";
-const MESSAGES_AFTER: &str = "SELECT id, session, agent, raw, raw_text, emitted_at, valid_from \
+const MESSAGES_AFTER: &str = "SELECT id, string::len(raw_text ?? '') AS size \
      FROM type::record('message', $from>..) LIMIT $limit";
-const SESSION_MESSAGES_AT: &str = "SELECT id, session, agent, raw, raw_text, emitted_at, valid_from \
+const SESSION_MESSAGES_AT: &str = "SELECT id, string::len(raw_text ?? '') AS size \
      FROM type::record('message', $from..) WHERE session = $sess LIMIT $limit";
-const SESSION_MESSAGES_AFTER: &str = "SELECT id, session, agent, raw, raw_text, emitted_at, valid_from \
+const SESSION_MESSAGES_AFTER: &str = "SELECT id, string::len(raw_text ?? '') AS size \
      FROM type::record('message', $from>..) WHERE session = $sess LIMIT $limit";
-const EVENTS_AT: &str = "SELECT id, lifecycle_event INSIDE $lines AS wanted \
+/// A line that has its text is read by its text; its parsed copy says the
+/// same again and is left in the database.
+const MESSAGE_TEXTS: &str = "SELECT id, session, agent, raw_text, emitted_at, valid_from FROM $ids";
+/// A line kept before the kernel wrote its text has its parsed copy alone.
+const MESSAGE_PARSED: &str = "SELECT id, session, agent, raw, emitted_at, valid_from FROM $ids";
+const EVENTS_AT: &str = "SELECT id, lifecycle_event INSIDE $lines AS wanted, \
+     string::len(payload.raw_text ?? '') AS size \
      FROM type::record('telemetry_stream', $from..) LIMIT $limit";
-const EVENTS_AFTER: &str = "SELECT id, lifecycle_event INSIDE $lines AS wanted \
+const EVENTS_AFTER: &str = "SELECT id, lifecycle_event INSIDE $lines AS wanted, \
+     string::len(payload.raw_text ?? '') AS size \
      FROM type::record('telemetry_stream', $from>..) LIMIT $limit";
 const EVENT_LINES: &str = "SELECT id, agent, lifecycle_event, valid_from, payload FROM $ids";
+
+/// The text one read may carry. A line larger than this is read alone.
+const READ_BYTES: u64 = 8 * 1024 * 1024; // skill-allow: §9-const — read-path bound, not a policy tunable
+
+/// What a line of unknown size counts for: one kept without its text.
+const UNSIZED_BYTES: u64 = READ_BYTES / 20; // skill-allow: §9-const — read-path bound, not a policy tunable
+
+/// The ids of one page, cut into reads of at most `budget` in all: each id
+/// comes with what it counts for, and one that counts for more is alone.
+fn batches(sized: Vec<(RecordId, u64)>, budget: u64) -> Vec<Vec<Value>> {
+    let mut out: Vec<Vec<Value>> = Vec::new();
+    let mut held = 0;
+    for (id, cost) in sized {
+        if out.is_empty() || held + cost > budget {
+            out.push(Vec::new());
+            held = 0;
+        }
+        held += cost;
+        if let Some(batch) = out.last_mut() {
+            batch.push(Value::RecordId(id));
+        }
+    }
+    out
+}
+
+/// The rows of `sql` for `ids`, read batch by batch.
+async fn read_batches(kernel: &Kernel, sql: &'static str, ids: Vec<(RecordId, u64)>) -> Result<Vec<Value>> {
+    let mut rows = Vec::new();
+    for batch in batches(ids, READ_BYTES) {
+        let found: Vec<Value> = kernel.db().query(sql).bind(("ids", batch)).await?.take(0)?;
+        rows.extend(found);
+    }
+    Ok(rows)
+}
+
+/// A scanned row's size, as the scan counted it.
+fn size_of(row: &Value) -> u64 {
+    crate::crawler::value::int(row, &["size"]).and_then(|n| u64::try_from(n).ok()).unwrap_or(0)
+}
+
 const MESSAGES_HELD: &str = "SELECT count() AS n FROM type::record('message', $first..=$last) GROUP ALL";
 const EVENTS_HELD: &str = "SELECT count() AS n FROM type::record('telemetry_stream', $first..=$last) \
      WHERE lifecycle_event INSIDE $lines GROUP ALL";
@@ -118,8 +169,8 @@ pub async fn messages(kernel: &Kernel, names: &mut Names, cursor: Cursor, limit:
         Cursor::At(u) => (MESSAGES_AT, u),
         Cursor::After(u) => (MESSAGES_AFTER, u),
     };
-    let rows: Vec<Value> = kernel.db().query(sql).bind(("from", from)).bind(("limit", limit)).await?.take(0)?;
-    message_page(kernel, names, &rows).await
+    let scan: Vec<Value> = kernel.db().query(sql).bind(("from", from)).bind(("limit", limit)).await?.take(0)?;
+    message_page(kernel, names, &scan).await
 }
 
 /// A page of one session's conversation lines, from `cursor` on: the lines
@@ -139,7 +190,7 @@ pub async fn session_messages(
         Cursor::At(u) => (SESSION_MESSAGES_AT, u),
         Cursor::After(u) => (SESSION_MESSAGES_AFTER, u),
     };
-    let rows: Vec<Value> = kernel
+    let scan: Vec<Value> = kernel
         .db()
         .query(sql)
         .bind(("from", from))
@@ -147,7 +198,7 @@ pub async fn session_messages(
         .bind(("limit", limit))
         .await?
         .take(0)?;
-    message_page(kernel, names, &rows).await
+    message_page(kernel, names, &scan).await
 }
 
 /// One page: the lines read, how many rows were scanned for them, and the
@@ -168,11 +219,24 @@ impl Page {
     }
 }
 
-async fn message_page(kernel: &Kernel, names: &mut Names, rows: &[Value]) -> Result<Page> {
-    let mut page = Page { scanned: rows.len(), ..Page::default() };
-    for r in rows {
+/// The page of a scan: every scanned id counted, and the lines read in
+/// batches bounded by size, in the order of their ids.
+async fn message_page(kernel: &Kernel, names: &mut Names, scan: &[Value]) -> Result<Page> {
+    let mut page = Page { scanned: scan.len(), ..Page::default() };
+    let (mut texts, mut parsed) = (Vec::new(), Vec::new());
+    for r in scan {
+        let Some(Value::RecordId(id)) = at(r, &["id"]) else { continue };
+        let Some(u) = record_uuid_of(id) else { continue };
+        page.scanned_id(u);
+        match size_of(r) {
+            0 => parsed.push((id.clone(), UNSIZED_BYTES)),
+            size => texts.push((id.clone(), size)),
+        }
+    }
+    let mut rows = read_batches(kernel, MESSAGE_TEXTS, texts).await?;
+    rows.extend(read_batches(kernel, MESSAGE_PARSED, parsed).await?);
+    for r in &rows {
         let Some(id) = at(r, &["id"]).and_then(record_uuid) else { continue };
-        page.scanned_id(id);
         let agent = match at(r, &["agent"]) {
             Some(Value::RecordId(a)) => names.agent(kernel, a).await?,
             _ => None,
@@ -194,6 +258,7 @@ async fn message_page(kernel: &Kernel, names: &mut Names, rows: &[Value]) -> Res
             .unwrap_or_else(|| uuid_time(id).unwrap_or_default());
         page.lines.push(Line { id, agent, session, at: line_time, body, kernel_kind: None });
     }
+    page.lines.sort_by_key(|l| l.id);
     Ok(page)
 }
 
@@ -224,13 +289,17 @@ pub async fn events(kernel: &Kernel, names: &mut Names, cursor: Cursor, limit: u
         let Some(u) = record_uuid_of(id) else { continue };
         page.scanned_id(u);
         if matches!(at(r, &["wanted"]), Some(Value::Bool(true))) {
-            wanted.push(Value::RecordId(id.clone()));
+            // A payload holds its line twice: the text, and its parsed copy.
+            wanted.push((id.clone(), match size_of(r) {
+                0 => UNSIZED_BYTES,
+                size => size.saturating_mul(2),
+            }));
         }
     }
     if wanted.is_empty() {
         return Ok(page);
     }
-    let found: Vec<Value> = kernel.db().query(EVENT_LINES).bind(("ids", wanted)).await?.take(0)?;
+    let found = read_batches(kernel, EVENT_LINES, wanted).await?;
     for r in &found {
         let Some(id) = at(r, &["id"]).and_then(record_uuid) else { continue };
         let agent = match at(r, &["agent"]) {
@@ -463,6 +532,26 @@ pub fn first_id() -> Uuid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A page's reads never carry more than the budget, a line larger than
+    /// it is read alone, and no id is dropped or reordered (#585).
+    #[test]
+    fn a_page_is_read_in_batches_bounded_by_size() {
+        let id = |n: i64| RecordId::new("message", n);
+        let sized = vec![(id(1), 3), (id(2), 3), (id(3), 5), (id(4), 40), (id(5), 1), (id(6), 9)];
+        let read = batches(sized, 10);
+        let ids = |batch: &[Value]| batch.to_vec();
+        assert_eq!(
+            read,
+            vec![
+                ids(&[Value::RecordId(id(1)), Value::RecordId(id(2))]),
+                ids(&[Value::RecordId(id(3))]),
+                ids(&[Value::RecordId(id(4))]),
+                ids(&[Value::RecordId(id(5)), Value::RecordId(id(6))]),
+            ]
+        );
+        assert!(batches(Vec::new(), 10).is_empty());
+    }
 
     #[test]
     fn a_line_id_says_when_it_was_captured_and_the_first_id_of_a_moment_is_before_every_other() {
