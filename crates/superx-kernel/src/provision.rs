@@ -110,6 +110,8 @@ pub fn is_already_exists(message: &str) -> bool {
 /// schema refusal.
 pub async fn upgrade_kernel_schema(
     endpoint: &str,
+    namespace: &str,
+    database: &str,
     root_password: &str,
     kernel_password: &str,
 ) -> Result<(usize, usize)> {
@@ -120,7 +122,7 @@ pub async fn upgrade_kernel_schema(
     })
     .await
     .map_err(|e| KernelError::Config(format!("root signin refused: {e}")))?;
-    db.use_ns("superx").use_db("kernel").await?;
+    db.use_ns(namespace).use_db(database).await?;
     let ddl = SCHEMA_DDL.replace("$SUPERX_KERNEL_PASSWORD", &escape_surql(kernel_password));
     let mut resp = db.query(ddl).await?;
     let errors = resp.take_errors();

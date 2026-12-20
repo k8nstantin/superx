@@ -170,7 +170,10 @@ impl AgentAdapter for ClaudeCodeAdapter {
         let mut changed = false;
         let mut sessions: BTreeMap<String, RecordId> = BTreeMap::new();
 
-        for file in &files {
+        // The error that ended the pass early, returned once the lines
+        // written before it are checkpointed.
+        let mut failed: Option<KernelError> = None;
+        'files: for file in &files {
             let key = file.to_string_lossy().to_string();
             let len = file.metadata().map(|m| m.len()).unwrap_or(0);
             let mut offset = offsets.get(&key).copied().unwrap_or(0);
@@ -180,20 +183,31 @@ impl AgentAdapter for ClaudeCodeAdapter {
             if len == offset {
                 continue;
             }
-            let (lines, consumed) = read_complete_lines(file, offset)?;
-            for line in lines {
-                self.capture_line(kernel, source, &mut sessions, file, &line)
-                    .await?;
+            let lines = match read_complete_lines(file, offset) {
+                Ok(lines) => lines,
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            };
+            for (line, end) in lines {
+                if let Err(e) = self.capture_line(kernel, source, &mut sessions, file, &line).await {
+                    failed = Some(e);
+                    break 'files;
+                }
                 events += 1;
-            }
-            if consumed > 0 {
-                offsets.insert(key, offset + consumed);
+                // Line by line: what is written is checkpointed even when a
+                // later line or file fails, so the retry never writes it again.
+                offsets.insert(key.clone(), offset + end);
                 changed = true;
             }
         }
 
         if changed {
             write_checkpoint(kernel, source, &offsets, events).await?;
+        }
+        if let Some(e) = failed {
+            return Err(e);
         }
         events += self.capture_files(kernel, source, &dir, &files).await?;
         Ok(events)
@@ -652,10 +666,10 @@ fn session_of_file(file: &Path) -> String {
     }
 }
 
-/// Read complete lines from `offset`, returning the lines and the
-/// byte count consumed (up to and including the last newline — a
-/// partial trailing line is left for the next poll).
-fn read_complete_lines(file: &Path, offset: u64) -> Result<(Vec<String>, u64)> {
+/// Read complete lines from `offset`: each line with the byte count
+/// consumed through its newline, so a pass can checkpoint after any of
+/// them (a partial trailing line is left for the next poll).
+fn read_complete_lines(file: &Path, offset: u64) -> Result<Vec<(String, u64)>> {
     let mut f = std::fs::File::open(file)
         .map_err(|e| KernelError::Module(format!("open {}: {e}", file.display())))?;
     f.seek(SeekFrom::Start(offset))
@@ -664,15 +678,16 @@ fn read_complete_lines(file: &Path, offset: u64) -> Result<(Vec<String>, u64)> {
     f.read_to_end(&mut buf)
         .map_err(|e| KernelError::Module(format!("read {}: {e}", file.display())))?;
 
-    let Some(last_newline) = buf.iter().rposition(|&b| b == b'\n') else {
-        return Ok((vec![], 0)); // no complete line yet
-    };
-    let complete = &buf[..=last_newline];
-    let lines = String::from_utf8_lossy(complete)
-        .lines()
-        .map(str::to_string)
-        .collect();
-    Ok((lines, (last_newline + 1) as u64))
+    // Cut at each newline, as `str::lines` cuts: the newline and a `\r`
+    // before it are not part of the line.
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (i, _) in buf.iter().enumerate().filter(|(_, b)| **b == b'\n') {
+        let text = String::from_utf8_lossy(&buf[start..i]);
+        lines.push((text.strip_suffix('\r').unwrap_or(&text).to_string(), (i + 1) as u64));
+        start = i + 1;
+    }
+    Ok(lines)
 }
 
 fn read_offsets(metadata: &Object) -> BTreeMap<String, u64> {

@@ -137,6 +137,10 @@ impl AgentAdapter for GeminiCliAdapter {
         // by file so non-header lines resolve their session.
         let mut file_sessions: BTreeMap<String, String> = BTreeMap::new();
 
+        // The error that ended the pass early, returned once the files
+        // read whole before it are checkpointed: the retry never writes
+        // their lines again.
+        let mut failed: Option<KernelError> = None;
         for file in &files {
             let key = file.to_string_lossy().to_string();
             let len = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -147,37 +151,66 @@ impl AgentAdapter for GeminiCliAdapter {
             if len == offset {
                 continue;
             }
-            let (lines, consumed) = read_complete_lines(file, offset)?;
-            if offset > 0 && !file_sessions.contains_key(&key) {
-                // This read starts past the header, the only line that
-                // names the session.
-                if let Some(session) = header_session(file)? {
-                    file_sessions.insert(key.clone(), session);
+            let read = self
+                .capture_file(kernel, source, &mut sessions, &mut file_sessions, file, offset)
+                .await;
+            match read {
+                Ok((written, consumed)) => {
+                    events += written;
+                    if consumed > 0 {
+                        offsets.insert(key, offset + consumed);
+                        changed = true;
+                    }
                 }
-            }
-
-            for (json, text, superseded) in parse_read(&lines) {
-                events += if superseded {
-                    self.capture_superseded(kernel, source, &file_sessions, file, &json, text).await?
-                } else {
-                    self.capture_record(kernel, source, &mut sessions, &mut file_sessions, file, &json, text)
-                        .await?
-                };
-            }
-            if consumed > 0 {
-                offsets.insert(key, offset + consumed);
-                changed = true;
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
             }
         }
 
         if changed {
             write_checkpoint(kernel, source, &offsets, events).await?;
         }
-        Ok(events)
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(events),
+        }
     }
 }
 
 impl GeminiCliAdapter {
+    /// One file's complete lines from `offset`: the events written and
+    /// the bytes consumed.
+    async fn capture_file(
+        &self,
+        kernel: &Kernel,
+        source: &SourceRef,
+        sessions: &mut BTreeMap<String, RecordId>,
+        file_sessions: &mut BTreeMap<String, String>,
+        file: &Path,
+        offset: u64,
+    ) -> Result<(u64, u64)> {
+        let key = file.to_string_lossy().to_string();
+        let (lines, consumed) = read_complete_lines(file, offset)?;
+        if offset > 0 && !file_sessions.contains_key(&key) {
+            // This read starts past the header, the only line that
+            // names the session.
+            if let Some(session) = header_session(file)? {
+                file_sessions.insert(key, session);
+            }
+        }
+        let mut events = 0;
+        for (json, text, superseded) in parse_read(&lines) {
+            events += if superseded {
+                self.capture_superseded(kernel, source, file_sessions, file, &json, text).await?
+            } else {
+                self.capture_record(kernel, source, sessions, file_sessions, file, &json, text).await?
+            };
+        }
+        Ok((events, consumed))
+    }
+
     async fn root(&self, kernel: &Kernel) -> Result<Option<PathBuf>> {
         if let Some(entity) = kernel
             .find_module_by_name(NodeKind::Adapter, ADAPTER_NAME)

@@ -551,3 +551,38 @@ async fn subagent_transcripts_are_captured_into_their_session() -> Result<(), Bo
     assert_eq!(payload.get("session"), Some(&Value::String("sess-1".into())), "attributed by its session folder");
     Ok(())
 }
+
+/// A file the pass cannot read fails the pass, and the lines written
+/// before it are checkpointed all the same: the retry, two seconds later
+/// and for as long as the file stays unreadable, never writes them again.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_that_fails_midway_never_writes_its_lines_again() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let kernel = common::fresh_seeded_kernel().await?;
+    let tmp = tempfile::tempdir()?;
+    arrange(&kernel, tmp.path()).await?;
+    // Read after `sess-1.jsonl`: files are read in the order of their names.
+    let unreadable = tmp.path().join("projects").join("-tmp-proj").join("sess-2.jsonl");
+    fs::write(&unreadable, FIXTURE_LINES.replace("sess-1", "sess-2"))?;
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000))?;
+
+    let sources = cc_sources(&kernel).await?;
+    let session = || kernel.find_entity_by_name("node_session", "attr_session_descriptor", "claude_code/sess-1");
+    for tick in 1..=3 {
+        let report = capture_tick(&kernel, &sources, None).await?;
+        assert_eq!(report.errors.len(), 1, "tick {tick}: the unreadable file fails the pass: {:?}", report.errors);
+        let session = session().await?.expect("the readable file's session");
+        assert_eq!(kernel.session_messages(session, 50).await?.len(), 3, "tick {tick}: its three messages, once");
+    }
+
+    // Readable again: its lines are captured, the first file's still once.
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600))?;
+    let report = capture_tick(&kernel, &sources, None).await?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.total(), 5, "the second file's five lines, and nothing of the first");
+    let session = session().await?.expect("the first file's session");
+    assert_eq!(kernel.session_messages(session, 50).await?.len(), 3);
+    Ok(())
+}
