@@ -259,6 +259,25 @@ pub fn line_to_object(v: &serde_json::Value) -> Object {
     object_of(line_value_from_json(v))
 }
 
+/// A captured line's parsed copy, or `None` when the line nests deeper
+/// than `max_depth`: the engine stopped answering on a line nested 21
+/// deep (#583), so such a line is kept as its text alone.
+#[must_use]
+pub fn parsed_copy(v: &serde_json::Value, max_depth: usize) -> Option<Object> {
+    (nesting_depth(v) <= max_depth).then(|| line_to_object(v))
+}
+
+/// How deep a line nests: a scalar is 0, an object or array is one more
+/// than its deepest member.
+#[must_use]
+pub fn nesting_depth(v: &serde_json::Value) -> usize {
+    match v {
+        serde_json::Value::Object(o) => 1 + o.values().map(nesting_depth).max().unwrap_or(0),
+        serde_json::Value::Array(a) => 1 + a.iter().map(nesting_depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
 fn object_of(value: Value) -> Object {
     match value {
         Value::Object(o) => o,

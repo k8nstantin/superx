@@ -45,7 +45,7 @@ use surrealdb::types::{Object, RecordId, Value};
 
 use crate::capture::{AgentAdapter, DiscoveredSource, SourceRef, ADAPTERS};
 use crate::error::{KernelError, Result};
-use crate::message::{line_to_object, NewMessage};
+use crate::message::{nesting_depth, parsed_copy, NewMessage};
 use crate::registry::{KernelModule, KernelModuleDescriptor, NodeKind, KERNEL_MODULES};
 use crate::substrate::Kernel;
 
@@ -60,6 +60,14 @@ pub const AGENT_NAME: &str = "claude_code";
 /// runs under another `CLAUDE_CONFIG_DIR`. Tests inject fixture dirs
 /// through this — no env hacks.
 pub const PROJECTS_ROOT_PARAM: &str = "attr_claude_code_projects_root";
+
+/// Parameter (on this adapter's registry entity): the deepest nesting a
+/// line may have and still get a parsed copy beside its text.
+pub const PARSED_DEPTH_PARAM: &str = "attr_claude_code_parsed_depth_max";
+
+/// The deepest nesting capture is known to have written (280 lines at 13
+/// to 15 between 2026-10-28 and 2026-11-23); it stopped at 21 and at 23.
+const DEFAULT_PARSED_DEPTH_MAX: usize = 15; // skill-allow: §9-const — bootstrap fallback, param-overridable
 
 /// Cursor type uid for transcript read positions.
 pub const CURSOR_TYPE: &str = "claude_code_transcript";
@@ -173,6 +181,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
         // The error that ended the pass early, returned once the lines
         // written before it are checkpointed.
         let mut failed: Option<KernelError> = None;
+        let depth_max = self.parsed_depth_max(kernel).await?;
         'files: for file in &files {
             let key = file.to_string_lossy().to_string();
             let len = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -191,7 +200,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
                 }
             };
             for (line, end) in lines {
-                if let Err(e) = self.capture_line(kernel, source, &mut sessions, file, &line).await {
+                if let Err(e) = self.capture_line(kernel, source, &mut sessions, file, &line, depth_max).await {
                     failed = Some(e);
                     break 'files;
                 }
@@ -247,6 +256,21 @@ impl ClaudeCodeAdapter {
         Ok(vec![Path::new(&home).join(".claude").join("projects")])
     }
 
+    /// The deepest nesting that still gets a parsed copy: the parameter
+    /// if set, else the default.
+    async fn parsed_depth_max(&self, kernel: &Kernel) -> Result<usize> {
+        let Some(entity) = kernel.find_module_by_name(NodeKind::Adapter, ADAPTER_NAME).await? else {
+            return Ok(DEFAULT_PARSED_DEPTH_MAX);
+        };
+        match kernel.get_parameter(entity, PARSED_DEPTH_PARAM).await? {
+            Some(Value::Number(n)) => Ok(n
+                .to_int()
+                .and_then(|i| usize::try_from(i).ok())
+                .unwrap_or(DEFAULT_PARSED_DEPTH_MAX)),
+            _ => Ok(DEFAULT_PARSED_DEPTH_MAX),
+        }
+    }
+
     /// Capture one transcript line: conversation lines become
     /// `message` rows (+ a light `message_captured` action event);
     /// sidecars become `transcript_event` telemetry; unparseable
@@ -258,6 +282,7 @@ impl ClaudeCodeAdapter {
         sessions: &mut BTreeMap<String, RecordId>,
         file: &Path,
         line: &str,
+        depth_max: usize,
     ) -> Result<()> {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -291,6 +316,16 @@ impl ClaudeCodeAdapter {
             return Ok(());
         };
 
+        // A line nested too deep is kept as its text alone (#583).
+        let parsed = parsed_copy(&json, depth_max);
+        if parsed.is_none() {
+            tracing::info!(
+                file = %file.display(),
+                depth = nesting_depth(&json),
+                depth_max,
+                "line kept as text alone: nested deeper than the parsed copy allows"
+            );
+        }
         let line_type = json.get("type").and_then(|v| v.as_str()).unwrap_or("");
         let session_key = json
             .get("sessionId")
@@ -329,7 +364,7 @@ impl ClaudeCodeAdapter {
                         agent: source.agent_id.clone(),
                         role: role.to_string(),
                         content: content.clone(),
-                        raw: Some(line_to_object(&json)),
+                        raw: parsed,
                         seq: None,
                         emitted_at,
                     }, Some(line.to_string()))
@@ -364,7 +399,9 @@ impl ClaudeCodeAdapter {
                 // The whole line (#471): the system prompt and the context
                 // sent with each request, attachments, turn durations, away
                 // summaries. These were kept as their kind alone.
-                payload.insert("line".to_string(), Value::Object(line_to_object(&json)));
+                if let Some(parsed) = parsed {
+                    payload.insert("line".to_string(), Value::Object(parsed));
+                }
                 payload.insert("raw_text".to_string(), Value::String(line.to_string()));
                 kernel
                     .log_telemetry_for_agent(

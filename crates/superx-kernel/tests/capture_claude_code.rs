@@ -586,3 +586,48 @@ async fn a_pass_that_fails_midway_never_writes_its_lines_again() -> Result<(), B
     assert_eq!(kernel.session_messages(session, 50).await?.len(), 3);
     Ok(())
 }
+
+/// A line nested deeper than the limit is kept as its text alone (#583):
+/// the engine stopped answering on a Jira result nested 21 deep. A line
+/// at the limit keeps its parsed copy, and both keep their text whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_nested_too_deep_is_kept_as_text_alone() -> Result<(), Box<dyn Error>> {
+    let kernel = common::fresh_seeded_kernel().await?;
+    let tmp = tempfile::tempdir()?;
+    arrange(&kernel, tmp.path()).await?;
+    // `{"type":…,"toolUseResult":<nest>}`: the line nests one deeper than `nest`.
+    let nested = |levels: usize| format!("{}1{}", r#"{"a":"#.repeat(levels), "}".repeat(levels));
+    let line = |levels: usize, second: u8| {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":"deep"}},"toolUseResult":{},"sessionId":"sess-d","timestamp":"2026-08-07T12:00:0{second}.000Z"}}"#,
+            nested(levels - 1)
+        )
+    };
+    let (at_limit, too_deep) = (line(15, 0), line(21, 1));
+    fs::write(
+        tmp.path().join("projects").join("-tmp-proj").join("sess-d.jsonl"),
+        format!("{at_limit}\n{too_deep}\n"),
+    )?;
+    let sources = cc_sources(&kernel).await?;
+    let report = capture_tick(&kernel, &sources, None).await?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+
+    let session = kernel
+        .find_entity_by_name("node_session", "attr_session_descriptor", "claude_code/sess-d")
+        .await?
+        .expect("session captured");
+    let rows: Vec<Value> = kernel
+        .db()
+        .query("SELECT raw, raw_text, valid_from FROM message WHERE session = $sess ORDER BY valid_from")
+        .bind(("sess", session))
+        .await?
+        .take(0)?;
+    let [first, second] = rows.as_slice() else {
+        return Err(format!("two lines, not {}", rows.len()).into());
+    };
+    assert!(matches!(at(first, &["raw"]), Some(Value::Object(_))), "a line at the limit keeps its parsed copy");
+    assert_eq!(at(first, &["raw_text"]), Some(&Value::String(at_limit)));
+    assert!(!matches!(at(second, &["raw"]), Some(Value::Object(_))), "a line past the limit has no parsed copy");
+    assert_eq!(at(second, &["raw_text"]), Some(&Value::String(too_deep)), "and its text is whole");
+    Ok(())
+}
