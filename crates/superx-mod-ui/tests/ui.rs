@@ -5651,6 +5651,23 @@ async fn the_core_uis_status_answer_links_only_active_modules() {
     for name in ["repos", "specs", "ui"] {
         assert!(named(name)["ui_url"].is_null(), "{name} is listed without a link: {}", named(name));
     }
+
+    // Under any other name it answers nothing: a page of another site that
+    // points a name of its own at 127.0.0.1 reads no route and no page.
+    for (host, path) in [("evil.example", "/api/status"), ("evil.example", "/"), ("127.0.0.1.evil.example", "/api/sessions")] {
+        let refused = tokio::task::spawn_blocking(move || {
+            use std::io::{Read as _, Write as _};
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n").expect("ask");
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).expect("the answer");
+            answer
+        })
+        .await
+        .expect("the request ran");
+        assert!(refused.starts_with("HTTP/1.1 403"), "{host}{path}: {refused}");
+        assert!(!refused.contains("modules"), "nothing of the status is in a refusal: {refused}");
+    }
 }
 
 /// One line of a session, its raw shape and its own time given.

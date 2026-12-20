@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/api': 'http://127.0.0.1:5150',
+      // The server answers only under its own name: the proxy sends it.
+      '/api': { target: 'http://127.0.0.1:5150', changeOrigin: true },
     },
   },
 })
