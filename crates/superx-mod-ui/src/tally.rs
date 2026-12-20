@@ -47,7 +47,8 @@ const PAGE: i64 = 5_000; // skill-allow: §9-const — read-path bound, not a po
 /// What each event gives the tally: who emitted it, for which session, when
 /// it was captured, and its kind and name, which all of history counts by.
 const EVENT_FIELDS: &str =
-    "id, valid_from, agent, subject, payload.session AS src, lifecycle_event AS kind, payload.name AS name";
+    "id, valid_from, agent, subject, payload.session AS src, lifecycle_event AS kind, payload.name AS name, \
+     payload.error AS error, payload.startup_duration_ms AS startup_ms";
 
 /// Who emitted an action event, its subject and its source key.
 type Emitted = (Option<String>, Option<String>, Option<String>);
@@ -108,7 +109,7 @@ impl Tally {
     /// the rows read before it are kept, and the next read goes on from them.
     pub async fn refresh(&mut self, kernel: &Kernel) -> Result<()> {
         let fields = format!(
-            "id, session, agent, valid_from, emitted_at, {key} AS k, raw.message.usage AS cu, raw.tokens AS gu, \
+            "id, session, agent, role, valid_from, emitted_at, {key} AS k, raw.message.usage AS cu, raw.tokens AS gu, \
              (raw.message.model ?? raw.model) AS model, raw.effort AS effort",
             key = crate::stats::REPLY_KEY_SQL,
         );

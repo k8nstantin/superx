@@ -2484,23 +2484,20 @@ pub const WALK_BATCH_CHARS: i64 = 4 << 20; // skill-allow: §9-const — read-pa
 // skill-allow: §14-cast — the cast's text is only measured for the batch budget; no typed value is read from it
 macro_rules! line_chars { () => { "string::len(raw_text ?? <string> (raw ?? {}))" }; }
 
-const WALK_FIRST: &str =
-    concat!("SELECT id, valid_from, ", line_chars!(), " AS n FROM message ORDER BY valid_from DESC LIMIT $limit");
-const WALK_FIRST_SINCE: &str = concat!(
-    "SELECT id, valid_from, ",
-    line_chars!(),
-    " AS n FROM message WHERE valid_from > $since ORDER BY valid_from DESC LIMIT $limit"
-);
-const WALK_NEXT: &str = concat!(
-    "SELECT id, valid_from, ",
-    line_chars!(),
-    " AS n FROM message WHERE valid_from <= $before ORDER BY valid_from DESC LIMIT $limit"
-);
-const WALK_NEXT_SINCE: &str = concat!(
-    "SELECT id, valid_from, ",
-    line_chars!(),
-    " AS n FROM message WHERE valid_from <= $before AND valid_from > $since ORDER BY valid_from DESC LIMIT $limit"
-);
+/// One page of the walk: each row's id, time and line length, newest
+/// first, read from `span` (#589), up to `before` and after `since` where
+/// the walk has them.
+fn walk_page(span: crate::span::Span, before: bool, since: bool) -> String {
+    let bounds = match (before, since) {
+        (false, false) => "",
+        (false, true) => "WHERE valid_from > $since ",
+        (true, false) => "WHERE valid_from <= $before ",
+        (true, true) => "WHERE valid_from <= $before AND valid_from > $since ",
+    };
+    // Joined, not formatted: the length's own text holds braces.
+    [concat!("SELECT id, valid_from, ", line_chars!(), " AS n FROM "), span.rows(), " ", bounds, "ORDER BY valid_from DESC LIMIT $limit"]
+        .concat()
+}
 
 /// A batch's rows, whole but for what the stats never read and would
 /// only fill the answer (#568): the line's text, which `raw` holds
@@ -2555,21 +2552,24 @@ pub async fn walk_messages_in(
     // page — the one case a `<=` cursor cannot step past on its own.
     let mut want = page;
     while (out.len() as u32) < cap {
-        let query = match (before, since) {
-            (None, None) => WALK_FIRST,
-            (None, Some(_)) => WALK_FIRST_SINCE,
-            (Some(_), None) => WALK_NEXT,
-            (Some(_), Some(_)) => WALK_NEXT_SINCE,
-        };
-        let heads: Vec<Value> = crate::answered("stats walk page", || async move {
-            let mut q = kernel.db().query(query).bind(("limit", want));
-            if let Some(b) = before {
-                q = q.bind(("before", b));
-            }
-            if let Some(s) = since {
-                q = q.bind(("since", s));
-            }
-            Ok(q.await?.take(0)?)
+        let heads: Vec<Value> = crate::span::newest(since, before, want as usize, |span| async move {
+            let query = walk_page(span, before.is_some(), since.is_some());
+            crate::answered("stats walk page", || async {
+                let mut q = kernel
+                    .db()
+                    .query(query.as_str())
+                    .bind(("limit", want))
+                    .bind(("floor", span.floor()))
+                    .bind(("ceil", span.ceil()));
+                if let Some(b) = before {
+                    q = q.bind(("before", b));
+                }
+                if let Some(s) = since {
+                    q = q.bind(("since", s));
+                }
+                Ok(q.await?.take(0)?)
+            })
+            .await
         })
         .await?;
         let fetched = heads.len() as u32;
@@ -2893,16 +2893,20 @@ fn note_bright_line(code: &mut CodeAgg, path: &str) {
 /// Claude reply two to four times over. A row with neither key is its
 /// own reply.
 async fn reply_output_tokens(kernel: &Kernel, since: chrono::DateTime<chrono::Utc>) -> Result<i64> {
+    // The rows captured after `since`, by their ids (#589): `message` has
+    // no index on `valid_from` alone.
+    let span = crate::span::Span::after(since);
     let query = format!(
         "SELECT math::sum(o) AS c FROM (\
-             SELECT {REPLY_KEY_SQL} AS k, math::max({OUT_TOKENS_SQL}) AS o FROM message \
+             SELECT {REPLY_KEY_SQL} AS k, math::max({OUT_TOKENS_SQL}) AS o FROM {rows} \
              WHERE (raw.message.usage != NONE OR raw.tokens != NONE) \
              AND valid_from > $cut AND (emitted_at ?? valid_from) > $cut \
              GROUP BY k\
-         ) GROUP ALL"
+         ) GROUP ALL",
+        rows = span.rows()
     );
     let rows: Vec<Value> = crate::answered("reply output tokens", || async {
-        Ok(kernel.db().query(query.as_str()).bind(("cut", since)).await?.take(0)?)
+        Ok(kernel.db().query(query.as_str()).bind(("cut", since)).bind(("floor", span.floor())).await?.take(0)?)
     })
     .await?;
     Ok(rows.first().and_then(|r| obj(r).map(|o| get_int(o, "c"))).unwrap_or(0))
@@ -2972,7 +2976,7 @@ pub async fn stats_for_range_capped(
 }
 
 /// All of history's counts, which every range shows beside its own.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Totals {
     /// Every event row.
     pub events: i64,
@@ -2980,13 +2984,20 @@ pub struct Totals {
     pub messages: i64,
     /// Every reply's output tokens, a reply counted once.
     pub output_tokens: i64,
+    /// The message rows of each role, by name.
+    pub roles: Vec<(String, i64)>,
 }
 
 impl Totals {
     /// The counts as `history` holds them.
     #[must_use]
     pub fn of(history: &crate::history::History) -> Self {
-        Self { events: history.events(), messages: history.messages(), output_tokens: history.output_tokens() }
+        Self {
+            events: history.events(),
+            messages: history.messages(),
+            output_tokens: history.output_tokens(),
+            roles: history.roles(),
+        }
     }
 }
 
@@ -3015,7 +3026,7 @@ async fn stats_with(
     row_cap: u32,
     clock: chrono::FixedOffset,
 ) -> Result<StatsSummary> {
-    let Totals { events: events_total, messages: messages_total, output_tokens: output_tokens_total } = totals;
+    let Totals { events: events_total, messages: messages_total, output_tokens: output_tokens_total, roles } = totals;
 
     // Active sessions: distinct sessions with a message inside the
     // activity threshold (parameter on the ui entity; default matches
@@ -3024,15 +3035,18 @@ async fn stats_with(
     // is never captured before it was written (#413).
     let active_secs = resolved_active_secs(kernel).await;
     let cutoff = chrono::Utc::now() - chrono::Duration::seconds(active_secs);
+    let span = crate::span::Span::after(cutoff);
     let rows: Vec<Value> = crate::answered("active sessions", || async move {
         Ok(kernel
             .db()
-            .query(
-                "SELECT session FROM message \
+            .query(format!(
+                "SELECT session FROM {} \
                  WHERE valid_from > $cutoff AND (emitted_at ?? valid_from) > $cutoff \
                  GROUP BY session",
-            )
+                span.rows()
+            ))
             .bind(("cutoff", cutoff))
+            .bind(("floor", span.floor()))
             .await?
             .take(0)?)
     })
@@ -4722,27 +4736,14 @@ async fn stats_with(
         }
     }
     boots.reverse(); // recent_telemetry is newest-first; charts read left→right
-    let mut message_roles = Vec::new();
-    let rows: Vec<Value> = crate::answered("message roles", || async move {
-        Ok(kernel.db().query("SELECT role, count() AS c FROM message GROUP BY role").await?.take(0)?)
-    })
-    .await?;
-    for row in rows {
-        if let Some(o) = obj(&row) {
-            if let Some(role) = get_str(o, "role") {
-                message_roles.push(NameCount {
-                    name: role.to_string(),
-                    value: get_int(o, "c"),
-                });
-            }
-        }
-    }
+    let message_roles: Vec<NameCount> = roles.into_iter().map(|(name, value)| NameCount { name, value }).collect();
 
     // ── 24×7 instruments: engine-side, cheap, whole-history ──────
     // Every one on the agent's clock (#413). On the capture clock a
     // backfill read as a burst "this hour", and coverage collapsed into
     // the hour of the restart.
     let hour_ago = chrono::Utc::now() - chrono::Duration::hours(1);
+    let hour_span = crate::span::Span::after(hour_ago);
     let messages_last_hour = {
         // Replies, once each, as every other "messages" on the page (#415
         // review).
@@ -4751,11 +4752,13 @@ async fn stats_with(
                 .db()
                 .query(format!(
                     "SELECT count() AS c FROM (\
-                         SELECT {REPLY_KEY_SQL} AS k FROM message \
+                         SELECT {REPLY_KEY_SQL} AS k FROM {rows} \
                          WHERE valid_from > $cut AND (emitted_at ?? valid_from) > $cut GROUP BY k\
-                     ) GROUP ALL"
+                     ) GROUP ALL",
+                    rows = hour_span.rows()
                 ))
                 .bind(("cut", hour_ago))
+                .bind(("floor", hour_span.floor()))
                 .await?
                 .take(0)?)
         })
@@ -4772,19 +4775,22 @@ async fn stats_with(
         - chrono::Duration::seconds(now.timestamp().rem_euclid(3600))
         - chrono::Duration::nanoseconds(i64::from(now.timestamp_subsec_nanos()));
     let day_ago = this_hour - chrono::Duration::hours(23);
+    let day_span = crate::span::Span::after(day_ago);
     let active_hours_list: Vec<String> = {
         let rows: Vec<Value> = crate::answered("active hours", || async move {
             Ok(kernel
                 .db()
-                .query(
+                .query(format!(
                     // (day, hour), not hour alone: in a rolling 24-hour
                     // window the same clock hour occurs twice, and
                     // collapsing them caps a round-the-clock operator
                     // below 24 (review of #311).
-                    "SELECT time::format(emitted_at ?? valid_from, '%Y-%m-%dT%H') AS h FROM message \
+                    "SELECT time::format(emitted_at ?? valid_from, '%Y-%m-%dT%H') AS h FROM {} \
                      WHERE valid_from > $cut AND (emitted_at ?? valid_from) > $cut GROUP BY h",
-                )
+                    day_span.rows()
+                ))
                 .bind(("cut", day_ago))
+                .bind(("floor", day_span.floor()))
                 .await?
                 .take(0)?)
         })

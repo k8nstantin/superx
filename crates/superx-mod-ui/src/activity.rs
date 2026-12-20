@@ -206,6 +206,13 @@ impl LiveRow for MessageRecord {
     }
 }
 
+/// What a live read of `table` reads its rows from: `message` has no index
+/// on `valid_from` alone, so its rows of `span` are read by their ids
+/// (#589); `telemetry_stream` has one, and is read by it.
+fn rows_of(table: &'static str, span: crate::span::Span) -> &'static str {
+    if table == "message" { span.rows() } else { table }
+}
+
 /// One live stream's read position (#183). The newest row sent is held as
 /// (capture time, id), a total order: a batch cut inside a run of rows
 /// written in one instant resumes inside that run, where a time alone
@@ -246,24 +253,26 @@ impl LiveCursor {
         for _ in 0..LIVE_PAGES {
             // Forward from the newest row sent, in (time, id) order. `>=`
             // first, so the time index is walked and the tie is a filter.
+            let ahead = crate::span::Span::after(self.at);
             let forward = match self.id {
                 Some(_) => format!(
                     "SELECT {} FROM {} WHERE valid_from >= $at AND (valid_from > $at OR id > $id) \
                      ORDER BY valid_from ASC, id ASC LIMIT $batch",
                     projection(self.table),
-                    self.table
+                    rows_of(self.table, ahead)
                 ),
                 None => format!(
                     "SELECT {} FROM {} WHERE valid_from > $at ORDER BY valid_from ASC, id ASC LIMIT $batch",
                     projection(self.table),
-                    self.table
+                    rows_of(self.table, ahead)
                 ),
             };
             let (at, id) = (self.at, self.id.clone());
             let rows: Vec<T> = crate::answered("live stream", || {
                 let (sql, id) = (forward.clone(), id.clone());
                 async move {
-                    let mut q = kernel.db().query(sql).bind(("at", at)).bind(("batch", batch));
+                    let mut q =
+                        kernel.db().query(sql).bind(("at", at)).bind(("batch", batch)).bind(("floor", ahead.floor()));
                     if let Some(id) = id {
                         q = q.bind(("id", id));
                     }
@@ -292,19 +301,20 @@ impl LiveCursor {
         let lo = (self.at - chrono::Duration::seconds(LATE_COMMIT_SECS)).max(self.floor);
         let (at, id) = (self.at, self.id.clone());
         let sent: Vec<RecordId> = self.sent.keys().cloned().collect();
+        let late = crate::span::Span::between(Some(lo), Some(at));
         let behind = match self.id {
             Some(_) => format!(
                 "SELECT {} FROM {} WHERE valid_from > $lo AND valid_from <= $at \
                  AND (valid_from < $at OR id <= $id) AND id NOTINSIDE $sent \
                  ORDER BY valid_from DESC LIMIT $batch",
                 projection(self.table),
-                self.table
+                rows_of(self.table, late)
             ),
             None => format!(
                 "SELECT {} FROM {} WHERE valid_from > $lo AND valid_from <= $at \
                  AND id NOTINSIDE $sent ORDER BY valid_from DESC LIMIT $batch",
                 projection(self.table),
-                self.table
+                rows_of(self.table, late)
             ),
         };
         let rows: Vec<T> = crate::answered("live stream, late rows", || {
@@ -315,6 +325,8 @@ impl LiveCursor {
                     .query(sql)
                     .bind(("lo", lo))
                     .bind(("at", at))
+                    .bind(("floor", late.floor()))
+                    .bind(("ceil", late.ceil()))
                     .bind(("sent", sent))
                     .bind(("batch", batch));
                 if let Some(id) = id {

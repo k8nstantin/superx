@@ -16,23 +16,8 @@ use crate::api::{
     AgentSplit, HeatCell, InsightsSummary, ModuleHealth, NameCount, TimeCount, TokenTotals, TableStat,
 };
 
-/// Newest module lifecycle events scanned for per-module health (#367).
-/// A working instance emits a few hundred a day; this covers days.
-const HEALTH_SCAN: u32 = 3000; // skill-allow: §9-const — aggregation page bound
-
 /// What the module-health lamp calls recent.
 const HEALTH_RECENT_SECS: i64 = 86_400; // skill-allow: §9-const — display window for the module-health lamp
-
-/// The lifecycle events a module emits, newest first, with the error
-/// text a failure carries. `payload.error` is NONE on every other
-/// event, and NONE is simply not a string.
-const HEALTH_QUERY: &str = "SELECT payload.name AS name, lifecycle_event AS event,
-        payload.error AS error, payload.startup_duration_ms AS startup_ms, valid_from
-     FROM telemetry_stream
-     WHERE lifecycle_event IN ['module_starting', 'module_started', 'module_active',
-        'module_stopped', 'module_failed', 'module_start_failed', 'module_start_abandoned',
-        'module_disabled', 'module_provisioned']
-     ORDER BY valid_from DESC LIMIT $limit";
 
 fn is_failure(event: &str) -> bool {
     matches!(event, "module_failed" | "module_start_failed" | "module_start_abandoned")
@@ -177,6 +162,8 @@ pub struct Folded {
     events_last_hour: i64,
     /// The rows of the tables the tally reads whole.
     rows: HashMap<&'static str, i64>,
+    /// The newest events of each module's life, newest first.
+    lifecycle: Vec<crate::history::Lifecycle>,
 }
 
 /// Fold all of history onto the viewer's `clock`.
@@ -260,6 +247,7 @@ pub fn fold(history: &crate::history::History, clock: chrono::FixedOffset) -> Fo
         last_event_at,
         events_last_hour: history.events_since(cutoff),
         rows: HashMap::from([("message", history.messages()), ("telemetry_stream", history.events())]),
+        lifecycle: history.lifecycle(),
     }
 }
 
@@ -281,6 +269,7 @@ pub async fn insights_from(kernel: &Kernel, folded: Folded) -> Result<InsightsSu
         last_event_at: last_event_at_dt,
         events_last_hour,
         rows,
+        lifecycle,
     } = folded;
 
     // ── per agent: message.agent is indexed and, until now, unread ──
@@ -312,22 +301,15 @@ pub async fn insights_from(kernel: &Kernel, folded: Folded) -> Result<InsightsSu
     let recent_cut = now - chrono::Duration::seconds(HEALTH_RECENT_SECS);
     let mut health: Vec<ModuleHealth> = Vec::new();
     let mut module_startup: Vec<NameCount> = Vec::new();
-    let lifecycle: Vec<Value> = crate::answered("module health", || async move {
-        Ok(kernel.db().query(HEALTH_QUERY).bind(("limit", HEALTH_SCAN)).await?.take(0)?)
-    })
-    .await?;
-    for row in lifecycle.iter().filter_map(obj) {
-        let (Some(name), Some(event)) = (get_str(row, "name"), get_str(row, "event")) else {
-            continue;
-        };
-        let at = match row.get("valid_from") {
-            Some(Value::Datetime(d)) => **d,
-            _ => continue,
-        };
+    // The newest events of each module's life, newest first, as the
+    // tally holds them (#589): asked of the engine, the read ordered the
+    // whole stream by time to find a few rare kinds.
+    for row in &lifecycle {
+        let (name, event, at) = (row.name.as_str(), row.event.as_str(), row.at);
         // Newest-first: a module's first `module_active` is its latest
         // boot's startup cost.
         if event == "module_active" && !module_startup.iter().any(|s| s.name == name) {
-            module_startup.push(NameCount { name: name.to_string(), value: get_int(row, "startup_ms") });
+            module_startup.push(NameCount { name: name.to_string(), value: row.startup_ms });
         }
         let idx = match health.iter().position(|h| h.name == name) {
             Some(i) => i,
@@ -351,8 +333,8 @@ pub async fn insights_from(kernel: &Kernel, folded: Folded) -> Result<InsightsSu
                 health[idx].failures_recent += 1;
             }
             if health[idx].last_error.is_none() {
-                if let Some(error) = get_str(row, "error") {
-                    health[idx].last_error = Some(error.to_string());
+                if let Some(error) = &row.error {
+                    health[idx].last_error = Some(error.clone());
                     health[idx].last_error_at = Some(at.to_rfc3339());
                 }
             }
