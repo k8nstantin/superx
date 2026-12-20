@@ -190,3 +190,57 @@ async fn an_explicit_restart_clears_an_abandoned_module() -> R {
     assert_eq!(kernel.module_failure_count(BROKEN), 0);
     Ok(())
 }
+
+/// `superx modules restart` runs in its own process: all the daemon sees
+/// of it is the restart parameter in the substrate. A request written
+/// after a module was abandoned clears its record there and starts it
+/// again; the same request does not fire twice.
+#[tokio::test]
+async fn a_restart_asked_for_from_another_process_revives_an_abandoned_module() -> R {
+    let kernel = fresh_kernel().await?;
+    superx_kernel::boot(&kernel).await?;
+    let kernel_entity = kernel
+        .find_module_by_name(NodeKind::KernelModule, "kernel")
+        .await?
+        .expect("the kernel's own entity");
+    // No wait between attempts, so the ceiling is what stops them.
+    for knob in [BACKOFF_BASE_PARAM, BACKOFF_MAX_PARAM] {
+        kernel.set_parameter(kernel_entity.clone(), knob, Value::Number(1.into())).await?;
+    }
+    kernel
+        .set_parameter(kernel_entity, RESTART_CEILING_PARAM, Value::Number(2.into()))
+        .await?;
+    for _ in 0..8 {
+        reconcile_once(&kernel).await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(kernel.module_gave_up(BROKEN), "abandoned at a ceiling of two");
+    assert_eq!(kernel.module_failure_count(BROKEN), 2);
+
+    // Only the parameter is written, as the other process writes it:
+    // nothing in this process's memory is touched.
+    let broken = kernel
+        .find_module_by_name(NodeKind::KernelModule, BROKEN)
+        .await?
+        .expect("the broken module's entity");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    kernel
+        .set_parameter(
+            broken,
+            superx_kernel::supervise::RESTART_PARAM,
+            Value::String(chrono::Utc::now().to_rfc3339()),
+        )
+        .await?;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    reconcile_once(&kernel).await;
+    assert_eq!(kernel.module_failure_count(BROKEN), 1, "its record was cleared and it was started once more");
+    assert!(!kernel.module_gave_up(BROKEN), "one failed start of two is not giving up");
+
+    for _ in 0..8 {
+        reconcile_once(&kernel).await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(kernel.module_failure_count(BROKEN), 2, "the same request does not clear it a second time");
+    assert!(kernel.module_gave_up(BROKEN));
+    Ok(())
+}

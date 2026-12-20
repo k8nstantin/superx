@@ -114,6 +114,9 @@ struct ModuleFailure {
     next_attempt_at: DateTime<Utc>,
     /// The ceiling was hit: stop trying until an operator intervenes.
     gave_up: bool,
+    /// When the newest failed start was recorded: a restart asked for
+    /// after it is the operator's "try again".
+    failed_at: DateTime<Utc>,
 }
 
 /// Per-process supervision state: what is running, and what is broken.
@@ -265,7 +268,7 @@ pub async fn reconcile_once(kernel: &Kernel) {
         let running = kernel.module_is_running(desc.name);
         match (enabled, running) {
             (true, false) => {
-                if may_start(kernel, desc.name) {
+                if may_start(kernel, desc.name) || revived(kernel, &desc).await {
                     start(kernel, *module, &desc).await;
                 }
             }
@@ -276,7 +279,11 @@ pub async fn reconcile_once(kernel: &Kernel) {
                     start(kernel, *module, &desc).await;
                 }
             }
-            (false, false) => {}
+            // Disabled and not running: enabling it again starts it
+            // afresh, whatever its failed starts were.
+            (false, false) => {
+                kernel.supervision().failures.remove(desc.name);
+            }
         }
     }
 }
@@ -437,6 +444,7 @@ async fn record_failure(kernel: &Kernel, module: &str) -> (u32, bool) {
             window_start: now,
             next_attempt_at: now,
             gave_up: false,
+            failed_at: now,
         });
     // A quiet spell reopens the window: this is a rate, not a tally.
     if (now - entry.window_start).num_seconds() > window_secs {
@@ -444,6 +452,7 @@ async fn record_failure(kernel: &Kernel, module: &str) -> (u32, bool) {
         entry.count = 0;
     }
     entry.count += 1;
+    entry.failed_at = now;
     let shift = entry.count.saturating_sub(1).min(16);
     let delay_ms = base_ms.saturating_mul(1u64 << shift).min(max_ms);
     entry.next_attempt_at = now + chrono::Duration::milliseconds(
@@ -479,24 +488,53 @@ async fn stop_module(
     }
 }
 
+/// Did the operator ask for a restart since this module's newest failed
+/// start? Then its failure record is cleared and it may start now. The
+/// request is a substrate parameter, so it reaches the daemon from
+/// whichever process wrote it: `superx modules restart` runs in its own
+/// process, and what it clears in its own memory the daemon never sees.
+async fn revived(kernel: &Kernel, desc: &KernelModuleDescriptor) -> bool {
+    let Some(failed_at) = kernel.supervision().failures.get(desc.name).map(|f| f.failed_at) else {
+        return false;
+    };
+    let Some(requested) = restart_request(kernel, desc).await else {
+        return false;
+    };
+    if requested > Utc::now() || requested <= failed_at {
+        return false;
+    }
+    kernel.supervision().failures.remove(desc.name);
+    true
+}
+
+/// When the operator last asked for this module's restart, if they did
+/// and the value reads as a time.
+async fn restart_request(kernel: &Kernel, desc: &KernelModuleDescriptor) -> Option<DateTime<Utc>> {
+    let Ok(Some(entity)) = kernel.find_module_by_name(desc.kind, desc.name).await else {
+        return None;
+    };
+    let Ok(Some(Value::String(at))) = kernel.get_parameter(entity, RESTART_PARAM).await else {
+        return None;
+    };
+    match DateTime::parse_from_rfc3339(&at) {
+        Ok(requested) => Some(requested.with_timezone(&Utc)),
+        Err(_) => {
+            // Debug, not warn: this is read every tick, and an operator
+            // typo must not fill the log forever.
+            tracing::debug!(target: "kernel", module = desc.name, value = %at, "unparseable restart request");
+            None
+        }
+    }
+}
+
 /// Is a restart due? The request must be in the past (so a
 /// future-dated or clock-skewed value waits for its time instead of
 /// firing every tick forever) and newer than the module's start (so it
 /// fires once, not on every pass).
 async fn restart_requested(kernel: &Kernel, desc: &KernelModuleDescriptor) -> bool {
-    let Ok(Some(entity)) = kernel.find_module_by_name(desc.kind, desc.name).await else {
+    let Some(requested) = restart_request(kernel, desc).await else {
         return false;
     };
-    let Ok(Some(Value::String(at))) = kernel.get_parameter(entity, RESTART_PARAM).await else {
-        return false;
-    };
-    let Ok(requested) = DateTime::parse_from_rfc3339(&at) else {
-        // Debug, not warn: this is read every tick, and an operator
-        // typo must not fill the log forever.
-        tracing::debug!(target: "kernel", module = desc.name, value = %at, "unparseable restart request");
-        return false;
-    };
-    let requested = requested.with_timezone(&Utc);
     let now = Utc::now();
     requested <= now
         && kernel

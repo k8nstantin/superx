@@ -374,6 +374,8 @@ pub async fn ensure_schema_current(kernel: &Kernel, config: &Config) -> Result<(
     ));
     let (statements, skipped) = superx_kernel::provision::upgrade_kernel_schema(
         &config.endpoint,
+        &config.namespace,
+        &config.database,
         &password,
         &password, // D11: one password this phase
     )
