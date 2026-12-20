@@ -1982,14 +1982,16 @@ async fn range_walk_pages_without_losing_or_repeating_rows() {
         log_tool_message(&kernel, &session, &agent, serde_json::json!({"seq": i, "message": {"content": []}}))
             .await;
     }
-    // Three rows at ONE instant, straddling a page boundary of two.
+    // Three rows at ONE instant, straddling a page boundary of two. Each
+    // under a UUIDv7, as the kernel mints for every row (§11): the walk
+    // reads `message` by its ids (#589).
     kernel
         .db()
         .query(
             "LET $t = time::now() + 1h;
-             CREATE message SET session = $s, agent = $a, role = 'assistant', content = '', valid_from = $t;
-             CREATE message SET session = $s, agent = $a, role = 'assistant', content = '', valid_from = $t;
-             CREATE message SET session = $s, agent = $a, role = 'assistant', content = '', valid_from = $t;",
+             CREATE type::record('message', rand::uuid::v7()) SET session = $s, agent = $a, role = 'assistant', content = '', valid_from = $t;
+             CREATE type::record('message', rand::uuid::v7()) SET session = $s, agent = $a, role = 'assistant', content = '', valid_from = $t;
+             CREATE type::record('message', rand::uuid::v7()) SET session = $s, agent = $a, role = 'assistant', content = '', valid_from = $t;",
         )
         .bind(("s", session.clone()))
         .bind(("a", agent.clone()))
@@ -2054,7 +2056,7 @@ async fn range_walk_reads_its_rows_in_batches_under_a_budget_without_what_the_st
     kernel
         .db()
         .query(
-            "CREATE message SET session = $s, agent = $a, role = 'user', content = 'edited', \
+            "CREATE type::record('message', rand::uuid::v7()) SET session = $s, agent = $a, role = 'user', content = 'edited', \
              valid_from = time::now() + 1m, raw_text = '{\"toolUseResult\":{}}', \
              raw = { toolUseResult: { type: 'update', interrupted: false, \
                      structuredPatch: [{ lines: ['+a', '-b'] }], originalFile: 'THE WHOLE FILE', \

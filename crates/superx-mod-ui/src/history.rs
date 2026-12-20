@@ -68,6 +68,43 @@ pub struct History {
     /// When each event of the last [`RECENT_SECS`] was captured, in the
     /// order they were read.
     recent: VecDeque<DateTime<Utc>>,
+    /// The message rows of each role.
+    roles: HashMap<String, i64>,
+    /// The newest [`LIFECYCLE_HELD`] events of a module's life, in the
+    /// order they were read.
+    lifecycle: VecDeque<Lifecycle>,
+}
+
+/// The newest module lifecycle events held for per-module health (#367).
+/// A working instance emits a few hundred a day; this covers days.
+pub const LIFECYCLE_HELD: usize = 3000; // skill-allow: §9-const — aggregation page bound
+
+/// The kinds of event a module's life is made of.
+const LIFECYCLE_KINDS: [&str; 9] = [
+    "module_starting",
+    "module_started",
+    "module_active",
+    "module_stopped",
+    "module_failed",
+    "module_start_failed",
+    "module_start_abandoned",
+    "module_disabled",
+    "module_provisioned",
+];
+
+/// One event of a module's life.
+#[derive(Clone, Debug)]
+pub struct Lifecycle {
+    /// The module.
+    pub name: String,
+    /// What happened to it.
+    pub event: String,
+    /// The error a failure carries.
+    pub error: Option<String>,
+    /// What a start cost, in milliseconds; `0` where the event states none.
+    pub startup_ms: i64,
+    /// When it was captured.
+    pub at: DateTime<Utc>,
 }
 
 impl History {
@@ -75,6 +112,9 @@ impl History {
     /// times, and its usage as Claude (`cu`) or Gemini (`gu`) states it.
     pub(crate) fn message(&mut self, o: &Object) {
         self.messages += 1;
+        if let Some(role) = text(o.get("role")) {
+            *self.roles.entry(role).or_insert(0) += 1;
+        }
         let usage = crate::stats::usage_of(o.get("cu").and_then(obj), o.get("gu").and_then(obj));
         let key = key_of(o).unwrap_or_default();
         if let Some(u) = usage {
@@ -109,6 +149,22 @@ impl History {
                 k.newest = k.newest.max(at);
             })
             .or_insert(Kind { count: 1, newest: at });
+        if let (true, Some(name)) = (LIFECYCLE_KINDS.contains(&kind_of(o)), text(o.get("name"))) {
+            let startup_ms = match o.get("startup_ms") {
+                Some(Value::Number(n)) => n.to_int().unwrap_or(0),
+                _ => 0,
+            };
+            self.lifecycle.push_back(Lifecycle {
+                name,
+                event: kind_of(o).to_string(),
+                error: text(o.get("error")),
+                startup_ms,
+                at,
+            });
+            if self.lifecycle.len() > LIFECYCLE_HELD {
+                self.lifecycle.pop_front();
+            }
+        }
         let edge = Utc::now() - TimeDelta::seconds(RECENT_SECS);
         if at > edge {
             self.recent.push_back(at);
@@ -136,6 +192,23 @@ impl History {
         self.output.values().sum()
     }
 
+    /// The message rows of each role, the most first.
+    #[must_use]
+    pub fn roles(&self) -> Vec<(String, i64)> {
+        let mut roles: Vec<(String, i64)> = self.roles.iter().map(|(role, n)| (role.clone(), *n)).collect();
+        roles.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        roles
+    }
+
+    /// The newest [`LIFECYCLE_HELD`] events of a module's life, newest
+    /// first.
+    #[must_use]
+    pub fn lifecycle(&self) -> Vec<Lifecycle> {
+        let mut events: Vec<Lifecycle> = self.lifecycle.iter().cloned().collect();
+        events.sort_by_key(|e| std::cmp::Reverse(e.at));
+        events
+    }
+
     /// Every reply, with the agent and the model its rows name.
     pub fn replies(&self) -> impl Iterator<Item = (Option<&str>, Option<&str>, &Reply)> {
         self.replies.iter().map(|((agent, model, _), reply)| (agent.as_deref(), model.as_deref(), reply))
@@ -151,6 +224,14 @@ impl History {
     #[must_use]
     pub fn events_since(&self, cut: DateTime<Utc>) -> i64 {
         self.recent.iter().filter(|t| **t > cut).count() as i64
+    }
+}
+
+/// An event row's kind, empty where it states none.
+fn kind_of(o: &Object) -> &str {
+    match o.get("kind") {
+        Some(Value::String(s)) => s.as_str(),
+        _ => "",
     }
 }
 
