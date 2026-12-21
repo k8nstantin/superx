@@ -948,22 +948,63 @@ async fn api_stats(
     };
     let clock = viewer_clock(q.tz);
     let ttl = crate::resolved_cache_secs(kernel).await;
-    let key = format!("stats:{range}:{window}:{}", clock.local_minus_utc());
-    let (kernel, walk, history) = (state.kernel.clone(), range.clone(), state.clone());
-    let work = async move {
-        let totals = history.history(crate::stats::Totals::of).await?;
-        let s = crate::stats::stats_for_range_beside(&kernel, totals, window, &walk, clock)
-            .await
-            .map_err(|e| e.to_string())?;
-        serde_json::to_string(&s).map_err(|e| e.to_string())
+    let answer = |walk: &str| {
+        let key = format!("stats:{walk}:{window}:{}", clock.local_minus_utc());
+        let (kernel, walk, history) = (state.kernel.clone(), walk.to_string(), state.clone());
+        let work = async move {
+            let totals = history.history(crate::stats::Totals::of).await?;
+            let s = crate::stats::stats_for_range_beside(&kernel, totals, window, &walk, clock)
+                .await
+                .map_err(|e| e.to_string())?;
+            serde_json::to_string(&s).map_err(|e| e.to_string())
+        };
+        let answers = state.answers.clone();
+        async move { answers.computed(&key, ttl, work).await }
     };
-    match state.answers.computed(&key, ttl, work).await {
+    match answer(&range).await {
+        // What is happening now, from the range that is recomputed in
+        // seconds (#591). When that one cannot be read the range's own
+        // figures stand.
+        Ok(body) if range != NOW_RANGE => match answer(NOW_RANGE).await {
+            Ok(now) => json_body(with_now(body, &now)),
+            Err(e) => {
+                tracing::warn!(target: "ui", range = %range, error = %e, "the live figures could not be read");
+                json_body(body)
+            }
+        },
         Ok(body) => json_body(body),
         Err(e) => {
             tracing::warn!(target: "ui", range = %range, error = %e, "stats read failed");
             not_answered(StatusCode::BAD_GATEWAY, &e)
         }
     }
+}
+
+/// The range whose answer says what is happening now: the shortest one.
+const NOW_RANGE: &str = "1h";
+
+/// What a stats answer says about now, whatever its range: the sessions
+/// with a message inside the activity window, and the last hour's messages
+/// and tokens.
+const NOW_FIELDS: [&str; 4] = ["sessions_active", "live", "messages_last_hour", "tokens_last_hour"];
+
+/// `body`, a range's stats answer, saying about now what `now`, the
+/// [`NOW_RANGE`] answer, says (#591). A long range takes minutes to
+/// recompute, and what it read about now at its start is that old when it
+/// is served: on 24 hours the page showed no live session while two were
+/// working. Either one unreadable leaves `body` as it is.
+fn with_now(body: String, now: &str) -> String {
+    let (Ok(serde_json::Value::Object(mut whole)), Ok(serde_json::Value::Object(now))) =
+        (serde_json::from_str::<serde_json::Value>(&body), serde_json::from_str::<serde_json::Value>(now))
+    else {
+        return body;
+    };
+    for field in NOW_FIELDS {
+        if let Some(value) = now.get(field) {
+            whole.insert(field.to_string(), value.clone());
+        }
+    }
+    serde_json::to_string(&serde_json::Value::Object(whole)).unwrap_or(body)
 }
 
 /// Deep statistics (issue #237) — all-history aggregates computed in
@@ -1188,6 +1229,19 @@ impl<T: serde::Serialize> axum::response::IntoResponse for Response<T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_range_says_about_now_what_the_shortest_range_says() {
+        let day = r#"{"range":"24h","messages_total":9,"sessions_active":0,"live":[],"messages_last_hour":1,"tokens_last_hour":2}"#;
+        let hour = r#"{"range":"1h","messages_total":12,"sessions_active":2,"live":[{"short_id":"a"},{"short_id":"b"}],"messages_last_hour":7,"tokens_last_hour":8}"#;
+        let v: serde_json::Value = serde_json::from_str(&super::with_now(day.to_string(), hour)).unwrap_or_default();
+        assert_eq!(v["range"], "24h", "the range's own figures stay");
+        assert_eq!(v["messages_total"], 9, "the range's own figures stay");
+        assert_eq!(v["sessions_active"], 2);
+        assert_eq!(v["live"].as_array().map(Vec::len), Some(2));
+        assert_eq!((v["messages_last_hour"].clone(), v["tokens_last_hour"].clone()), (7.into(), 8.into()));
+        assert_eq!(super::with_now(day.to_string(), "not json"), day, "an unreadable now leaves the range as it is");
+    }
+
     use super::*;
 
     #[test]
