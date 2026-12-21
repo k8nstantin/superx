@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SuperX: the code rules. Version 1 (2026-12-21). One file, no generator.
+  SuperX: the code rules. Version 2 (2026-12-21). One file, no generator.
 
   Who it binds: every agent that writes Rust in this repository, every agent that reviews it, and the
   agent that writes the build spec the code is written from. A rule that binds the spec is in the
@@ -20,38 +20,34 @@
               spec     what the build spec must state before the code is written
             and a state: exists (tools/skill_audit.py or CI enforces it today) or to-build
 
-  The numbers of the limits element are proposals until the operator sets them.
-  The rules bind code that is new or changed. Code merged before this file is not made to pass by
-  this file: its largest source file is 5,510 lines.
+  Every number and every choice a rule depends on is a parameter in the parameters element at the
+  end of this file, named in the rule by its id. To tune the rules, change a value there and nowhere
+  else. Each parameter says where its value comes from: a published source (the sources element), a
+  tool's own default, or a measurement of this repository (the baseline element).
+
+  The rules bind new code, changed code and, by the group "existing", the code already merged.
 -->
-<rules product="SuperX" name="code" version="1" date="2026-12-21">
+<rules product="SuperX" name="code" version="2" date="2026-12-21">
 
   <use>
     <as kind="skill">The text and why of every rule, read before the first line of code is written.</as>
     <as kind="hook">Every check of kind pattern, run on the file an Edit or Write just changed; a block rule refuses the edit with the rule's id and text.</as>
-    <as kind="lints">Every check of kind lint, as a [workspace.lints] table and a clippy.toml holding the limits. A crate takes them with one line in its own Cargo.toml, so the kernel crate takes them only on the operator's order.</as>
+    <as kind="lints">Every check of kind lint, as a [workspace.lints] table, and a clippy.toml written from the parameters that name a clippy key. A crate takes them with one line in its own Cargo.toml; which crates do is the parameter crates-in-scope.</as>
+    <as kind="fix">The group "existing": how an agent given this file reviews the merged code against every rule and fixes it.</as>
     <as kind="audit">Every check of kind pattern, added to tools/skill_audit.py, which already holds the ones marked exists.</as>
     <as kind="review">Every check of kind review is a line of the review's report, answered yes or no with a file and line. A review that leaves one unanswered is not finished.</as>
     <as kind="spec">Every check of kind spec is a line a build spec is checked against before it is handed to a builder.</as>
   </use>
 
-  <limits state="proposed">
-    <limit id="fn-lines" value="60">Lines in one function, blank lines and comments not counted.</limit>
-    <limit id="file-lines" value="400">Lines in one source file, its tests not counted.</limit>
-    <limit id="nesting" value="4">Levels of nested blocks in one function.</limit>
-    <limit id="fn-args" value="6">Arguments of one function.</limit>
-    <limit id="min-retry-secs" value="1">The least time before something that failed is tried again.</limit>
-  </limits>
-
   <group id="shape" name="the shape of the code">
     <rule id="one-job-per-file" sev="fix">
-      <text>A file does one thing and its name says it. A file past file-lines is split by job before anything is added to it. No file named util, helpers, common or misc outside tests.</text>
+      <text>A file does one thing and its name says it. A file past file-lines (its tests not counted) is split by job before anything is added to it. No file named util, helpers, common or misc outside tests.</text>
       <why>A file that does several things is where the next change is put because it is already there. That is how one file here reached 5,510 lines.</why>
       <check kind="pattern" state="to-build" files="crates/*/src/**" re="^(util|utils|helpers?|common|misc)\.rs$" on="file name"/>
       <check kind="review">Can the job of each new or changed file be said in one sentence without the word "and"?</check>
     </rule>
     <rule id="small-functions" sev="fix">
-      <text>A function fits fn-lines, nests no deeper than nesting and takes no more than fn-args. A function over a limit is split by what it decides, not cut in the middle.</text>
+      <text>A function fits fn-lines, nests no deeper than nesting, takes no more than fn-args, and stays under cognitive-complexity. A function over a limit is split by what it decides, not cut in the middle.</text>
       <why>A function that cannot be read in one screen cannot be reviewed, and its untested branches hide in the nesting.</why>
       <check kind="lint" state="to-build" name="clippy::too_many_lines"/>
       <check kind="lint" state="to-build" name="clippy::excessive_nesting"/>
@@ -76,7 +72,7 @@
       <check kind="test">Input nested one past the limit is handled, whole, without the parsed copy; input at the limit is handled in full.</check>
     </rule>
     <rule id="types-say-what-it-is" sev="fix">
-      <text>A value that has a meaning has a type: an enum for a choice, a struct for things that travel together, a named type for an offset, a count or a duration. No bool argument that picks a behaviour, no string where an enum is meant, no tuple of the same type twice.</text>
+      <text>A value that has a meaning has a type: an enum for a choice, a struct for things that travel together, a named type for an offset, a count or a duration. No more than fn-bool-args bool arguments in a function and struct-bools bool fields in a struct, no string where an enum is meant, no tuple of the same type twice.</text>
       <why>Two usize arguments get swapped and compile. A bool at a call site says nothing.</why>
       <check kind="lint" state="to-build" name="clippy::fn_params_excessive_bools"/>
       <check kind="lint" state="to-build" name="clippy::struct_excessive_bools"/>
@@ -149,7 +145,7 @@
       <check kind="spec">A table of the wait after every outcome, the combinations of the switches included.</check>
     </rule>
     <rule id="failure-backs-off" sev="block">
-      <text>What failed is not tried again sooner than min-retry-secs, and what keeps failing is tried, logged and recorded ever more rarely: the wait grows after each failure up to a parameter and returns to the start on the first success. Never a retry in a tight loop, never a retry count that is a number in the code.</text>
+      <text>What failed is not tried again sooner than min-retry-secs, and what keeps failing is tried, logged and recorded ever more rarely: the wait is multiplied by retry-factor after each failure up to a cap that is a parameter of the module, spread by retry-jitter so that things that failed together do not retry together, and returns to the start on the first success. Never a retry in a tight loop, never a retry count that is a number in the code.</text>
       <why>A stuck file retried every five seconds wrote about 17,000 error rows a day into the shared database.</why>
       <check kind="test">Something that keeps failing is tried at the growing waits and at no other time; the rows and log lines are as many as the tries; a success ends the waiting.</check>
       <check kind="spec">For every call: how soon it is tried again and where the wait stops growing.</check>
@@ -217,8 +213,8 @@
 
   <group id="bulk" name="bulk work and backfill">
     <rule id="batches-not-rows-not-everything" sev="block">
-      <text>Much work is done in batches of a size that is a parameter: not one row at a round trip where a verb takes many, and not everything at once. Where the kernel has no verb that writes many rows in one call, the code writes one at a time inside a bounded batch and the spec says so; it does not write its own.</text>
-      <why>Row at a time hammers the database with round trips. Everything at once is one call too large to finish or to retry. The kernel today has no verb that writes many rows in one call.</why>
+      <text>Much work is done in batches of a size that is a parameter: not one row at a round trip where a verb takes many, and not everything at once. How rows reach the database is the parameter bulk-write. A batch is sized by measurement so that it takes about batch-target-secs, and its size is a parameter of the module.</text>
+      <why>Row at a time hammers the database with round trips. Everything at once is one call too large to finish or to retry. The kernel today has no verb that writes many rows in one call (the open element).</why>
       <check kind="spec">The batch size parameter, and what one batch costs.</check>
       <check kind="review">Is any bulk path sized by the data instead of by a parameter?</check>
     </rule>
@@ -248,13 +244,13 @@
 
   <group id="concurrency" name="doing things at once">
     <rule id="independent-work-runs-together-under-a-limit" sev="fix">
-      <text>Work on things that do not depend on each other (files, sessions, hosts, pages) runs at once, as many at a time as a parameter says, each finished or failed on its own. Where order is the meaning (the lines of one file, the rows before their position) it stays in order. The spec says which is which.</text>
+      <text>Work on things that do not depend on each other (files, sessions, hosts, pages) runs at once, as many at a time as a parameter of the module says (starting at shared-db-calls-at-once where it reaches the shared database), each finished or failed on its own. Where order is the meaning (the lines of one file, the rows before their position) it stays in order. The spec says which is which.</text>
       <why>One slow file should not hold a hundred others. A hundred at once on the shared database should not hold capture.</why>
       <check kind="spec">What runs at once, the parameter that limits it, and what must stay in order.</check>
       <check kind="test">One item that never answers does not hold the others; no more than the limit run at once.</check>
     </rule>
     <rule id="nothing-blocks-the-runtime" sev="block">
-      <text>Inside async code, no call that blocks the thread: no std::thread::sleep, no std::fs, no blocking read of a pipe, no long computation. Blocking work goes through tokio's own file and time calls or spawn_blocking.</text>
+      <text>Inside async code, no call that blocks the thread: no std::thread::sleep, no std::fs, no blocking read of a pipe, no long computation. Blocking file or library calls go through tokio's own calls or spawn_blocking; heavy computation goes to a pool sized for it; work that runs for the life of the process gets its own thread. As a guide, async code runs no longer than await-gap-us between two awaits.</text>
       <why>One blocked thread stops every task on it, the stop signal included.</why>
       <check kind="pattern" state="to-build" files="crates/*/src/**" re="\b(std::thread::sleep|thread::sleep)\(" marker="// sync-context:"/>
       <check kind="review">Does any async fn of the change call std::fs, a blocking read or a loop over a large input without yielding?</check>
@@ -280,11 +276,12 @@
 
   <group id="failure" name="when something fails">
     <rule id="no-panic" sev="block">
-      <text>Outside tests: no unwrap, no expect, no panic!, no todo!, no unimplemented!, no unreachable! on something the outside world decides, no index or slice that can be out of range, no arithmetic that can overflow on input.</text>
+      <text>Outside tests: no unwrap, expect as the parameter expect-outside-tests says, no panic!, no todo!, no unimplemented!, no unreachable! on something the outside world decides, no index or slice that can be out of range, no arithmetic that can overflow on input. Inside tests, panics-in-tests decides.</text>
       <why>A panic in a daemon is an outage. Capture here dies on its first error.</why>
       <check kind="pattern" state="exists" files="crates/*/src/**" re="\.unwrap\(\)|panic!\("/>
       <check kind="lint" state="to-build" name="clippy::unwrap_used"/>
-      <check kind="lint" state="to-build" name="clippy::expect_used"/>
+      <check kind="lint" state="to-build" name="clippy::expect_used" note="when expect-outside-tests is forbid"/>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="\.expect\(" marker="// cannot-fail:" note="when expect-outside-tests is invariant-only: the marker says why the value cannot be absent"/>
       <check kind="lint" state="to-build" name="clippy::panic"/>
       <check kind="lint" state="to-build" name="clippy::todo"/>
       <check kind="lint" state="to-build" name="clippy::unimplemented"/>
@@ -483,6 +480,64 @@
     </rule>
   </group>
 
+  <group id="existing" name="code already merged: review it, then fix it">
+    <rule id="scope-is-a-parameter" sev="block">
+      <text>While applies-to is all-code, the merged code is brought to these rules. The crates reviewed and fixed are those of crates-in-scope. A crate of crates-on-order is reviewed and reported, never changed, until the operator orders it by name.</text>
+      <why>The kernel is the operator's. Another session's lane is that session's.</why>
+      <check kind="review">Is every changed path inside a crate of crates-in-scope?</check>
+    </rule>
+    <rule id="measure-before-fixing" sev="block">
+      <text>The work starts with a count: for each crate in scope, each check of this file and how many times it is breached, with file and line. The lints are run, the patterns are run, and each review question is answered by reading the code, not by sampling it. The counts go in the issue the work is tied to. Nothing is fixed before the count is whole.</text>
+      <why>A fix made before the whole is known is made twice. The baseline element of this file is a rough first count, not this one.</why>
+      <check kind="review">Is there a count for every rule and every crate in scope, zeros included?</check>
+    </rule>
+    <rule id="what-can-hurt-the-live-instance-first" sev="block">
+      <text>The order of fixing is fix-order: first what can stop or load the live instance (the groups database, loops, failure), then bulk and concurrency, then logs and tests, and last the shape of the code. Inside a group, block before fix.</text>
+      <why>A long function is ugly. A scan in a loop is an outage.</why>
+      <check kind="review">Was any fix of shape merged while a block breach of an earlier group stood in the same crate?</check>
+    </rule>
+    <rule id="pin-the-behaviour-before-moving-it" sev="block">
+      <text>Before code without tests is split, moved or rewritten, tests are written that record what it does today, on fixtures, the wrong-looking results included. They pass before the change and after it, unchanged.</text>
+      <why>The largest function here is about 1,980 lines and feeds the pages the operator reads every day. Split without a pinned result, it comes back subtly different.</why>
+      <check kind="review">For each function split or moved: which test, merged before the change, proves the result is the same?</check>
+    </rule>
+    <rule id="move-or-change-never-both" sev="block">
+      <text>A commit either moves code without changing what it does, or changes what it does without moving it. A fix of behaviour found on the way is its own commit, with its own test, and is named in the pull request.</text>
+      <why>A diff that moves and changes at once cannot be reviewed: every line is new.</why>
+      <check kind="review">Does any commit both relocate code and alter a result, a query or a wait?</check>
+    </rule>
+    <rule id="one-crate-one-group-one-pull-request" sev="block">
+      <text>A pull request fixes the breaches of one group of rules in one crate, and is small enough to read. It leaves the three gates green and the crate working. The next starts when it is merged.</text>
+      <why>A pull request that fixes everything everywhere is merged unread or not at all.</why>
+      <check kind="review">Does the pull request touch more than one crate, or more than one group of rules?</check>
+    </rule>
+    <rule id="the-count-only-goes-down" sev="block">
+      <text>For every rule and every crate the number of breaches never rises, from the first count on: new code adds none, and a fix elsewhere does not pay for one here. When a crate reaches zero for a rule, the rule's check is switched on as a gate for that crate and stays on.</text>
+      <why>Without the ratchet the code is cleaned at one end and dirtied at the other.</why>
+      <check kind="test" >The audit, given the last recorded counts, fails when any count is higher.</check>
+    </rule>
+    <rule id="a-breach-is-fixed-not-marked" sev="block">
+      <text>A breach is removed by changing the code. A marker that excuses a line is written only where the rule's check names one and the line truly is the exception, with the reason in the comment. The pull request lists every marker it adds; more than markers-per-pull-request needs the operator's yes.</text>
+      <why>The cheapest way to pass a check is to silence it.</why>
+      <check kind="review">Does each marker the change adds give a reason that is true of that line?</check>
+    </rule>
+    <rule id="what-the-operator-sees-stays" sev="block">
+      <text>A fix does not change what a page shows, what a command prints, what a parameter means or what is captured. Where obeying a rule must change one of those (an empty answer that becomes an error, a read that becomes paged), the change is shown to the operator beside the old behaviour and waits for a yes.</text>
+      <why>A cleanup that changes a number on a chart is a regression the operator finds a week later.</why>
+      <check kind="review">Does any fix change a rendered value, a printed line or a row written? Each is listed in the pull request with the operator's yes.</check>
+    </rule>
+    <rule id="a-fix-is-proved-on-the-thing-it-fixes" sev="block">
+      <text>Every fix of cost or failure comes with the test this file names for that rule, and for a fix of speed or load, the measurement before and after. A fix of shape comes with the pinned tests still passing.</text>
+      <why>A refactor believed to be safe is how a working page breaks.</why>
+      <check kind="review">For each fix: the test or the two measurements that prove it.</check>
+    </rule>
+    <rule id="stop-and-ask" sev="block">
+      <text>The agent stops and hands the operator what it found when: a fix needs a file outside crates-in-scope, a schema change, a new dependency or a kernel verb that does not exist (the open element); two rules of this file disagree for a piece of code; or pinning tests show the code is wrong today in a way the operator can see.</text>
+      <why>The agent that chooses for the operator is the one that breaks the product.</why>
+      <check kind="review">Did the agent decide anything listed here by itself?</check>
+    </rule>
+  </group>
+
   <group id="spec" name="the spec the code is written from">
     <rule id="a-spec-is-walked-as-running-code" sev="block">
       <text>Before a spec is handed to a builder, its author walks every instruction as code running against the live instance for a month: what each pass costs, what happens when each call fails or never answers, what every combination of the switches does, what happens at a thousand times the volume. Each claim about the code it rests on is checked in that code, with the file.</text>
@@ -500,4 +555,59 @@
       <check kind="review">Did the builder decide anything the spec did not say? Each such decision is listed in the pull request.</check>
     </rule>
   </group>
+
+  <open>
+    <item id="a-verb-that-writes-many-rows">The kernel has no verb that writes many rows in one call, so bulk-write is one-row-per-call. SurrealQL's INSERT takes an array of records in one statement; a kernel verb built on it is a kernel change and the operator's to order. When it exists, bulk-write becomes kernel-batch-verb and the rule batches-not-rows-not-everything binds it.</item>
+    <item id="the-lints-on-the-kernel">The kernel crate takes the workspace lints by one line in its own Cargo.toml. That line is a kernel edit: the operator's.</item>
+    <item id="how-clippy-counts-nesting">Whether clippy's excessive_nesting counts the function's own block is to be read from a trial run when the lints are built; the value of nesting is then set so that the rule means levels inside a function.</item>
+  </open>
+
+  <baseline date="2026-12-21" of="main at c41bd08f" how="a line count and regular expressions over crates/*/src, test modules left out; rough, and replaced by the count of the rule measure-before-fixing">
+    <total source-files="122" functions="1471" files-over-file-lines="30" functions-over-fn-lines="76" longest-file="5510" longest-function="1979"/>
+    <crate name="superx-mod-recon" lines="19440" files-over-file-lines="13" functions-over-fn-lines="37" select-without-limit="23"/>
+    <crate name="superx-mod-ui" lines="16243" files-over-file-lines="8" functions-over-fn-lines="22" select-without-limit="21" narrowing-casts="63"/>
+    <crate name="superx-kernel" lines="6004" files-over-file-lines="5" functions-over-fn-lines="5" select-without-limit="8" lookups-by-name="26"/>
+    <crate name="superx-mod-specs" lines="4137" files-over-file-lines="2" functions-over-fn-lines="9" select-without-limit="10"/>
+    <crate name="superx-mod-entities" lines="2485" files-over-file-lines="1" functions-over-fn-lines="0" select-without-limit="12"/>
+    <crate name="superx" lines="1244" files-over-file-lines="0" functions-over-fn-lines="2"/>
+    <crate name="superx-ops" lines="693" files-over-file-lines="1" functions-over-fn-lines="1"/>
+    <crate name="superx-mod-hello" lines="109" files-over-file-lines="0" functions-over-fn-lines="0"/>
+    <found>No unwrap outside tests, no unbounded channel and no TODO in any crate. Three expect in all. Twelve uses of a time limit against 99 SELECT texts.</found>
+  </baseline>
+
+  <sources>
+    <source id="nasa-p10">G. Holzmann, The Power of 10: Rules for Developing Safety-Critical Code (NASA/JPL, 2006): simple control flow and no recursion; every loop with a fixed upper bound; no function longer than one printed page, about 60 lines; every return value checked; zero warnings from the first day.</source>
+    <source id="clippy">The Clippy lint configuration, doc.rust-lang.org/clippy/lint_configuration.html, read 2026-12-21: the keys and their defaults.</source>
+    <source id="tokio-blocking">A. Ryhl (Tokio maintainer), Async: What is blocking?, ryhl.io/blog/async-what-is-blocking, read 2026-12-21: 10 to 100 microseconds between awaits; spawn_blocking for blocking calls, a pool sized for computation for heavy computation, a thread of its own for work that never ends.</source>
+    <source id="tokio-channel">docs.rs/tokio, sync::mpsc::channel, read 2026-12-21: a full bounded channel makes the sender wait, which is what slows a producer to its consumer.</source>
+    <source id="aws-jitter">M. Brooker, Exponential Backoff and Jitter (AWS Architecture Blog, 2015): a capped exponential wait with the whole wait drawn at random between zero and the cap ("full jitter") gives the least work and the fewest collisions. Cited from the author's knowledge of it; the page did not load on 2026-12-21.</source>
+    <source id="sonar">SonarSource, Cognitive Complexity: a function is reported above 15. Cited from the author's knowledge of it; not re-read on 2026-12-21.</source>
+    <source id="surrealql-insert">surrealdb.com/docs/surrealql/statements/insert, read 2026-12-21: INSERT takes an array of records in one statement; no stated limit and no recommended batch size.</source>
+    <source id="this-repo">The incidents named in the why of the rules, and the baseline element.</source>
+  </sources>
+
+  <!-- The parameters. Change a value here and nowhere else. -->
+  <parameters>
+    <param id="fn-lines" value="60" clippy="too-many-lines-threshold" from="nasa-p10">Lines in one function. Clippy's own default is 100; 76 functions are over 60 today.</param>
+    <param id="file-lines" value="500" from="this-repo">Lines in one source file, its tests not counted. No published study fixes this number: it is set where a file here still does one job. 30 files are over it today.</param>
+    <param id="nesting" value="4" clippy="excessive-nesting-threshold" from="clippy">Levels of nested blocks inside one function. Clippy ships this lint switched off (0); see the open element.</param>
+    <param id="fn-args" value="7" clippy="too-many-arguments-threshold" from="clippy">Arguments of one function: Clippy's default, kept.</param>
+    <param id="cognitive-complexity" value="15" clippy="cognitive-complexity-threshold" from="sonar">How hard one function is to follow. Clippy's default is 25.</param>
+    <param id="fn-bool-args" value="1" clippy="max-fn-params-bools" from="this-repo">Bool arguments one function may take. Clippy's default is 3.</param>
+    <param id="struct-bools" value="3" clippy="max-struct-bools" from="clippy">Bool fields one struct may hold: Clippy's default, kept.</param>
+    <param id="expect-outside-tests" value="invariant-only" choices="forbid | invariant-only | allowed" from="this-repo">invariant-only: expect is written only where the value cannot be absent by the code's own construction (a constant that parses, a lock that cannot be poisoned), never on anything a file, the database, the network or the operator decides; its message and its marker say why. Today's audit allows every expect; there are three outside tests.</param>
+    <param id="panics-in-tests" value="allowed" choices="allowed | forbid" clippy="allow-unwrap-in-tests allow-expect-in-tests allow-panic-in-tests allow-indexing-slicing-in-tests" from="clippy">A test may unwrap, expect, panic and index: a failed test should stop loudly.</param>
+    <param id="min-retry-secs" value="1" unit="seconds" from="this-repo">The least time before something that failed is tried again.</param>
+    <param id="retry-factor" value="2" from="aws-jitter">What the wait is multiplied by after each further failure.</param>
+    <param id="retry-jitter" value="full" choices="none | full" from="aws-jitter">full: each wait is drawn at random between min-retry-secs and the grown wait. none: only where a single thing retries alone and a test must know the exact time.</param>
+    <param id="await-gap-us" value="100" unit="microseconds" from="tokio-blocking">A guide for review, not a gate: the longest async code should run between two awaits.</param>
+    <param id="shared-db-calls-at-once" value="1" from="this-repo">Where a module starts for calls it makes at once to a database capture also uses. Raised by a measurement that shows capture is not slowed, never by feel.</param>
+    <param id="batch-target-secs" value="1" unit="seconds" from="this-repo">About how long one batch of bulk work should take; the module's batch size parameter is set by measuring against it.</param>
+    <param id="bulk-write" value="one-row-per-call" choices="one-row-per-call | kernel-batch-verb" from="this-repo">How many rows one call writes. one-row-per-call until the kernel has a verb for many (the open element); a module never writes its own.</param>
+    <param id="applies-to" value="all-code" choices="changed-code | all-code" from="this-repo">all-code: the group "existing" is in force and merged code is brought to the rules. changed-code: only lines a change adds or edits are held to them.</param>
+    <param id="crates-in-scope" value="superx-mod-ui superx-mod-recon superx-mod-specs superx-mod-hello superx-ops superx superx-adapter-antigravity" from="this-repo">The crates the rules are enforced on and an agent may fix. superx-adapter-antigravity is on its build branch, not yet on main.</param>
+    <param id="crates-on-order" value="superx-kernel superx-mod-entities" from="this-repo">Reviewed and reported, changed only when the operator orders the crate by name: the kernel, and the crate that is another session's lane.</param>
+    <param id="fix-order" value="database loops failure bulk concurrency parameters logs tests libraries idiom shape cleanup" from="this-repo">The order the groups are fixed in for merged code: what can hurt the live instance first, the shape of the code last.</param>
+    <param id="markers-per-pull-request" value="3" from="this-repo">The most excusing markers one pull request may add without the operator's yes.</param>
+  </parameters>
 </rules>
