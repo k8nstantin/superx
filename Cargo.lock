@@ -4140,6 +4140,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "superx-adapter-antigravity"
+version = "1.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "superx-kernel",
+ "surrealdb",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "superx-kernel"
 version = "1.1.0"
 dependencies = [

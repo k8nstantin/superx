@@ -1,0 +1,75 @@
+[package]
+name = "superx-adapter-antigravity"
+description = "The Antigravity capture adapter: every line of every Antigravity transcript captured whole into the kernel's tables — its own executable, superx-adapter-antigravity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Its own executable (operator, 2026-12-21): its own process, never linked
+# into `superx` and never in the kernel's lists, so nothing it does can
+# reach capture or another adapter. It is added and removed without
+# touching the kernel.
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "superx-adapter-antigravity"
+path = "src/main.rs"
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+superx-kernel = { path = "../superx-kernel" }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "rt-multi-thread", "signal", "sync", "time"] }
+tracing.workspace = true
+tracing-appender.workspace = true
+
+[dev-dependencies]
+surrealdb.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+tracing-subscriber.workspace = true
+
+# The code rules' lints (specs/rules/code.xml, every check of kind lint but
+# `warnings`), switched on for this crate alone until the workspace has its
+# own table; their limits are in clippy.toml beside this file.
+[lints.rust]
+dead_code = "warn"
+missing_docs = "warn"
+unsafe_code = "warn"
+
+[lints.clippy]
+await_holding_lock = "warn"
+await_holding_refcell_ref = "warn"
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
+cognitive_complexity = "warn"
+dbg_macro = "warn"
+excessive_nesting = "warn"
+expect_used = "warn"
+fn_params_excessive_bools = "warn"
+indexing_slicing = "warn"
+infinite_loop = "warn"
+let_underscore_future = "warn"
+let_underscore_must_use = "warn"
+mem_forget = "warn"
+missing_errors_doc = "warn"
+needless_collect = "warn"
+needless_pass_by_value = "warn"
+panic = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+redundant_clone = "warn"
+string_slice = "warn"
+struct_excessive_bools = "warn"
+todo = "warn"
+too_many_arguments = "warn"
+too_many_lines = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+wildcard_enum_match_arm = "warn"
