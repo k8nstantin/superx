@@ -11,11 +11,15 @@
 //!
 //! - [`transcript`] finds transcripts and cuts complete lines;
 //! - [`line`] turns one line into what is written;
+//! - [`store`] is every call to the database;
 //! - [`capture`] is one pass;
 //! - [`params`] the parameters, [`registry`] the registry order,
-//!   [`instance`] the instance, [`daemon`] the process, [`status`] status.
+//!   [`instance`] the instance, [`daemon`] the process and its loop,
+//!   [`status`] status.
 
+use std::future::Future;
 use std::path::PathBuf;
+use std::time::Duration;
 
 pub mod capture;
 pub mod daemon;
@@ -24,6 +28,7 @@ pub mod line;
 pub mod params;
 pub mod registry;
 pub mod status;
+pub mod store;
 pub mod transcript;
 
 /// The adapter's registry name, the name of its folder in the instance, and
@@ -53,10 +58,33 @@ pub enum Error {
     Kernel(#[from] superx_kernel::KernelError),
     /// A file or folder could not be read.
     #[error("{}: {source}", path.display())]
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        /// The file or folder.
+        path: PathBuf,
+        /// Why it could not be read.
+        source: std::io::Error,
+    },
     /// A call ran past its time limit (`attr_antigravity_call_secs`).
-    #[error("{what} took longer than {secs} s")]
-    TimedOut { what: &'static str, secs: u64 },
+    #[error("{what} took longer than {millis} ms")]
+    TimedOut {
+        /// What was being done.
+        what: &'static str,
+        /// The limit it ran past.
+        millis: u128,
+    },
+    /// A line longer than `attr_antigravity_line_bytes_max`: never cut and
+    /// never sent, its transcript waits at it.
+    #[error(
+        "the line at byte {offset} is longer than {max_bytes} bytes ({seen_bytes} bytes seen)"
+    )]
+    LineTooLong {
+        /// The byte offset the line starts at.
+        offset: u64,
+        /// The bytes of it seen before the read stopped.
+        seen_bytes: u64,
+        /// `attr_antigravity_line_bytes_max` when it was seen.
+        max_bytes: u64,
+    },
     /// A row the adapter wrote reads back in a shape it never writes.
     #[error("{0}")]
     Corrupt(String),
@@ -67,3 +95,30 @@ pub enum Error {
 
 /// The crate's result.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// `step`, unless it runs past `limit`: every call to the database and every
+/// file read goes through here.
+///
+/// # Errors
+///
+/// [`Error::TimedOut`] when `step` ran past `limit`, else `step`'s own error.
+pub async fn within<T, E: Into<Error>>(
+    limit: Duration,
+    what: &'static str,
+    step: impl Future<Output = std::result::Result<T, E>>,
+) -> Result<T> {
+    match tokio::time::timeout(limit, step).await {
+        Ok(out) => out.map_err(Into::into),
+        Err(_) => Err(Error::TimedOut {
+            what,
+            millis: limit.as_millis(),
+        }),
+    }
+}
+
+/// `n` as the u64 every offset and size is: a length that fits in memory
+/// always fits.
+#[must_use]
+pub fn len64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}

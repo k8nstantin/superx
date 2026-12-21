@@ -38,10 +38,15 @@ struct Params {
 /// One instance, as this executable finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance {
+    /// The instance's home.
     pub home: PathBuf,
+    /// The substrate's endpoint.
     pub endpoint: String,
+    /// The substrate's namespace.
     pub namespace: String,
+    /// The substrate's database.
     pub database: String,
+    /// The datastore's folder; the credentials file is beside it.
     pub data_dir: PathBuf,
     /// What it logs, as `superx` logs: the instance's `log_filter`.
     pub log_filter: String,
@@ -57,36 +62,51 @@ impl Instance {
     pub fn read(home: &Path) -> Result<Self> {
         let path = home.join("params").join("superx.json");
         let params = match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str::<Params>(&text).map_err(|e| Error::Command(format!("{}: {e}", path.display())))?,
+            Ok(text) => serde_json::from_str::<Params>(&text)
+                .map_err(|e| Error::Command(format!("{}: {e}", path.display())))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Params::default(),
             Err(source) => return Err(Error::Io { path, source }),
         };
         let data_dir = params.data_dir.as_deref().unwrap_or(FALLBACK_DATA_DIR);
-        let data_dir = if Path::new(data_dir).is_absolute() { PathBuf::from(data_dir) } else { home.join(data_dir) };
+        let data_dir = if Path::new(data_dir).is_absolute() {
+            PathBuf::from(data_dir)
+        } else {
+            home.join(data_dir)
+        };
         Ok(Self {
             home: home.to_path_buf(),
-            endpoint: params.endpoint.unwrap_or_else(|| FALLBACK_ENDPOINT.to_string()),
-            namespace: params.namespace.unwrap_or_else(|| FALLBACK_NAMESPACE.to_string()),
-            database: params.database.unwrap_or_else(|| FALLBACK_DATABASE.to_string()),
+            endpoint: params
+                .endpoint
+                .unwrap_or_else(|| FALLBACK_ENDPOINT.to_string()),
+            namespace: params
+                .namespace
+                .unwrap_or_else(|| FALLBACK_NAMESPACE.to_string()),
+            database: params
+                .database
+                .unwrap_or_else(|| FALLBACK_DATABASE.to_string()),
             data_dir,
-            log_filter: params.log_filter.unwrap_or_else(|| FALLBACK_LOG_FILTER.to_string()),
+            log_filter: params
+                .log_filter
+                .unwrap_or_else(|| FALLBACK_LOG_FILTER.to_string()),
         })
     }
 
     /// The service password: the environment first, then the credentials
-    /// file `superx --initialize` wrote beside the datastore.
-    #[must_use]
-    pub fn password(&self) -> Option<String> {
+    /// file `superx --initialize` wrote beside the datastore. A file that
+    /// cannot be read is no password, as it is for `superx`.
+    pub async fn password(&self) -> Option<String> {
         if let Ok(pw) = std::env::var(PASSWORD_ENV) {
             if !pw.is_empty() {
                 return Some(pw);
             }
         }
-        let path = self.data_dir.parent().unwrap_or_else(|| Path::new(".")).join("superx-credentials");
-        std::fs::read_to_string(path)
-            .ok()
-            .map(|s| s.trim_end_matches(['\r', '\n']).to_string())
-            .filter(|s| !s.is_empty())
+        let path = self
+            .data_dir
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("superx-credentials");
+        let text = tokio::fs::read_to_string(path).await.ok()?;
+        Some(text.trim_end_matches(['\r', '\n']).to_string()).filter(|s| !s.is_empty())
     }
 
     /// Connect to the instance's substrate as its service account, within
@@ -97,14 +117,27 @@ impl Instance {
     /// No credentials, a substrate that refused, or one that did not answer
     /// within `limit`.
     pub async fn connect(&self, limit: Duration) -> Result<Kernel> {
-        let Some(password) = self.password() else {
-            return Err(Error::Command(format!("no credentials: export {PASSWORD_ENV} or run `superx --initialize` first")));
+        let Some(password) = self.password().await else {
+            return Err(Error::Command(format!(
+                "no credentials: export {PASSWORD_ENV} or run `superx --initialize` first"
+            )));
         };
-        let connecting = Kernel::connect_service_with_password(&self.endpoint, &self.namespace, &self.database, &password);
+        let connecting = Kernel::connect_service_with_password(
+            &self.endpoint,
+            &self.namespace,
+            &self.database,
+            &password,
+        );
         match tokio::time::timeout(limit, connecting).await {
             Ok(Ok(kernel)) => Ok(kernel.with_home(self.home.clone())),
-            Ok(Err(e)) => Err(Error::Command(format!("cannot reach the substrate at {}: {e}", self.endpoint))),
-            Err(_) => Err(Error::TimedOut { what: "reaching the substrate", secs: limit.as_secs() }),
+            Ok(Err(e)) => Err(Error::Command(format!(
+                "cannot reach the substrate at {}: {e}",
+                self.endpoint
+            ))),
+            Err(_) => Err(Error::TimedOut {
+                what: "reaching the substrate",
+                millis: limit.as_millis(),
+            }),
         }
     }
 
@@ -131,16 +164,36 @@ impl Instance {
 mod tests {
     use super::*;
 
-    fn scratch() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("superx-adapter-antigravity-instance-{}", superx_kernel::types::Uuid::new_v7()));
-        std::fs::create_dir_all(dir.join("params")).expect("dir");
-        dir
+    /// A scratch home, removed when dropped, a failed test included.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "superx-adapter-antigravity-instance-{}",
+                superx_kernel::types::Uuid::new_v7()
+            ));
+            std::fs::create_dir_all(dir.join("params")).expect("dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let removed = std::fs::remove_dir_all(&self.0);
+            assert!(
+                removed.is_ok() || std::thread::panicking(),
+                "scratch home {} not removed: {removed:?}",
+                self.0.display()
+            );
+        }
     }
 
     #[test]
     fn an_instance_reads_its_params_and_falls_back_as_superx_does() {
-        let home = scratch();
-        let none = Instance::read(&home).expect("no params file is the fallbacks");
+        let scratch = Home::new();
+        let home = &scratch.0;
+        let none = Instance::read(home).expect("no params file is the fallbacks");
         assert_eq!(none.endpoint, "ws://127.0.0.1:8000");
         assert_eq!(none.data_dir, home.join("db/superx-v2.db"));
         std::fs::write(
@@ -148,21 +201,39 @@ mod tests {
             r#"{"endpoint":"ws://127.0.0.1:9000","namespace":"n","database":"d","data_dir":"/abs/x.db","log_filter":"debug"}"#,
         )
         .expect("write");
-        let set = Instance::read(&home).expect("read");
-        assert_eq!((set.endpoint.as_str(), set.namespace.as_str(), set.database.as_str()), ("ws://127.0.0.1:9000", "n", "d"));
+        let set = Instance::read(home).expect("read");
+        assert_eq!(
+            (
+                set.endpoint.as_str(),
+                set.namespace.as_str(),
+                set.database.as_str()
+            ),
+            ("ws://127.0.0.1:9000", "n", "d")
+        );
         assert_eq!(set.data_dir, PathBuf::from("/abs/x.db"));
         std::fs::write(home.join("params/superx.json"), "{not json").expect("write");
-        assert!(Instance::read(&home).is_err(), "an unreadable params file is said");
-        std::fs::remove_dir_all(&home).expect("clean up");
+        assert!(
+            Instance::read(home).is_err(),
+            "an unreadable params file is said"
+        );
     }
 
     #[test]
     fn its_folder_holds_its_pid_file_and_its_logs() {
-        let home = scratch();
-        let instance = Instance::read(&home).expect("read");
-        assert_eq!(instance.module_dir(), home.join("modules/adapter_antigravity"));
-        assert_eq!(instance.pid_path(), home.join("modules/adapter_antigravity/superx-adapter-antigravity.pid"));
-        assert_eq!(instance.log_dir(), home.join("modules/adapter_antigravity/logs"));
-        std::fs::remove_dir_all(&home).expect("clean up");
+        let scratch = Home::new();
+        let home = &scratch.0;
+        let instance = Instance::read(home).expect("read");
+        assert_eq!(
+            instance.module_dir(),
+            home.join("modules/adapter_antigravity")
+        );
+        assert_eq!(
+            instance.pid_path(),
+            home.join("modules/adapter_antigravity/superx-adapter-antigravity.pid")
+        );
+        assert_eq!(
+            instance.log_dir(),
+            home.join("modules/adapter_antigravity/logs")
+        );
     }
 }

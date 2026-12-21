@@ -1,325 +1,609 @@
-//! Tests of a pass, against a kernel on the in-memory engine, with fixture
-//! transcripts of made-up content in a scratch root (spec step 11).
+//! Tests of a pass (spec step 14), against a kernel on the in-memory engine,
+//! with fixture transcripts of made-up content in a scratch root. Each test
+//! names the prove of the spec it is.
+#![cfg(test)]
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt as _;
-
 use common::*;
-use superx_adapter_antigravity::capture::{Capture, Outcome, CAPTURE_ERROR, REPLACED, TRANSCRIPT_EVENT, UNPARSED};
-use superx_adapter_antigravity::params::{self, NAMES, PASS_BYTES_PARAM, ROLES_PARAM, TRANSCRIPT_PARAM};
-use superx_adapter_antigravity::{status, ADAPTER_NAME};
+use superx_adapter_antigravity::capture::{
+    Outcome, CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT, UNPARSED,
+};
+use superx_adapter_antigravity::params::{
+    LINE_BYTES_PARAM, PARSED_DEPTH_PARAM, PASS_BYTES_PARAM, POLL_SECS_PARAM, RETRY_MAX_PARAM,
+    ROLES_PARAM, TRANSCRIPT_PARAM,
+};
+use superx_adapter_antigravity::{ADAPTER_NAME, AGENT_NAME};
 use superx_kernel::types::{Object, Value};
-use superx_kernel::{ModuleStatus, NodeKind};
+use superx_kernel::{Kernel, ModuleStatus, NodeKind};
 
+fn len(s: &str) -> u64 {
+    u64::try_from(s.len()).expect("small")
+}
+
+fn lines_of(s: &str) -> Vec<String> {
+    s.lines().map(str::to_string).collect()
+}
+
+/// Prove 5: every line one row, once, in file order, its text exact; an
+/// unparsed line between two is an event and both neighbours are captured;
+/// a line that is not UTF-8 is marked lossy.
 #[tokio::test]
 async fn every_line_is_one_row_once_in_file_order_with_its_text_exact() {
     let kernel = kernel().await;
     let root = Root::new();
-    adapter(&kernel, &root).await;
-    let lines = [
-        step(0, "USER_INPUT", "hello"),
-        step(1, "PLANNER_RESPONSE", "a reply"),
-        "this line is not json\n".to_string(),
-        step(2, "GENERIC", "a tool step"),
-        "   \n".to_string(),
-        step(3, "CHECKPOINT", ""),
-    ];
-    root.write("conv-a", lines.concat().as_bytes());
-    let report = pass(&kernel, &mut Capture::new()).await;
-    assert_eq!((report.outcome, report.lines, report.failed.len()), (Outcome::Ran, 5, 0), "four messages and one unparsed line");
+    let (a, b, c) = (
+        step(0, "USER_INPUT", "made-up question"),
+        step(1, "PLANNER_RESPONSE", "made-up answer"),
+        step(2, "GENERIC", "made-up tool"),
+    );
+    let mut bytes = format!("{a}not json at all\n{b}  \t \n{c}").into_bytes();
+    bytes.extend_from_slice(b"\xff\xfe not utf-8\n");
+    let path = root.write("conv-a", &bytes);
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    let report = pass_at(&kernel, &mut capture, 0).await;
+    assert_eq!(
+        (
+            report.outcome,
+            report.read,
+            report.lines,
+            report.cursors,
+            report.failed,
+            report.blank
+        ),
+        (Outcome::Ran, 1, 5, 1, 0, 1)
+    );
     let s = session(&kernel, "conv-a").await;
-    let want: Vec<String> = [&lines[0], &lines[1], &lines[3], &lines[5]].iter().map(|l| l.trim_end_matches('\n').to_string()).collect();
-    assert_eq!(texts(&kernel, &s).await, want, "each message's raw_text is its line exactly, in file order");
-    assert_eq!(roles(&kernel, &s).await, ["user", "assistant", "tool", "system"]);
+    assert_eq!(texts(&kernel, &s).await, [bare(&a), bare(&b), bare(&c)]);
+    assert_eq!(roles(&kernel, &s).await, ["user", "assistant", "tool"]);
     let unparsed = events(&kernel, TRANSCRIPT_EVENT).await;
-    assert_eq!(unparsed.len(), 1);
-    assert_eq!(text_of(&unparsed[0], "kind").as_deref(), Some(UNPARSED));
-    assert_eq!(text_of(&unparsed[0], "raw_text").as_deref(), Some("this line is not json"));
-    assert_eq!(text_of(&unparsed[0], "session").as_deref(), Some("conv-a"));
-    let total: u64 = lines.iter().map(|l| l.len() as u64).sum();
-    assert_eq!(cursor(&kernel, &s).await, (total, 5), "the cursor at the file's end, with the rows written");
+    assert_eq!(unparsed.len(), 2);
+    assert!(unparsed
+        .iter()
+        .all(|e| text_of(e, "kind").as_deref() == Some(UNPARSED)
+            && text_of(e, "session").as_deref() == Some("conv-a")));
+    assert_eq!(
+        text_of(&unparsed[0], "raw_text").as_deref(),
+        Some("not json at all")
+    );
+    assert_eq!(
+        count_of(&unparsed[0], "offset"),
+        Some(i64::try_from(a.len()).expect("small"))
+    );
+    assert!(unparsed[0].get("lossy").is_none());
+    assert_eq!(
+        text_of(&unparsed[1], "raw_text").as_deref(),
+        Some("\u{fffd}\u{fffd} not utf-8")
+    );
+    assert_eq!(unparsed[1].get("lossy"), Some(&Value::Bool(true)));
+    let saved = cursor(&kernel, &s).await;
+    assert_eq!(
+        (saved.file, saved.offset, saved.lines),
+        (
+            path.to_string_lossy().into_owned(),
+            u64::try_from(bytes.len()).expect("small"),
+            5
+        )
+    );
 }
 
+/// Prove 6: a line left waiting is captured once, whole, after its newline
+/// comes; while it waits at the same size the file is not read again. A
+/// step appended a second time is captured a second time.
 #[tokio::test]
-async fn a_line_left_waiting_is_captured_once_whole_and_a_step_appended_twice_twice() {
+async fn a_line_left_waiting_is_captured_once_whole_and_the_file_is_not_read_while_it_waits() {
     let kernel = kernel().await;
     let root = Root::new();
-    adapter(&kernel, &root).await;
-    let first = step(0, "USER_INPUT", "hi");
-    let half = r#"{"step_index":1,"type":"PLANNER_RESPONSE","content":"half"#;
-    let path = root.write("c", format!("{first}{half}").as_bytes());
-    let mut capture = Capture::new();
-    pass(&kernel, &mut capture).await;
-    let s = session(&kernel, "c").await;
-    assert_eq!(texts(&kernel, &s).await, [first.trim_end()], "the line without its newline waits");
-    append(&path, b" written\"}\n");
-    pass(&kernel, &mut capture).await;
-    let whole = format!("{half} written\"}}");
-    assert_eq!(texts(&kernel, &s).await, [first.trim_end(), whole.as_str()], "once, whole");
-    let background = step(2, "GENERIC", "a background tool step");
-    append(&path, background.as_bytes());
-    append(&path, step(3, "PLANNER_RESPONSE", "between").as_bytes());
-    append(&path, background.as_bytes());
-    pass(&kernel, &mut capture).await;
-    let got = texts(&kernel, &s).await;
-    assert_eq!(got.iter().filter(|t| **t == background.trim_end()).count(), 2, "a step Antigravity appended twice is two rows");
-    assert_eq!(got.len(), 5);
+    let first = step(0, "USER_INPUT", "made-up first");
+    let path = root.write(
+        "conv-a",
+        format!("{first}{{\"step_index\":1,\"content\":\"half").as_bytes(),
+    );
+    let seam = Seam::new(&kernel);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    assert_eq!(pass_at(&seam, &mut capture, 0).await.lines, 1);
+    let waiting = pass_at(&seam, &mut capture, 5).await;
+    assert_eq!(
+        (waiting.read, waiting.lines, waiting.cursors),
+        (0, 0, 0),
+        "the same size: not read again"
+    );
+    append(&path, b" a line\"}\n");
+    assert_eq!(pass_at(&seam, &mut capture, 10).await.lines, 1);
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(
+        texts(&kernel, &s).await,
+        [
+            bare(&first),
+            "{\"step_index\":1,\"content\":\"half a line\"}".to_string()
+        ]
+    );
+    append(&path, first.as_bytes());
+    assert_eq!(pass_at(&seam, &mut capture, 15).await.lines, 1);
+    assert_eq!(
+        texts(&kernel, &s)
+            .await
+            .iter()
+            .filter(|t| **t == bare(&first))
+            .count(),
+        2,
+        "appended twice, captured twice"
+    );
 }
 
+/// Prove 7: a restart resumes at the saved offset: no row twice, none
+/// missing, and the cursor's lines is the count of rows.
 #[tokio::test]
-async fn a_restart_resumes_at_the_saved_offset_with_no_row_twice_and_none_missing() {
+async fn a_restart_resumes_at_the_saved_offset() {
     let kernel = kernel().await;
     let root = Root::new();
-    let entity = adapter(&kernel, &root).await;
-    kernel.set_parameter(entity, PASS_BYTES_PARAM, int(40)).await.expect("small reads");
-    let lines: Vec<String> = (0..12).map(|i| step(i, "USER_INPUT", &format!("line {i}"))).collect();
-    root.write("c", lines.concat().as_bytes());
-    let first = pass(&kernel, &mut Capture::new()).await;
-    assert!(first.more, "a read of 40 bytes leaves bytes to take");
-    assert!(first.lines < 12);
-    // Each restart is a new memory: it reads its place from the cursor.
-    let mut passes = 1;
-    while count(&kernel, "message").await < 12 {
-        pass(&kernel, &mut Capture::new()).await;
-        passes += 1;
-        assert!(passes < 50, "it reaches the end");
-    }
-    let s = session(&kernel, "c").await;
-    let want: Vec<String> = lines.iter().map(|l| l.trim_end().to_string()).collect();
-    assert_eq!(texts(&kernel, &s).await, want, "no row twice, none missing");
-    assert_eq!(cursor(&kernel, &s).await.1, 12, "the cursor's lines is the count of rows");
-    assert_eq!(pass(&kernel, &mut Capture::new()).await.lines, 0, "a restart at the end writes nothing");
+    let path = root.write("conv-a", steps(0, 3).as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    pass_at(&kernel, &mut capture, 0).await;
+    append(&path, steps(3, 2).as_bytes());
+    let mut restarted = adapter(&kernel, &kernel, &root).await;
+    assert_eq!(pass_at(&kernel, &mut restarted, 0).await.lines, 2);
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(texts(&kernel, &s).await, lines_of(&steps(0, 5)));
+    assert_eq!(cursor(&kernel, &s).await.lines, 5);
 }
 
+/// Prove 8, its first half: a transcript that shrank is recorded and read
+/// again from its start.
 #[tokio::test]
-async fn a_transcript_that_shrank_is_recorded_and_read_again_from_its_start() {
+async fn a_transcript_that_shrank_is_recorded_as_replaced_and_read_from_its_start() {
     let kernel = kernel().await;
     let root = Root::new();
-    adapter(&kernel, &root).await;
-    let long = [step(0, "USER_INPUT", "one"), step(1, "PLANNER_RESPONSE", "two")].concat();
-    root.write("c", long.as_bytes());
-    let mut capture = Capture::new();
-    pass(&kernel, &mut capture).await;
-    let short = step(0, "USER_INPUT", "new");
-    root.write("c", short.as_bytes());
-    pass(&kernel, &mut capture).await;
-    let replaced: Vec<Object> = events(&kernel, TRANSCRIPT_EVENT).await.into_iter().filter(|o| text_of(o, "kind").as_deref() == Some(REPLACED)).collect();
+    let old = steps(0, 3);
+    let path = root.write("conv-a", old.as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    pass_at(&kernel, &mut capture, 0).await;
+    let new = step(9, "USER_INPUT", "made-up new start");
+    put(&path, new.as_bytes());
+    assert_eq!(pass_at(&kernel, &mut capture, 5).await.lines, 1);
+    let replaced = events(&kernel, TRANSCRIPT_EVENT).await;
     assert_eq!(replaced.len(), 1);
-    assert_eq!(replaced[0].get("saved_offset"), Some(&int(long.len() as i64)));
-    assert_eq!(replaced[0].get("size"), Some(&int(short.len() as i64)));
-    let s = session(&kernel, "c").await;
-    assert_eq!(texts(&kernel, &s).await.last().map(String::as_str), Some(short.trim_end()));
-    assert_eq!(cursor(&kernel, &s).await, (short.len() as u64, 1), "read again from its start");
+    assert_eq!(text_of(&replaced[0], "kind").as_deref(), Some(REPLACED));
+    assert_eq!(
+        count_of(&replaced[0], "saved_offset"),
+        Some(i64::try_from(old.len()).expect("small"))
+    );
+    assert_eq!(
+        count_of(&replaced[0], "size"),
+        Some(i64::try_from(new.len()).expect("small"))
+    );
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(texts(&kernel, &s).await.last(), Some(&bare(&new)));
+    let saved = cursor(&kernel, &s).await;
+    assert_eq!((saved.offset, saved.lines), (len(&new), 1));
 }
 
+/// Prove 8, its second half: a cursor that names another file is recorded
+/// as moved and the file is read from its start, not from the other file's
+/// offset.
 #[tokio::test]
-async fn two_conversations_are_two_sessions_each_with_its_own_cursor() {
+async fn a_cursor_that_names_another_file_is_recorded_as_moved_and_the_file_read_from_its_start() {
     let kernel = kernel().await;
     let root = Root::new();
-    adapter(&kernel, &root).await;
-    let a = step(0, "USER_INPUT", "in a");
-    let b = [step(0, "USER_INPUT", "in b"), step(1, "PLANNER_RESPONSE", "b replies")].concat();
-    root.write("conv-a", a.as_bytes());
-    root.write("conv-b", b.as_bytes());
-    pass(&kernel, &mut Capture::new()).await;
-    let (sa, sb) = (session(&kernel, "conv-a").await, session(&kernel, "conv-b").await);
+    let old = root.write("conv-a", steps(0, 4).as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    pass_at(&kernel, &mut capture, 0).await;
+    let other = root.0.join("brain/conv-a/other.jsonl");
+    put(&other, steps(10, 1).as_bytes());
+    set(
+        &kernel,
+        capture.entity(),
+        TRANSCRIPT_PARAM,
+        string("brain/*/other.jsonl"),
+    )
+    .await;
+    let mut restarted = adapter(&kernel, &kernel, &root).await;
+    assert_eq!(
+        pass_at(&kernel, &mut restarted, 0).await.lines,
+        1,
+        "read from its start, though shorter than the old file's offset"
+    );
+    let moved = events(&kernel, TRANSCRIPT_EVENT).await;
+    assert_eq!(moved.len(), 1);
+    assert_eq!(text_of(&moved[0], "kind").as_deref(), Some(MOVED));
+    assert_eq!(
+        text_of(&moved[0], "file"),
+        Some(other.to_string_lossy().into_owned())
+    );
+    assert_eq!(
+        text_of(&moved[0], "saved_file"),
+        Some(old.to_string_lossy().into_owned())
+    );
+    assert_eq!(
+        count_of(&moved[0], "saved_offset"),
+        Some(i64::try_from(steps(0, 4).len()).expect("small"))
+    );
+    let saved = cursor(&kernel, &session(&kernel, "conv-a").await).await;
+    assert_eq!(
+        (saved.file, saved.lines),
+        (other.to_string_lossy().into_owned(), 1)
+    );
+}
+
+/// Prove 9: two conversations, two sessions, each with its own cursor.
+#[tokio::test]
+async fn two_conversations_give_two_sessions_each_with_its_own_cursor() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let a = root.write("conv-a", steps(0, 2).as_bytes());
+    let b = root.write("conv-b", steps(0, 3).as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    assert_eq!(pass_at(&kernel, &mut capture, 0).await.cursors, 2);
+    let (sa, sb) = (
+        session(&kernel, "conv-a").await,
+        session(&kernel, "conv-b").await,
+    );
     assert_ne!(sa, sb);
-    assert_eq!(cursor(&kernel, &sa).await, (a.len() as u64, 1));
-    assert_eq!(cursor(&kernel, &sb).await, (b.len() as u64, 2));
+    let (ca, cb) = (cursor(&kernel, &sa).await, cursor(&kernel, &sb).await);
+    assert_eq!((ca.file, ca.lines), (a.to_string_lossy().into_owned(), 2));
+    assert_eq!((cb.file, cb.lines), (b.to_string_lossy().into_owned(), 3));
+    assert_eq!(
+        texts(&kernel, &sa).await.len() + texts(&kernel, &sb).await.len(),
+        5
+    );
 }
 
+/// Prove 10: a transcript that cannot be read fails alone, and one
+/// capture_error names it.
 #[tokio::test]
-async fn a_missing_root_and_an_empty_brain_capture_nothing_and_fail_nothing() {
+async fn a_transcript_that_cannot_be_read_fails_alone() {
     let kernel = kernel().await;
     let root = Root::new();
-    adapter(&kernel, &root).await;
-    let before = counts(&kernel).await;
-    let none = pass(&kernel, &mut Capture::new()).await;
-    assert_eq!((none.outcome, none.lines, none.failed.len()), (Outcome::Ran, 0, 0), "an empty root");
-    std::fs::create_dir_all(root.0.join("brain")).expect("empty brain");
-    assert_eq!(pass(&kernel, &mut Capture::new()).await.lines, 0);
-    std::fs::remove_dir_all(&root.0).expect("the root gone");
-    let gone = pass(&kernel, &mut Capture::new()).await;
-    assert_eq!((gone.lines, gone.failed.len()), (0, 0), "a root that does not exist");
-    assert_eq!(counts(&kernel).await, before, "nothing written");
-}
-
-#[tokio::test]
-async fn one_transcript_that_cannot_be_read_fails_alone() {
-    let kernel = kernel().await;
-    let root = Root::new();
-    adapter(&kernel, &root).await;
-    let locked = root.write("conv-a", step(0, "USER_INPUT", "locked").as_bytes());
-    root.write("conv-b", step(0, "USER_INPUT", "readable").as_bytes());
-    // A file that cannot be opened for reading. (A folder where the file
-    // should be is no transcript at all: step 4 keeps files only.)
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("lock");
-    let report = pass(&kernel, &mut Capture::new()).await;
-    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).expect("unlock");
-    assert_eq!(report.failed, ["conv-a"]);
-    assert_eq!(texts(&kernel, &session(&kernel, "conv-b").await).await.len(), 1, "the other is captured");
+    let shut = root.write("conv-a", steps(0, 2).as_bytes());
+    root.write("conv-b", steps(0, 2).as_bytes());
+    let _mode = Mode::set(&shut, 0o000);
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    let report = pass_at(&kernel, &mut capture, 0).await;
+    assert_eq!((report.failed, report.lines), (1, 2));
+    assert_eq!(
+        texts(&kernel, &session(&kernel, "conv-b").await)
+            .await
+            .len(),
+        2
+    );
     let errors = events(&kernel, CAPTURE_ERROR).await;
     assert_eq!(errors.len(), 1);
-    assert_eq!(text_of(&errors[0], "source").as_deref(), Some("antigravity/conv-a"), "it names the first");
-    assert!(text_of(&errors[0], "error").is_some_and(|e| e.contains("transcript_full.jsonl")));
+    assert_eq!(
+        text_of(&errors[0], "source"),
+        Some(format!("{AGENT_NAME}/conv-a"))
+    );
+    assert!(text_of(&errors[0], "error").is_some_and(|e| e.contains(&*shut.to_string_lossy())));
 }
 
+/// Prove 11, its first half: a write that fails mid-read: the lines before
+/// it are not written again, and it and those after are captured next try.
 #[tokio::test]
-async fn a_write_that_fails_mid_read_writes_no_line_twice_and_the_next_pass_takes_the_rest() {
+async fn a_write_that_fails_mid_read_resumes_at_the_line_that_failed() {
     let kernel = kernel().await;
     let root = Root::new();
-    adapter(&kernel, &root).await;
-    let lines: Vec<String> = (0..5).map(|i| step(i, "USER_INPUT", &format!("line {i}"))).collect();
-    root.write("c", lines.concat().as_bytes());
-    let mut capture = Capture::new();
-    let failing = Seam::new(&kernel, 3);
-    let report = pass_through(&kernel, &failing, &mut capture).await;
-    assert_eq!(report.failed, ["c"]);
-    let s = session(&kernel, "c").await;
-    assert_eq!(texts(&kernel, &s).await.len(), 2, "the lines before the one that failed");
-    assert_eq!(cursor(&kernel, &s).await, ((lines[0].len() + lines[1].len()) as u64, 2), "their cursor written");
-    pass(&kernel, &mut capture).await;
-    let want: Vec<String> = lines.iter().map(|l| l.trim_end().to_string()).collect();
-    assert_eq!(texts(&kernel, &s).await, want, "the failed line and those after it, and none twice");
+    root.write("conv-a", steps(0, 4).as_bytes());
+    let seam = Seam::new(&kernel);
+    seam.at("message", 2, Act::Fail);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    let failed = pass_at(&seam, &mut capture, 0).await;
+    assert_eq!(
+        (failed.failed, failed.lines, failed.cursors),
+        (1, 1, 1),
+        "the line before it written, with its cursor"
+    );
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(cursor(&kernel, &s).await.offset, len(&steps(0, 1)));
+    assert_eq!(pass_at(&seam, &mut capture, 5).await.lines, 3);
+    assert_eq!(
+        texts(&kernel, &s).await,
+        lines_of(&steps(0, 4)),
+        "no line twice, none missing"
+    );
 }
 
+/// Prove 11, its second half: a cursor whose write fails is written by the
+/// next try, which writes no line again.
 #[tokio::test]
-async fn disabled_a_pass_captures_nothing_and_enabled_again_it_resumes() {
+async fn a_cursor_that_fails_is_written_by_the_next_try_which_writes_no_line_again() {
     let kernel = kernel().await;
     let root = Root::new();
-    adapter(&kernel, &root).await;
-    let path = root.write("c", step(0, "USER_INPUT", "before").as_bytes());
-    let mut capture = Capture::new();
-    pass(&kernel, &mut capture).await;
-    kernel.set_module_status(NodeKind::Adapter, ADAPTER_NAME, ModuleStatus::Disabled).await.expect("disable");
-    append(&path, step(1, "USER_INPUT", "while disabled").as_bytes());
-    let off = pass(&kernel, &mut capture).await;
+    root.write("conv-a", steps(0, 3).as_bytes());
+    let seam = Seam::new(&kernel);
+    seam.at("cursor", 1, Act::Fail);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    let failed = pass_at(&seam, &mut capture, 0).await;
+    assert_eq!((failed.failed, failed.lines, failed.cursors), (1, 3, 0));
+    let mark = seam.made().len();
+    let next = pass_at(&seam, &mut capture, 5).await;
+    assert_eq!((next.failed, next.lines, next.cursors), (0, 0, 1));
+    let made = seam.since(mark);
+    assert_eq!(made.iter().filter(|c| **c == "cursor").count(), 1);
+    assert_eq!(
+        made.iter()
+            .filter(|c| matches!(**c, "message" | "event"))
+            .count(),
+        0,
+        "no line again"
+    );
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(
+        (
+            texts(&kernel, &s).await.len(),
+            cursor(&kernel, &s).await.lines
+        ),
+        (3, 3)
+    );
+}
+
+/// Prove 12: a line nested deeper than the bound is a message with no raw
+/// and its text whole; one nested exactly that deep has its raw.
+#[tokio::test]
+async fn a_line_nested_deeper_than_the_bound_keeps_its_text_alone() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let exactly = "{\"type\":\"GENERIC\",\"content\":\"x\",\"d\":{\"e\":{\"f\":1}}}";
+    let deeper = "{\"type\":\"GENERIC\",\"content\":\"y\",\"d\":{\"e\":{\"f\":{\"g\":1}}}}";
+    root.write("conv-a", format!("{exactly}\n{deeper}\n").as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    set(&kernel, capture.entity(), PARSED_DEPTH_PARAM, int(3)).await;
+    pass_at(&kernel, &mut capture, 0).await;
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(has_raw(&kernel, &s).await, [true, false]);
+    assert_eq!(texts(&kernel, &s).await, [exactly, deeper]);
+}
+
+/// Prove 13: a transcript that keeps failing is tried at the waits of step
+/// 9 and at no other time, as many capture_error rows as tries, never more
+/// than the most apart; a try that does not fail ends the waiting.
+#[tokio::test]
+async fn a_transcript_that_keeps_failing_is_tried_ever_more_rarely_up_to_the_most() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let path = root.write("conv-a", steps(0, 1).as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    set(&kernel, capture.entity(), RETRY_MAX_PARAM, int(20)).await;
+    let mode = Mode::set(&path, 0o000);
+    let mut tried = Vec::new();
+    for t in (0..=60).step_by(5) {
+        if pass_at(&kernel, &mut capture, t).await.failed == 1 {
+            tried.push(t);
+        }
+    }
+    assert_eq!(
+        tried,
+        [0, 5, 15, 35, 55],
+        "waits of 5, 10, 20, then 20: never more than the most"
+    );
+    assert_eq!(events(&kernel, CAPTURE_ERROR).await.len(), tried.len());
+    drop(mode);
+    let mut fixed = Vec::new();
+    for t in (60..=80).step_by(5) {
+        let r = pass_at(&kernel, &mut capture, t).await;
+        fixed.push((t, r.lines, r.failed));
+    }
+    assert_eq!(
+        fixed,
+        [(60, 0, 0), (65, 0, 0), (70, 0, 0), (75, 1, 0), (80, 0, 0)],
+        "tried at its next try, which ends the waiting"
+    );
+    let _shut_again = Mode::set(&path, 0o000);
+    grow_while_shut(&path);
+    assert_eq!(pass_at(&kernel, &mut capture, 85).await.failed, 1);
+    assert_eq!(
+        pass_at(&kernel, &mut capture, 90).await.failed,
+        1,
+        "the wait starts again at the poll"
+    );
+}
+
+/// The file grows, its mode opened for the append alone.
+fn grow_while_shut(path: &std::path::Path) {
+    let _open = Mode::set(path, 0o644);
+    append(path, steps(1, 1).as_bytes());
+}
+
+/// Prove 15: quiet when idle: after a pass that captured everything, a
+/// second makes exactly the 11 calls of every pass; no pass makes a lookup
+/// by name but ensure_session's, once for each transcript.
+#[tokio::test]
+async fn an_idle_pass_makes_exactly_the_eleven_calls_of_every_pass() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    root.write("conv-a", steps(0, 2).as_bytes());
+    root.write("conv-b", steps(0, 2).as_bytes());
+    let seam = Seam::new(&kernel);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    let begun = seam.made();
+    assert_eq!(
+        begun,
+        [
+            "register",
+            "mark_starting",
+            "ensure_agent",
+            "ensure_cursor_type"
+        ],
+        "once, as run begins"
+    );
+    pass_at(&seam, &mut capture, 0).await;
+    let first = seam.since(begun.len());
+    assert_eq!(first.iter().filter(|c| **c == "ensure_session").count(), 2);
+    assert!(
+        first.iter().all(|c| !matches!(
+            *c,
+            "register" | "find_module" | "find_session" | "ensure_agent" | "ensure_cursor_type"
+        )),
+        "{first:?}"
+    );
+    let mark = seam.made().len();
+    pass_at(&seam, &mut capture, 5).await;
+    let mut idle = seam.since(mark);
+    assert_eq!(idle.pop(), Some("switch"));
+    assert_eq!(idle, ["parameter"; 10]);
+}
+
+/// Prove 16: disabled, a pass captures nothing; enabled again, it resumes at
+/// the saved offset; paused, it captures nothing.
+#[tokio::test]
+async fn disabled_or_paused_a_pass_captures_nothing_and_enabled_it_resumes() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let path = root.write("conv-a", steps(0, 2).as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    pass_at(&kernel, &mut capture, 0).await;
+    append(&path, steps(2, 2).as_bytes());
+    kernel
+        .set_module_status(NodeKind::Adapter, ADAPTER_NAME, ModuleStatus::Disabled)
+        .await
+        .expect("disabled");
+    let off = pass_at(&kernel, &mut capture, 5).await;
     assert_eq!((off.outcome, off.lines), (Outcome::Disabled, 0));
-    kernel.set_module_status(NodeKind::Adapter, ADAPTER_NAME, ModuleStatus::Enabled).await.expect("enable");
-    let on = pass(&kernel, &mut capture).await;
-    assert_eq!((on.outcome, on.lines), (Outcome::Ran, 1), "it resumes at the saved offset");
-    assert_eq!(texts(&kernel, &session(&kernel, "c").await).await.len(), 2);
+    kernel
+        .set_module_status(NodeKind::Adapter, ADAPTER_NAME, ModuleStatus::Enabled)
+        .await
+        .expect("enabled");
+    set(&kernel, capture.entity(), POLL_SECS_PARAM, int(0)).await;
+    let paused = pass_at(&kernel, &mut capture, 10).await;
+    assert_eq!((paused.outcome, paused.lines), (Outcome::Paused, 0));
+    set(&kernel, capture.entity(), POLL_SECS_PARAM, int(5)).await;
+    assert_eq!(pass_at(&kernel, &mut capture, 15).await.lines, 2);
+    assert_eq!(
+        texts(&kernel, &session(&kernel, "conv-a").await).await,
+        lines_of(&steps(0, 4))
+    );
 }
 
+/// Prove 19, its part against the database: a refused value runs on its
+/// fallback; the roles changed move a type; the pattern changed finds the
+/// transcripts under it.
 #[tokio::test]
-async fn quiet_when_idle_a_second_pass_makes_no_write_and_no_call_for_any_transcript() {
+async fn the_parameters_steer_the_pass() {
     let kernel = kernel().await;
     let root = Root::new();
-    adapter(&kernel, &root).await;
-    root.write("a", step(0, "USER_INPUT", "x").as_bytes());
-    root.write("b", step(0, "USER_INPUT", "y").as_bytes());
-    let mut capture = Capture::new();
-    pass(&kernel, &mut capture).await;
-    assert_eq!(capture.first_sights(), 2);
-    let before = counts(&kernel).await;
-    let seam = Seam::new(&kernel, 0);
-    let idle = pass_through(&kernel, &seam, &mut capture).await;
-    assert_eq!(idle.lines, 0);
-    assert_eq!(seam.calls(), 0, "no write");
-    assert_eq!(capture.first_sights(), 2, "no transcript read from the database again");
-    assert_eq!(counts(&kernel).await, before, "no row");
+    let path = root.write("conv-a", step(0, "GENERIC", "made-up tool").as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    set(&kernel, capture.entity(), PASS_BYTES_PARAM, string("lots")).await;
+    assert_eq!(
+        pass_at(&kernel, &mut capture, 0).await.lines,
+        1,
+        "a refused value runs on its fallback"
+    );
+    let mut roles = Object::new();
+    roles.insert("GENERIC".to_string(), string("assistant"));
+    roles.insert("*".to_string(), string("system"));
+    set(&kernel, capture.entity(), ROLES_PARAM, Value::Object(roles)).await;
+    append(&path, step(1, "GENERIC", "made-up tool again").as_bytes());
+    pass_at(&kernel, &mut capture, 5).await;
+    assert_eq!(roles_of(&kernel, "conv-a").await, ["tool", "assistant"]);
+    put(&root.0.join("convs/conv-z/t.jsonl"), steps(0, 2).as_bytes());
+    set(
+        &kernel,
+        capture.entity(),
+        TRANSCRIPT_PARAM,
+        string("convs/*/t.jsonl"),
+    )
+    .await;
+    assert_eq!(pass_at(&kernel, &mut capture, 10).await.lines, 2);
+    assert_eq!(
+        texts(&kernel, &session(&kernel, "conv-z").await)
+            .await
+            .len(),
+        2
+    );
 }
 
+async fn roles_of(kernel: &Kernel, conversation: &str) -> Vec<String> {
+    roles(kernel, &session(kernel, conversation).await).await
+}
+
+/// Prove 22: the adapter opens transcripts for reading only: a transcript
+/// no one may write is captured and left byte for byte as it was.
 #[tokio::test]
-async fn parameters_of_the_wrong_shape_are_refused_and_set_ones_change_what_a_pass_does() {
+async fn transcripts_are_opened_for_reading_only() {
     let kernel = kernel().await;
     let root = Root::new();
-    let entity = adapter(&kernel, &root).await;
-    for name in NAMES {
-        let wrong = if name == params::ROOT_PARAM { int(7) } else { Value::String("*/*".to_string()) };
-        kernel.set_parameter(entity.clone(), name, wrong).await.expect("set");
+    let bytes = steps(0, 3);
+    let path = root.write("conv-a", bytes.as_bytes());
+    let _read_only = Mode::set(&path, 0o444);
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    assert_eq!(pass_at(&kernel, &mut capture, 0).await.lines, 3);
+    assert_eq!(std::fs::read(&path).expect("read"), bytes.as_bytes());
+}
+
+/// Prove 22, its second half: the scratch root holds nothing once its guard
+/// is dropped.
+#[test]
+fn the_scratch_root_is_gone_once_its_guard_is_dropped() {
+    let root = Root::new();
+    root.write("conv-a", b"made-up\n");
+    let path = root.0.clone();
+    drop(root);
+    assert!(!path.exists());
+}
+
+/// Prove 23: a line longer than the bound is neither written nor cut; the
+/// lines before it are captured; one capture_error; then the transcript
+/// waits in silence until the bound is raised.
+#[tokio::test]
+async fn a_line_longer_than_the_bound_waits_in_silence_until_the_bound_is_raised() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let (short, after) = (
+        step(0, "USER_INPUT", "made-up short"),
+        step(2, "USER_INPUT", "made-up after"),
+    );
+    let long = step(1, "GENERIC", &"z".repeat(300));
+    root.write("conv-a", format!("{short}{long}{after}").as_bytes());
+    let seam = Seam::new(&kernel);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    set(&kernel, capture.entity(), LINE_BYTES_PARAM, int(200)).await;
+    let first = pass_at(&seam, &mut capture, 0).await;
+    assert_eq!((first.lines, first.cursors, first.failed), (1, 1, 1));
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(cursor(&kernel, &s).await.offset, len(&short));
+    let errors = events(&kernel, CAPTURE_ERROR).await;
+    assert_eq!(errors.len(), 1);
+    assert!(
+        text_of(&errors[0], "error").is_some_and(|e| e.contains(&format!("byte {}", short.len())))
+    );
+    for t in [5, 10, 300, 600] {
+        let mark = seam.made().len();
+        let r = pass_at(&seam, &mut capture, t).await;
+        assert_eq!(
+            (r.read, r.failed, r.lines),
+            (0, 0, 0),
+            "not read or tried at {t}"
+        );
+        assert_eq!(seam.since(mark).len(), 11, "nothing more recorded at {t}");
     }
-    let refused = params::resolve(&kernel).await.expect("resolve");
-    assert_eq!(refused.refused().map(|s| s.name).collect::<Vec<_>>(), NAMES, "each refused by name");
-    assert_eq!(refused.params, params::fallback(params::home().as_deref()).params, "each runs on its fallback");
+    assert_eq!(events(&kernel, CAPTURE_ERROR).await.len(), 1);
+    set(&kernel, capture.entity(), LINE_BYTES_PARAM, int(1000)).await;
+    assert_eq!(pass_at(&seam, &mut capture, 605).await.lines, 2);
+    assert_eq!(
+        texts(&kernel, &s).await,
+        [bare(&short), bare(&long), bare(&after)]
+    );
+}
 
-    let entity = adapter(&kernel, &root).await;
-    let mut moved_roles = Object::new();
-    moved_roles.insert("USER_INPUT".to_string(), Value::String("operator".to_string()));
-    moved_roles.insert("*".to_string(), Value::String("system".to_string()));
-    kernel.set_parameter(entity.clone(), ROLES_PARAM, Value::Object(moved_roles)).await.expect("roles");
-    kernel.set_parameter(entity.clone(), TRANSCRIPT_PARAM, Value::String("convs/*/t.jsonl".to_string())).await.expect("pattern");
-    for name in [params::POLL_SECS_PARAM, PASS_BYTES_PARAM, params::CALL_SECS_PARAM] {
-        kernel.set_parameter(entity.clone(), name, int(5)).await.expect("set");
+/// Prove 23, its second half: a file many times the read's size is
+/// captured whole over passes.
+#[tokio::test]
+async fn a_file_many_times_the_read_is_captured_whole_over_passes() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let bytes = steps(0, 40);
+    root.write("conv-a", bytes.as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    set(&kernel, capture.entity(), PASS_BYTES_PARAM, int(256)).await;
+    let mut passes = 0;
+    // bounded-by: 100 passes; each that wrote moved the offset.
+    for t in 0..100 {
+        if !pass_at(&kernel, &mut capture, t).await.wrote() {
+            break;
+        }
+        passes += 1;
     }
-    root.write("ignored", step(0, "USER_INPUT", "under the old pattern").as_bytes());
-    let moved = root.0.join("convs/new/t.jsonl");
-    std::fs::create_dir_all(moved.parent().expect("parent")).expect("folders");
-    std::fs::write(&moved, step(0, "USER_INPUT", "under the new pattern")).expect("write");
-    let report = pass(&kernel, &mut Capture::new()).await;
-    assert_eq!(report.lines, 1, "only the transcript the new pattern finds");
-    let s = session(&kernel, "new").await;
-    assert_eq!(roles(&kernel, &s).await, ["operator"], "the type moved to its new role");
-}
-
-#[tokio::test]
-async fn status_gives_each_transcripts_place_and_writes_no_row() {
-    let kernel = kernel().await;
-    let root = Root::new();
-    adapter(&kernel, &root).await;
-    let a = [step(0, "USER_INPUT", "a"), step(1, "PLANNER_RESPONSE", "b")].concat();
-    root.write("c", a.as_bytes());
-    let before = counts(&kernel).await;
-    let fresh = status::gather(&kernel).await.expect("status");
-    assert_eq!(counts(&kernel).await, before, "status writes no row");
-    assert_eq!(fresh.transcripts.len(), 1);
-    let t = &fresh.transcripts[0];
-    assert_eq!((t.conversation.as_str(), t.size, t.offset, t.lines, t.unread()), ("c", a.len() as u64, 0, 0, a.len() as u64), "before any capture");
-    pass(&kernel, &mut Capture::new()).await;
-    let after = counts(&kernel).await;
-    let done = status::gather(&kernel).await.expect("status");
-    assert_eq!(counts(&kernel).await, after, "status writes no row");
-    let t = &done.transcripts[0];
-    assert_eq!((t.offset, t.lines, t.unread()), (a.len() as u64, 2, 0), "wholly captured");
-    let json = status::as_json(None, &done);
-    assert_eq!(json["transcripts"][0]["unread"], 0);
-    assert_eq!(json["running"], false);
-    assert_eq!(json["parameters"].as_array().map(Vec::len), Some(NAMES.len()));
-}
-
-#[tokio::test]
-async fn registered_as_an_adapter_the_kernels_boot_still_succeeds_and_still_finds_it() {
-    let kernel = kernel().await;
-    let root = Root::new();
-    adapter(&kernel, &root).await;
-    let report = superx_kernel::boot(&kernel).await.expect("boot returns Ok");
-    assert!(!format!("{report:?}").contains(ADAPTER_NAME), "boot starts only what is compiled into it");
-    assert!(kernel.find_module_by_name(NodeKind::Adapter, ADAPTER_NAME).await.expect("lookup").is_some());
-}
-
-#[tokio::test]
-async fn transcripts_are_opened_for_reading_only_and_no_test_root_is_a_real_one() {
-    let kernel = kernel().await;
-    let root = Root::new();
-    assert!(root.0.starts_with(std::env::temp_dir()), "a scratch root");
-    if let Some(home) = params::home() {
-        assert!(!root.0.starts_with(home.join(".gemini")), "never a real Antigravity root");
-    }
-    adapter(&kernel, &root).await;
-    let path = root.write("c", step(0, "USER_INPUT", "read only").as_bytes());
-    let folder = path.parent().expect("parent").to_path_buf();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).expect("read-only file");
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).expect("read-only folder");
-    let report = pass(&kernel, &mut Capture::new()).await;
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).expect("restore");
-    assert_eq!((report.lines, report.failed.len()), (1, 0), "captured from a file and folder it cannot write");
-    let names: Vec<String> = std::fs::read_dir(&folder).expect("list").map(|e| e.expect("entry").file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, ["transcript_full.jsonl"], "nothing created beside it");
-}
-
-#[tokio::test]
-async fn a_line_that_is_not_valid_utf8_is_marked_lossy_and_the_lines_after_it_are_captured() {
-    let kernel = kernel().await;
-    let root = Root::new();
-    adapter(&kernel, &root).await;
-    let mut bytes = b"{\"content\":\"\xff\"}\n".to_vec();
-    bytes.extend(step(1, "USER_INPUT", "after").as_bytes());
-    root.write("c", &bytes);
-    pass(&kernel, &mut Capture::new()).await;
-    let unparsed = events(&kernel, TRANSCRIPT_EVENT).await;
-    assert_eq!(unparsed.len(), 1);
-    assert_eq!(unparsed[0].get("lossy"), Some(&Value::Bool(true)));
-    assert_eq!(text_of(&unparsed[0], "raw_text").as_deref(), Some("{\"content\":\"\u{FFFD}\"}"));
-    assert_eq!(texts(&kernel, &session(&kernel, "c").await).await.len(), 1, "the line after it");
+    assert!(passes > 10, "{passes} passes");
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(texts(&kernel, &s).await, lines_of(&bytes));
+    assert_eq!(cursor(&kernel, &s).await.offset, len(&bytes));
 }

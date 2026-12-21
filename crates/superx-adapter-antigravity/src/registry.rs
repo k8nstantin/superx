@@ -5,10 +5,13 @@
 //! and is in no compile-time list: the kernel's boot walks its own inventory
 //! only and leaves this entry alone.
 
-use superx_kernel::types::RecordId;
-use superx_kernel::{Kernel, KernelModuleDescriptor, NodeKind, Result};
+use std::time::Duration;
 
-use crate::ADAPTER_NAME;
+use superx_kernel::types::RecordId;
+use superx_kernel::{KernelModuleDescriptor, NodeKind};
+
+use crate::store::Store;
+use crate::{within, Result, ADAPTER_NAME};
 
 /// The adapter's descriptor.
 #[must_use]
@@ -22,14 +25,15 @@ pub fn descriptor() -> KernelModuleDescriptor {
     }
 }
 
-/// Register (again, when it ran before) and say it is starting.
+/// Register (again, when it ran before) and say it is starting: the
+/// registry entity, which the process holds and never looks up again.
 ///
 /// # Errors
 ///
-/// [`superx_kernel::KernelError`] when the registry cannot be written.
-pub async fn starting(kernel: &Kernel) -> Result<RecordId> {
-    let entity = kernel.register_module(&descriptor()).await?;
-    kernel.mark_starting(NodeKind::Adapter, ADAPTER_NAME).await?;
+/// The registry could not be written inside `limit`.
+pub async fn starting(store: &dyn Store, limit: Duration) -> Result<RecordId> {
+    let entity = within(limit, "registering", store.register()).await?;
+    within(limit, "saying it is starting", store.mark_starting()).await?;
     Ok(entity)
 }
 
@@ -37,25 +41,25 @@ pub async fn starting(kernel: &Kernel) -> Result<RecordId> {
 ///
 /// # Errors
 ///
-/// [`superx_kernel::KernelError`] when the registry cannot be written.
-pub async fn active(kernel: &Kernel, startup_ms: u64) -> Result<()> {
-    kernel.mark_active(NodeKind::Adapter, ADAPTER_NAME, startup_ms).await
+/// The registry could not be written inside `limit`.
+pub async fn active(store: &dyn Store, startup_ms: u64, limit: Duration) -> Result<()> {
+    within(limit, "saying it is active", store.mark_active(startup_ms)).await
 }
 
 /// It could not start, and why.
 ///
 /// # Errors
 ///
-/// [`superx_kernel::KernelError`] when the registry cannot be written.
-pub async fn failed(kernel: &Kernel, why: &str) -> Result<()> {
-    kernel.mark_failed(NodeKind::Adapter, ADAPTER_NAME, why, "startup").await
+/// The registry could not be written inside `limit`.
+pub async fn failed(store: &dyn Store, why: &str, limit: Duration) -> Result<()> {
+    within(limit, "saying it failed", store.mark_failed(why)).await
 }
 
 /// It stopped.
 ///
 /// # Errors
 ///
-/// [`superx_kernel::KernelError`] when the registry cannot be written.
-pub async fn stopped(kernel: &Kernel) -> Result<()> {
-    kernel.mark_disabled(NodeKind::Adapter, ADAPTER_NAME).await
+/// The registry could not be written inside `limit`.
+pub async fn stopped(store: &dyn Store, limit: Duration) -> Result<()> {
+    within(limit, "saying it stopped", store.mark_disabled()).await
 }

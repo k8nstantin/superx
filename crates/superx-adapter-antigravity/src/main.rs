@@ -2,6 +2,10 @@
 //! executable. It reads the command line and calls the library.
 //!
 //! - `superx-adapter-antigravity start | stop | status [--json] | run`
+//!
+//! `start` and `stop` run outside any runtime; `run` and `status` build one.
+//! Its output is the command's answer to the operator, printed here and
+//! nowhere else.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,7 +22,8 @@ use superx_adapter_antigravity::{daemon, status, Error, EXE_NAME};
 )]
 struct Cli {
     /// The SuperX instance's home, as `superx --home` takes it.
-    #[arg(long, global = true, env = "SUPERX_HOME", default_value = ".")] // skill-allow: §9-default — the instance anchor itself
+    // skill-allow: §9-default — the instance anchor itself
+    #[arg(long, global = true, env = "SUPERX_HOME", default_value = ".")]
     home: PathBuf,
     #[command(subcommand)]
     command: Option<Command>,
@@ -40,8 +45,7 @@ enum Command {
     Run,
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let cli = Cli::parse();
     let instance = match Instance::read(&cli.home) {
         Ok(instance) => instance,
@@ -52,24 +56,50 @@ async fn main() -> ExitCode {
             .map_err(|e| Error::Command(format!("its own path: {e}")))
             .and_then(|exe| daemon::start(&instance, &exe)),
         Command::Stop => daemon::stop(&instance),
-        Command::Run => daemon::run(&instance).await.map(|()| String::new()),
-        Command::Status { json } => {
-            return match status::run(&instance, json, &mut std::io::stdout()).await {
-                Ok(true) => ExitCode::SUCCESS,
-                Ok(false) => ExitCode::FAILURE,
-                Err(e) => fail(&Error::Command(format!("status could not be written: {e}"))),
-            }
-        }
+        Command::Run => run(&instance).map(|()| String::new()),
+        Command::Status { json } => return status(&instance, json),
     };
     match result {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
+        Ok(text) => answer(&text),
         Err(e) => fail(&e),
     }
 }
 
+/// `run`: refused while one runs, its log opened, then the process itself.
+fn run(instance: &Instance) -> Result<(), Error> {
+    let _log = daemon::prepare(instance)?;
+    runtime()?.block_on(daemon::run(instance)) // skill-allow: block_on — main is synchronous: no runtime runs here yet
+}
+
+/// `status`: whether it runs, read before any runtime or database.
+fn status(instance: &Instance, json: bool) -> ExitCode {
+    let pid = daemon::live_pid(instance);
+    let rt = match runtime() {
+        Ok(rt) => rt,
+        Err(e) => return fail(&e),
+    };
+    // skill-allow: block_on — main is synchronous: no runtime runs here yet
+    match rt.block_on(status::run(instance, pid, json, &mut std::io::stdout())) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => fail(&Error::Command(format!("status could not be written: {e}"))),
+    }
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, Error> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Error::Command(format!("no runtime: {e}")))
+}
+
+#[allow(clippy::print_stdout)] // skill-allow: allow — a command's answer to the operator is its output
+fn answer(text: &str) -> ExitCode {
+    print!("{text}");
+    ExitCode::SUCCESS
+}
+
+#[allow(clippy::print_stderr)] // skill-allow: allow — a command's failure to the operator is its error output
 fn fail(e: &Error) -> ExitCode {
     eprintln!("{EXE_NAME}: {e}");
     ExitCode::FAILURE
