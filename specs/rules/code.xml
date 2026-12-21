@@ -1,0 +1,503 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX: the code rules. Version 1 (2026-12-21). One file, no generator.
+
+  Who it binds: every agent that writes Rust in this repository, every agent that reviews it, and the
+  agent that writes the build spec the code is written from. A rule that binds the spec is in the
+  group "the spec" and is checked before any code exists.
+
+  Every rule has:
+    sev     block  - a breach stops the merge
+            fix    - a breach is fixed before the merge, or the pull request says why it stands
+    text    the rule
+    why     what goes wrong without it; where this repository already paid for it, the incident
+    check   what catches a breach, one or more, each of a kind:
+              lint     a clippy or rustc lint, by name
+              pattern  a regular expression over source lines (Python re), with the files it reads and
+                       the comment marker that excuses a line, if one may
+              test     what a test must prove
+              review   a question a reviewer answers yes or no, with the file and line
+              spec     what the build spec must state before the code is written
+            and a state: exists (tools/skill_audit.py or CI enforces it today) or to-build
+
+  The numbers of the limits element are proposals until the operator sets them.
+  The rules bind code that is new or changed. Code merged before this file is not made to pass by
+  this file: its largest source file is 5,510 lines.
+-->
+<rules product="SuperX" name="code" version="1" date="2026-12-21">
+
+  <use>
+    <as kind="skill">The text and why of every rule, read before the first line of code is written.</as>
+    <as kind="hook">Every check of kind pattern, run on the file an Edit or Write just changed; a block rule refuses the edit with the rule's id and text.</as>
+    <as kind="lints">Every check of kind lint, as a [workspace.lints] table and a clippy.toml holding the limits. A crate takes them with one line in its own Cargo.toml, so the kernel crate takes them only on the operator's order.</as>
+    <as kind="audit">Every check of kind pattern, added to tools/skill_audit.py, which already holds the ones marked exists.</as>
+    <as kind="review">Every check of kind review is a line of the review's report, answered yes or no with a file and line. A review that leaves one unanswered is not finished.</as>
+    <as kind="spec">Every check of kind spec is a line a build spec is checked against before it is handed to a builder.</as>
+  </use>
+
+  <limits state="proposed">
+    <limit id="fn-lines" value="60">Lines in one function, blank lines and comments not counted.</limit>
+    <limit id="file-lines" value="400">Lines in one source file, its tests not counted.</limit>
+    <limit id="nesting" value="4">Levels of nested blocks in one function.</limit>
+    <limit id="fn-args" value="6">Arguments of one function.</limit>
+    <limit id="min-retry-secs" value="1">The least time before something that failed is tried again.</limit>
+  </limits>
+
+  <group id="shape" name="the shape of the code">
+    <rule id="one-job-per-file" sev="fix">
+      <text>A file does one thing and its name says it. A file past file-lines is split by job before anything is added to it. No file named util, helpers, common or misc outside tests.</text>
+      <why>A file that does several things is where the next change is put because it is already there. That is how one file here reached 5,510 lines.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="^(util|utils|helpers?|common|misc)\.rs$" on="file name"/>
+      <check kind="review">Can the job of each new or changed file be said in one sentence without the word "and"?</check>
+    </rule>
+    <rule id="small-functions" sev="fix">
+      <text>A function fits fn-lines, nests no deeper than nesting and takes no more than fn-args. A function over a limit is split by what it decides, not cut in the middle.</text>
+      <why>A function that cannot be read in one screen cannot be reviewed, and its untested branches hide in the nesting.</why>
+      <check kind="lint" state="to-build" name="clippy::too_many_lines"/>
+      <check kind="lint" state="to-build" name="clippy::excessive_nesting"/>
+      <check kind="lint" state="to-build" name="clippy::too_many_arguments"/>
+      <check kind="lint" state="to-build" name="clippy::cognitive_complexity"/>
+    </rule>
+    <rule id="decisions-are-pure" sev="fix">
+      <text>What the code decides (what to read next, how long to wait, what a line becomes, whether to retry) is a function of its inputs alone. The clock, the database, the file system and the environment are given to it by its caller; it reads none of them itself.</text>
+      <why>A decision that reads the clock or the database can only be tested slowly or not at all, so it ships untested. The wait that spun and the retry that never backed off were both decisions buried in a loop.</why>
+      <check kind="review">Is every wait, retry, limit and choice of what to do next a function that a test calls with plain values?</check>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="(Utc::now|Instant::now|SystemTime::now)\(" marker="// clock-edge:" note="allowed only where the process meets the world: the loop, main, a log line"/>
+    </rule>
+    <rule id="every-effect-behind-a-seam" sev="fix">
+      <text>Every call that leaves the process (the database, the network, a child process) goes through one trait of the crate, one method for each call. A test wraps it to count the calls, fail one, or hold one so that it never answers.</text>
+      <why>Without the seam, a timeout, a hang and the cost of an idle pass cannot be tested, so they are not.</why>
+      <check kind="review">Is there any call to the database or the network that a test cannot count, fail and hold?</check>
+    </rule>
+    <rule id="no-recursion-on-data" sev="block">
+      <text>No function calls itself, directly or through another, to a depth the data decides. Nested data is walked with a depth limit that is a parameter, and what lies deeper is kept as it is and said.</text>
+      <why>Depth the input controls is a stack overflow or a stopped engine. A line nested 21 deep stopped the database answering.</why>
+      <check kind="review">Does any walk of nested data (JSON, a tree, a folder) stop at a limit that is a parameter?</check>
+      <check kind="test">Input nested one past the limit is handled, whole, without the parsed copy; input at the limit is handled in full.</check>
+    </rule>
+    <rule id="types-say-what-it-is" sev="fix">
+      <text>A value that has a meaning has a type: an enum for a choice, a struct for things that travel together, a named type for an offset, a count or a duration. No bool argument that picks a behaviour, no string where an enum is meant, no tuple of the same type twice.</text>
+      <why>Two usize arguments get swapped and compile. A bool at a call site says nothing.</why>
+      <check kind="lint" state="to-build" name="clippy::fn_params_excessive_bools"/>
+      <check kind="lint" state="to-build" name="clippy::struct_excessive_bools"/>
+      <check kind="review">Is any function called with a bare true or false, or with two arguments of the same primitive type side by side?</check>
+    </rule>
+    <rule id="no-second-copy" sev="fix">
+      <text>Inside a crate, logic is written once. Between crates, code is shared only through a crate's public names; where a rule of the module says a crate writes something again instead of importing it, the copy says in one comment what it was written from.</text>
+      <why>Two copies are fixed once and broken once.</why>
+      <check kind="review">Is any block of the change a near copy of another block in the same crate?</check>
+    </rule>
+    <rule id="no-unsafe" sev="block">
+      <text>No unsafe block, no unsafe fn, no transmute, no mem::forget.</text>
+      <why>Nothing this product does needs it, and one unsafe line removes what Rust is used for.</why>
+      <check kind="lint" state="to-build" name="unsafe_code"/>
+      <check kind="lint" state="to-build" name="clippy::mem_forget"/>
+    </rule>
+    <rule id="nothing-dead" sev="fix">
+      <text>No code that nothing calls, no argument that nothing reads, no code commented out, no branch that cannot be reached, no value assigned and never read.</text>
+      <why>Dead code is read, maintained and trusted as if it ran.</why>
+      <check kind="lint" state="exists" name="dead_code" note="a warning, and CI's clippy run denies warnings"/>
+      <check kind="pattern" state="exists" files="crates/*/src/**" re="#\[allow\(" marker="// skill-allow:"/>
+      <check kind="pattern" state="to-build" files="crates/**/*.rs" re="^\s*//\s*(let|fn|if|for|while|match|return|use|pub|impl|struct)\b.*[;{]\s*$" note="a line of code turned into a comment"/>
+    </rule>
+  </group>
+
+  <group id="parameters" name="nothing hardcoded">
+    <rule id="policy-is-a-parameter" sev="block">
+      <text>Everything that may differ between machines, releases or by the operator's choice is a parameter with a fallback: every path, name of an outside thing, interval, limit, size, count, threshold, timeout and mapping. What stays a constant is identity and a bound the code itself needs to be correct, and each carries the audit's marker.</text>
+      <why>A number in the code is a rebuild and a redeploy to change, at the moment the operator needs it changed.</why>
+      <check kind="pattern" state="exists" files="crates/*/src/**" re="Duration::from_(secs|millis|micros|nanos)\(\s*\d" marker="// skill-allow: §9-"/>
+      <check kind="pattern" state="exists" files="crates/*/src/**" re="default_value\s*=\s*&quot;[^&quot;]+&quot;" marker="// skill-allow: §9-"/>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="&quot;(/|~/|\.\./)[A-Za-z0-9_./-]+&quot;" marker="// skill-allow: §9-" note="a path written in the code"/>
+      <check kind="spec">Every parameter is listed with its name, fallback, shape and what it does.</check>
+    </rule>
+    <rule id="written-once" sev="fix">
+      <text>No number, path, name or query is written twice. It is a constant or a parameter in one place, and every use names it.</text>
+      <why>The second copy is the one that is not updated.</why>
+      <check kind="review">Is any literal of the change also written somewhere else in the crate?</check>
+    </rule>
+    <rule id="a-parameter-is-checked" sev="block">
+      <text>A parameter's value is checked for its shape when it is read. A value of the wrong shape never reaches the code: its fallback runs, the parameter is reported by name once when the wrong value first appears, and status shows it as refused.</text>
+      <why>A parameter set to nonsense must not stop the process, and must not run silently on a value nobody chose.</why>
+      <check kind="test">Each parameter set to a value of the wrong shape runs on its fallback and is named as refused.</check>
+    </rule>
+    <rule id="a-parameter-is-live-and-cheap" sev="fix">
+      <text>A parameter is read again where the operator expects a change to take effect, without a restart. Reading it is by an index, by the id of what holds it; it is never the reason for a scan.</text>
+      <why>A parameter that needs a restart is a constant. A parameter read by a scan every pass is the load it was meant to control.</why>
+      <check kind="test">A parameter changed while the process runs changes what the next pass does.</check>
+      <check kind="spec">How often each parameter is read, and by which call.</check>
+    </rule>
+    <rule id="units-in-the-name" sev="fix">
+      <text>A name that holds a quantity ends in its unit: _secs, _ms, _bytes, _lines, _rows. In code a time is a Duration and a moment is a DateTime, from the edge inward.</text>
+      <why>A bare "timeout: 30" is read as seconds by one function and milliseconds by the next.</why>
+      <check kind="review">Does any integer of the change hold a time or a size without its unit in the name?</check>
+    </rule>
+  </group>
+
+  <group id="loops" name="loops and waiting">
+    <rule id="every-loop-has-a-bound" sev="block">
+      <text>Every loop ends: by the size of what it walks, by a count or a time that is a parameter, or by a stop. The one loop that runs for the life of a process is its main loop, and each turn of it waits and can be stopped. A loop with no bound in sight carries a comment that names its bound.</text>
+      <why>A loop that depends on the outside world to end does not end the day the outside world misbehaves.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="\b(loop\s*\{|while\s+true\b)" marker="// bounded-by:"/>
+      <check kind="lint" state="to-build" name="clippy::infinite_loop"/>
+      <check kind="review">For each loop of the change: what makes it end when the database, the file or the peer never answers as expected?</check>
+    </rule>
+    <rule id="no-turn-without-progress-or-a-wait" sev="block">
+      <text>A turn of a loop either moved the work forward or waits before the next. The wait after every way a turn can end is written down in one function: after work with more left, after work with none left, when idle, when disabled, when paused, after a failure. It is zero only after a turn that moved the work forward and left more to do.</text>
+      <why>The Antigravity adapter spun at full speed against the live database when it was switched off and paused at once: the two off switches, each defined alone.</why>
+      <check kind="test">The wait, for every way a turn can end crossed with every value of the switches: zero only for progress with more to do.</check>
+      <check kind="spec">A table of the wait after every outcome, the combinations of the switches included.</check>
+    </rule>
+    <rule id="failure-backs-off" sev="block">
+      <text>What failed is not tried again sooner than min-retry-secs, and what keeps failing is tried, logged and recorded ever more rarely: the wait grows after each failure up to a parameter and returns to the start on the first success. Never a retry in a tight loop, never a retry count that is a number in the code.</text>
+      <why>A stuck file retried every five seconds wrote about 17,000 error rows a day into the shared database.</why>
+      <check kind="test">Something that keeps failing is tried at the growing waits and at no other time; the rows and log lines are as many as the tries; a success ends the waiting.</check>
+      <check kind="spec">For every call: how soon it is tried again and where the wait stops growing.</check>
+    </rule>
+    <rule id="every-wait-has-a-limit" sev="block">
+      <text>Every await on the outside world (a database call, a network call, a file read, a child process, a lock, a channel) runs under a time limit that is a parameter. A call that ran out of time has failed and is handled as a failure.</text>
+      <why>One call that never answers holds the whole process. The live capture has hung silently on exactly this.</why>
+      <check kind="review">Is there an await on the database, the network, a file or a child process that is not inside a timeout?</check>
+      <check kind="test">A call held so that it never answers is cut at the limit, and the rest of the work goes on.</check>
+    </rule>
+    <rule id="stop-is-bounded" sev="block">
+      <text>A stop ends the process inside a stated time whatever a call is doing. Work in flight ends at the next safe point with its position saved; what could not end in time is abandoned and said. The stop's own wait is longer than the process's bound, not shorter.</text>
+      <why>A stop that waited 120 seconds for a database call, when stop itself waits 30, reports a process still stopping.</why>
+      <check kind="test">A stop while a call never answers returns inside the bound; a stop in the middle of the work loses nothing and repeats nothing on the next start.</check>
+    </rule>
+  </group>
+
+  <group id="database" name="the database">
+    <rule id="every-call-is-named-and-costed" sev="block">
+      <text>Every call to the database is known before the code is written: when it is made, how often, and what it costs (which index serves it, or that it is a scan). The code makes no call the spec does not name. A call whose cost is not known is measured or read from the schema before it is used, never assumed.</text>
+      <why>The spec ordered a lookup by name every pass without saying it has no index. The build obeyed, twice a pass, every five seconds.</why>
+      <check kind="spec">One list of every database call: when, how often, the index or the scan.</check>
+      <check kind="review">Does the change make a database call the spec does not name?</check>
+    </rule>
+    <rule id="no-scan-in-a-loop" sev="block">
+      <text>A read that no index serves is made once, when the process starts or when the thing is first seen, and its answer is held. It is never made every pass, every item or every request. What is looked up by name is afterwards read by its id.</text>
+      <why>The state ledger is indexed by target, type and time, and by nothing else. A lookup by name reads it whole.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="\b(find_module_by_name|find_entity_by_name|module_enabled|module_status)\(" marker="// once:" note="each is a read of the state ledger without an index"/>
+      <check kind="test">A pass with nothing to do makes no lookup by name, counted at the seam.</check>
+    </rule>
+    <rule id="one-question-not-one-per-item" sev="block">
+      <text>What is needed for many items is asked in one call for the set, or held in memory from an earlier call. Never one query for each row, file or session inside a loop.</text>
+      <why>A thousand small queries cost more than one query for a thousand rows, and they are a thousand chances to fail halfway.</why>
+      <check kind="review">Is there a database call inside a for or while over items, where one call for the set would answer?</check>
+    </rule>
+    <rule id="idle-costs-nothing-per-item" sev="block">
+      <text>When nothing changed, the code makes the few calls it makes every pass and none for each thing it watches. What it knows about each thing it holds in memory and reads from the database once.</text>
+      <why>A watcher is idle almost all of its life. Its idle cost is its real cost.</why>
+      <check kind="test">An idle pass makes exactly the calls the spec names for every pass, counted at the seam, and none more as the number of watched things grows.</check>
+    </rule>
+    <rule id="every-read-is-bounded" sev="block">
+      <text>A read returns a bounded number of rows and a bounded number of bytes, both parameters. More is read in pages, by the id range, each page under its own time limit. Never a SELECT without a limit over a table that grows, and never a page ordered by a time that two rows can share.</text>
+      <why>A read of more than 64 MiB dropped the one socket and killed live capture. An unbounded statistics read reset the same socket. Paging by time lost rows that shared a second.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="&quot;[^&quot;]*\bSELECT\b(?![^&quot;]*\b(LIMIT|ONLY)\b)[^&quot;]*&quot;" marker="// bounded-by:" note="a SELECT whose text holds no LIMIT"/>
+      <check kind="test">A table larger than one page is read whole, page by page, with no row twice and none missing.</check>
+    </rule>
+    <rule id="append-only" sev="block">
+      <text>SELECT and CREATE through the kernel's verbs. No UPDATE, DELETE, UPSERT or DDL from code. Current state is the newest row, computed when read.</text>
+      <why>The substrate is the record. A row changed in place is a fact lost.</why>
+      <check kind="pattern" state="exists" files="crates/*/src/**" re="&quot;(UPDATE |DELETE |UPSERT |ALTER |REMOVE |DROP )"/>
+    </rule>
+    <rule id="queries-bind-and-stay-typed" sev="block">
+      <text>A query's text is fixed; every value in it is bound. No query built with format!. A record id is a record id from the database to the last use, a time is a time, and neither becomes a string on the way.</text>
+      <why>A built query is an injection and a type error waiting for the first odd value.</why>
+      <check kind="pattern" state="exists" files="crates/*/src/**" re="format!\(&quot;(entity|schedule|relation|state_ledger|telemetry_stream|cursor|cursor_type|execution_params|type_definition):\{"/>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="format!\(\s*&quot;[^&quot;]*\b(SELECT|CREATE|WHERE)\b"/>
+    </rule>
+    <rule id="the-database-is-shared" sev="block">
+      <text>A module's load on a database that capture also uses is bounded by parameters: how many calls run at once, how large one call is, how long the pause between batches is. Nothing known to stop the engine is sent to it: a value nested deeper than the depth parameter is kept as its text.</text>
+      <why>Capture is the product. Anything that shares its database can stop it, and has.</why>
+      <check kind="spec">The most load the code can put on the shared database, in calls at once and bytes per call, and the parameters that set it.</check>
+      <check kind="review">Can any input make one call larger, deeper or longer than a parameter allows?</check>
+    </rule>
+  </group>
+
+  <group id="bulk" name="bulk work and backfill">
+    <rule id="batches-not-rows-not-everything" sev="block">
+      <text>Much work is done in batches of a size that is a parameter: not one row at a round trip where a verb takes many, and not everything at once. Where the kernel has no verb that writes many rows in one call, the code writes one at a time inside a bounded batch and the spec says so; it does not write its own.</text>
+      <why>Row at a time hammers the database with round trips. Everything at once is one call too large to finish or to retry. The kernel today has no verb that writes many rows in one call.</why>
+      <check kind="spec">The batch size parameter, and what one batch costs.</check>
+      <check kind="review">Is any bulk path sized by the data instead of by a parameter?</check>
+    </rule>
+    <rule id="save-the-position-after-every-batch" sev="block">
+      <text>After each batch the position reached is saved, rows first, then the position. A run that is stopped or killed starts again at the saved position: nothing before it is done again, nothing after it is skipped. The cases where something is held twice are named, and there are no others.</text>
+      <why>A backfill that cannot resume starts over every time it is interrupted, and a long one is always interrupted.</why>
+      <check kind="test">A run stopped after any batch and started again produces the same rows as a run never stopped.</check>
+    </rule>
+    <rule id="backfill-is-the-same-path" sev="block">
+      <text>A backfill is the ordinary path fed from the start, never a second program. It works in the same batches, pauses between them for a time that is a parameter, and gives way to live work. Its progress is logged: done, left, rate.</text>
+      <why>A second path is a second set of bugs, run once, on all the data, with nobody watching.</why>
+      <check kind="review">Is there code that runs only during a backfill?</check>
+      <check kind="spec">How a backfill is fed, its batch size, its pause, and how long it takes at the volume measured.</check>
+    </rule>
+    <rule id="memory-is-bounded" sev="block">
+      <text>Nothing is held in memory whose size the data decides: a file is read in pieces of a size that is a parameter, a table in pages, a result as a stream. No read_to_string or collect over something that grows. A single item larger than the piece is still handled whole.</text>
+      <why>The file that is small in the test is gigabytes on the operator's machine.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="\b(read_to_string|read_to_end|fs::read)\(" marker="// bounded-by:"/>
+      <check kind="test">Input many times the piece size, and one item longer than a piece, are handled whole with memory that does not grow with the input.</check>
+    </rule>
+    <rule id="channels-and-queues-are-bounded" sev="block">
+      <text>Every channel, queue and buffer has a capacity that is a parameter. When it is full the producer waits. No unbounded channel.</text>
+      <why>An unbounded queue turns a slow consumer into a process that eats the machine.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="\bunbounded_channel\b|mpsc::channel\(\)"/>
+    </rule>
+  </group>
+
+  <group id="concurrency" name="doing things at once">
+    <rule id="independent-work-runs-together-under-a-limit" sev="fix">
+      <text>Work on things that do not depend on each other (files, sessions, hosts, pages) runs at once, as many at a time as a parameter says, each finished or failed on its own. Where order is the meaning (the lines of one file, the rows before their position) it stays in order. The spec says which is which.</text>
+      <why>One slow file should not hold a hundred others. A hundred at once on the shared database should not hold capture.</why>
+      <check kind="spec">What runs at once, the parameter that limits it, and what must stay in order.</check>
+      <check kind="test">One item that never answers does not hold the others; no more than the limit run at once.</check>
+    </rule>
+    <rule id="nothing-blocks-the-runtime" sev="block">
+      <text>Inside async code, no call that blocks the thread: no std::thread::sleep, no std::fs, no blocking read of a pipe, no long computation. Blocking work goes through tokio's own file and time calls or spawn_blocking.</text>
+      <why>One blocked thread stops every task on it, the stop signal included.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="\b(std::thread::sleep|thread::sleep)\(" marker="// sync-context:"/>
+      <check kind="review">Does any async fn of the change call std::fs, a blocking read or a loop over a large input without yielding?</check>
+    </rule>
+    <rule id="no-lock-across-a-wait" sev="block">
+      <text>No lock is held across an await. A lock is taken, the value is copied out or changed, and the lock is dropped before anything waits.</text>
+      <why>A lock held while waiting on the database is a deadlock when the database is slow.</why>
+      <check kind="lint" state="to-build" name="clippy::await_holding_lock"/>
+      <check kind="lint" state="to-build" name="clippy::await_holding_refcell_ref"/>
+    </rule>
+    <rule id="every-task-is-owned" sev="block">
+      <text>Every spawned task has an owner that waits for it, reads its result and stops it on a stop. No task is spawned and forgotten. A task that panics or fails is seen and logged by its owner.</text>
+      <why>A forgotten task fails in silence and outlives the stop.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="^\s*(let\s+_\s*=\s*)?tokio::spawn\(" note="a spawn whose handle is thrown away"/>
+      <check kind="lint" state="to-build" name="clippy::let_underscore_future"/>
+    </rule>
+    <rule id="faster-is-measured" sev="fix">
+      <text>Code is made faster, or made parallel, on a measurement: what was slow, how slow, at what volume, and the same measurement after. The pull request holds both numbers.</text>
+      <why>Speed changes made by feel add machinery and often no speed.</why>
+      <check kind="review">Does a change made for speed give its before and after, measured the same way?</check>
+    </rule>
+  </group>
+
+  <group id="failure" name="when something fails">
+    <rule id="no-panic" sev="block">
+      <text>Outside tests: no unwrap, no expect, no panic!, no todo!, no unimplemented!, no unreachable! on something the outside world decides, no index or slice that can be out of range, no arithmetic that can overflow on input.</text>
+      <why>A panic in a daemon is an outage. Capture here dies on its first error.</why>
+      <check kind="pattern" state="exists" files="crates/*/src/**" re="\.unwrap\(\)|panic!\("/>
+      <check kind="lint" state="to-build" name="clippy::unwrap_used"/>
+      <check kind="lint" state="to-build" name="clippy::expect_used"/>
+      <check kind="lint" state="to-build" name="clippy::panic"/>
+      <check kind="lint" state="to-build" name="clippy::todo"/>
+      <check kind="lint" state="to-build" name="clippy::unimplemented"/>
+      <check kind="lint" state="to-build" name="clippy::indexing_slicing"/>
+      <check kind="lint" state="to-build" name="clippy::string_slice"/>
+    </rule>
+    <rule id="errors-are-typed" sev="fix">
+      <text>A crate has one error type whose cases say what failed. An error carries what was being done and on what (the path, the id, the call). No error is matched by its text. No String as an error.</text>
+      <why>An error matched by its wording breaks when a dependency rewords it; CI's git already words things differently from the local one.</why>
+      <check kind="review">Is any error of the change a String, or compared by its message?</check>
+    </rule>
+    <rule id="no-error-is-swallowed" sev="block">
+      <text>Every Result is handled or returned. An error set aside on purpose is logged with why it is safe to go on. No let _ = on a Result, no .ok() to be rid of one, no unwrap_or_default that turns a failure into an empty answer.</text>
+      <why>The swallowed error is the one that explains the outage.</why>
+      <check kind="pattern" state="exists" files="crates/*/src/**" re="let\s+_\s*=\s*\w[\w:.]*\(" marker="// skill-allow:"/>
+      <check kind="lint" state="to-build" name="clippy::let_underscore_must_use"/>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="\.ok\(\)\s*;|\.unwrap_or_default\(\)" marker="// safe-because:"/>
+    </rule>
+    <rule id="a-failure-is-never-an-empty-answer" sev="block">
+      <text>What failed says it failed. An endpoint that could not read answers with a server error, never with 200 and an empty list, and never with a client error for a server's fault. A function that could not compute returns an error, never zero or a default.</text>
+      <why>An empty chart that is really an error is believed. The October review found server errors answered as 400 and as empty results.</why>
+      <check kind="test">Each read, made to fail, gives an error the caller can tell from "there is nothing".</check>
+    </rule>
+    <rule id="one-failure-stays-one-failure" sev="block">
+      <text>One item that fails does not stop the others: it is recorded, set aside for its retry, and the rest go on. One module that fails or hangs cannot reach capture or another module: its own process, its own time limits, no shared lock.</text>
+      <why>A single adapter must never bring the house down.</why>
+      <check kind="test">With one item made to fail and one made to hang, every other item is done.</check>
+    </rule>
+    <rule id="nothing-is-dropped-in-silence" sev="block">
+      <text>Whatever is skipped, refused, cut short or left for later is counted and said, with what and why. Data is never shortened, sampled, capped or deduplicated to make a problem go away. What was read is reconciled with what was written.</text>
+      <why>A row cap of 20,000 erased the earlier models from a comparison without a word. Capture dropped JSON nulls and sidecar content for weeks.</why>
+      <check kind="test">Lines read equal rows written plus the lines named as set aside, on a fixture that holds every kind.</check>
+      <check kind="review">Is there a continue, a filter, a take, a truncate or a limit in the change that drops data without counting and logging it?</check>
+    </rule>
+    <rule id="numbers-do-not-wrap" sev="fix">
+      <text>No cast that can lose a value: a narrowing or sign-changing conversion uses try_from and handles the failure. Arithmetic on sizes and offsets from outside is checked or saturating.</text>
+      <why>An offset cast to a smaller type is correct until the file passes 4 GiB.</why>
+      <check kind="lint" state="to-build" name="clippy::cast_possible_truncation"/>
+      <check kind="lint" state="to-build" name="clippy::cast_sign_loss"/>
+      <check kind="lint" state="to-build" name="clippy::cast_possible_wrap"/>
+    </rule>
+  </group>
+
+  <group id="libraries" name="libraries">
+    <rule id="use-what-the-workspace-holds" sev="fix">
+      <text>Before writing it, look for it: in std, in tokio, in the crates the workspace already depends on, in the kernel's public verbs. No hand-written version of what one of them does (a timeout, a retry timer, a path join, a JSON walk, an RFC 3339 parse).</text>
+      <why>The hand-written one has the bugs the library fixed years ago.</why>
+      <check kind="review">Does the change write by hand something std, tokio or a workspace dependency already provides?</check>
+    </rule>
+    <rule id="a-new-dependency-is-the-operators" sev="block">
+      <text>No crate is added to the workspace without the operator's yes, asked with what it is for, what it pulls in and what was considered instead. Pure Rust before a wrapper of a C library. A crate takes only the features it uses.</text>
+      <why>Every dependency is build time, disk, and code nobody here has read.</why>
+      <check kind="review">Does Cargo.lock gain any package other than the task's own crate?</check>
+    </rule>
+    <rule id="the-documentation-was-read" sev="fix">
+      <text>How a library call behaves (what it returns at the end of a file, whether it is safe to cancel, what it does on a timeout) is taken from its documentation for the version in Cargo.lock, not from memory. Where the behaviour matters, a test pins it.</text>
+      <why>A guessed signature compiles after three tries and still does the wrong thing at the edge.</why>
+      <check kind="review">For each library call whose edge behaviour the code relies on: is there a test of that edge?</check>
+    </rule>
+    <rule id="public-names-only" sev="block">
+      <text>Another crate is used by its public names. A needed thing that is not public is asked for, never copied out and never reached around.</text>
+      <why>A copy of private code writes rows a way the owner no longer does.</why>
+      <check kind="review">Does the change copy code from another crate, or write that crate's tables without its verbs?</check>
+    </rule>
+  </group>
+
+  <group id="idiom" name="Rust used as Rust">
+    <rule id="borrow-before-clone" sev="fix">
+      <text>Take a reference where a reference will do. A clone is made where ownership is needed and not to quiet the compiler. Large values are passed by reference or moved, not copied each turn of a loop.</text>
+      <why>Clones in a hot loop are the allocation nobody measured.</why>
+      <check kind="lint" state="to-build" name="clippy::redundant_clone"/>
+      <check kind="lint" state="to-build" name="clippy::needless_pass_by_value"/>
+      <check kind="lint" state="to-build" name="clippy::needless_collect"/>
+    </rule>
+    <rule id="match-everything-by-name" sev="fix">
+      <text>A match over an enum of the crate names every case. No catch-all arm that would silently take a case added later.</text>
+      <why>The new case falls into the arm written for something else.</why>
+      <check kind="lint" state="to-build" name="clippy::wildcard_enum_match_arm"/>
+    </rule>
+    <rule id="public-things-say-what-they-do" sev="fix">
+      <text>Every public function, type and module has a doc comment that says what it does, what it costs when it calls the database, and when it fails. Comments inside say why, never what the next line does.</text>
+      <why>The next agent reads the signature and the doc and nothing else.</why>
+      <check kind="lint" state="to-build" name="missing_docs"/>
+      <check kind="lint" state="to-build" name="clippy::missing_errors_doc"/>
+    </rule>
+    <rule id="zero-warnings" sev="block">
+      <text>The compiler and clippy are silent on every target with every feature. A lint is switched off for one item only, with the audit's marker and the reason, never for a file or a crate.</text>
+      <why>The one real warning is lost among the ten that were let stand.</why>
+      <check kind="lint" state="exists" name="warnings" note="CI: cargo clippy --workspace --all-targets --all-features -- -D warnings"/>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="#!\[allow\(" note="a lint switched off for a whole file or crate"/>
+    </rule>
+  </group>
+
+  <group id="logs" name="logs">
+    <rule id="a-log-answers-what-happened" sev="fix">
+      <text>Every unit of work (a pass, a batch, a request, a start, a stop) ends in one line that says what it was, on what, how much (items, rows, bytes), how long it took and how it ended. Read alone, the log of a run tells what the process did and where it is.</text>
+      <why>When capture hung silently, the log had nothing to say about where.</why>
+      <check kind="review">From the log alone, can it be said what the last pass did, how much, how long, and what happens next?</check>
+    </rule>
+    <rule id="fields-not-sentences" sev="fix">
+      <text>A log line is a fixed message with named fields: the id, the path, the count, the duration in its unit, the error. Values are fields, never formatted into the message. The same thing has the same field name in every line.</text>
+      <why>A value inside a sentence cannot be searched, counted or charted.</why>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="\b(error|warn|info|debug|trace)!\(\s*(&amp;)?format!\(|\b(error|warn|info|debug|trace)!\(\s*&quot;[^&quot;]*\{"/>
+    </rule>
+    <rule id="levels-mean-something" sev="fix">
+      <text>error: something is lost or stopped and the operator must act. warn: something failed and will be tried again, with when. info: the process changed state, or a unit of work that did something ended. debug: a unit of work that did nothing, and detail. An idle process is silent at info.</text>
+      <why>A log where everything is info, or everything is warn, is not read.</why>
+      <check kind="test">An idle pass writes nothing at info or above.</check>
+    </rule>
+    <rule id="a-failure-log-says-what-next" sev="fix">
+      <text>A line that reports a failure carries the error with its cause, what was being done, on what, and what happens now: retried at which wait, set aside, or stopped.</text>
+      <why>"error: timed out" tells the operator nothing they can act on.</why>
+      <check kind="review">Does every warn and error of the change name the thing, the cause and the next step?</check>
+    </rule>
+    <rule id="logs-do-not-flood" sev="block">
+      <text>Something that keeps failing is logged when it starts, when it changes and when it ends, and between those no more often than it is retried. Never the same line at a constant rate. A bad parameter is named once when it appears, not every pass.</text>
+      <why>A warning every five seconds for a week buries every other line and fills the disk, and a full disk has already stopped capture here.</why>
+      <check kind="test">Over many passes of a standing failure, the log lines are as many as the tries.</check>
+    </rule>
+    <rule id="logs-hold-no-content" sev="block">
+      <text>A log holds ids, paths, counts, sizes and shapes. It never holds a conversation's text, a credential, a token or the body of a row.</text>
+      <why>The log is read, copied and pasted far more freely than the database.</why>
+      <check kind="review">Does any log field of the change carry captured content or a secret?</check>
+    </rule>
+    <rule id="one-way-to-log" sev="fix">
+      <text>tracing, set up once. println and eprintln only for what a command prints as its answer, in the file that reads the command line. No dbg!.</text>
+      <why>Output written two ways cannot be filtered, levelled or sent to one place.</why>
+      <check kind="lint" state="to-build" name="clippy::dbg_macro"/>
+      <check kind="lint" state="to-build" name="clippy::print_stdout"/>
+      <check kind="lint" state="to-build" name="clippy::print_stderr"/>
+    </rule>
+  </group>
+
+  <group id="tests" name="tests">
+    <rule id="a-test-for-every-behaviour" sev="block">
+      <text>Everything the spec says the code does has a test that fails when the code stops doing it, named for the behaviour. A fix comes with the test that failed before it.</text>
+      <why>What is not tested is a statement of hope.</why>
+      <check kind="spec">A numbered list of what the tests prove, each tied to the step it proves.</check>
+      <check kind="review">For each statement of the spec: which test fails if it is broken?</check>
+    </rule>
+    <rule id="the-failures-are-tested" sev="block">
+      <text>Tested, not only the path where everything works: each call failing, each call never answering, a stop at each point, bad input, empty input, the largest input, a restart in the middle, every switch and every combination of switches.</text>
+      <why>Every fault found in the review of the Antigravity adapter was on a path no test ran.</why>
+      <check kind="review">For each database call and each read: is there a test where it fails, and one where it never answers?</check>
+    </rule>
+    <rule id="tests-count-the-cost" sev="block">
+      <text>Where a rule limits cost (the calls of an idle pass, no lookup by name, a bounded read, the number of tries), a test counts it at the seam and fails when it grows.</text>
+      <why>Cost is invisible to a test that checks only the answer.</why>
+      <check kind="test">The call counts the spec states, asserted as exact numbers.</check>
+    </rule>
+    <rule id="no-sleep-no-clock-in-a-test" sev="fix">
+      <text>A test does not sleep and does not read the real clock: time is given to the code under test, or tokio's paused time is used. A test's result does not depend on how fast the machine is.</text>
+      <why>A test that sleeps is slow when it passes and flaky when it fails.</why>
+      <check kind="pattern" state="to-build" files="crates/*/tests/**" re="\bsleep\(" marker="// real-time:"/>
+    </rule>
+    <rule id="tests-touch-nothing-real" sev="block">
+      <text>A test uses an in-memory database and a scratch folder it makes. It never reads or writes the operator's instance, the live database, a real agent's files or the network, and no fixture is copied from the operator's data.</text>
+      <why>A test against the live database is an incident with a green tick.</why>
+      <check kind="review">Does any test name a real path, a real port or a real host?</check>
+    </rule>
+    <rule id="tests-clean-up-after-themselves" sev="block">
+      <text>Everything a test makes (a folder, a file, a changed permission, a process, a port) is removed by a guard that runs when the test fails as well as when it passes. After the test run the machine is as it was.</text>
+      <why>A test that fails before its last line leaves a folder nobody can delete, and the next run fails for a different reason.</why>
+      <check kind="review">Is every scratch folder, permission change and child process of a test undone by a Drop, not by the last line of the test?</check>
+      <check kind="test">After cargo test, the scratch root holds nothing the tests made.</check>
+    </rule>
+    <rule id="no-test-is-weakened" sev="block">
+      <text>No test is ignored, deleted, loosened or made to expect the wrong answer so that a gate passes. A test that is wrong is fixed and the pull request says what was wrong with it.</text>
+      <why>The gate is the truth only while nobody edits the truth.</why>
+      <check kind="pattern" state="to-build" files="crates/**/*.rs" re="#\[ignore\b"/>
+      <check kind="review">Does the change remove or relax an assertion that existed before it?</check>
+    </rule>
+    <rule id="say-what-was-tested-and-what-was-not" sev="block">
+      <text>The pull request lists each gate with its command and its exit code read on its own, what each test proves, and by name what was not tested and why. "Tests pass" is not a report.</text>
+      <why>The reader needs to know where the proof ends.</why>
+      <check kind="review">Does the pull request name what is not covered by a test?</check>
+    </rule>
+  </group>
+
+  <group id="cleanup" name="clean before it is handed over">
+    <rule id="nothing-left-behind-in-the-code" sev="block">
+      <text>No TODO, FIXME, XXX or HACK; no debug print; no commented-out code; no unused import, dependency, feature or parameter; no file that is not part of the change. The code is formatted by cargo fmt.</text>
+      <why>What is left "for later" is there for good.</why>
+      <check kind="pattern" state="to-build" files="crates/**/*.rs" re="\b(TODO|FIXME|XXX|HACK)\b"/>
+      <check kind="review">Does git diff hold a file or a line that is not the task?</check>
+    </rule>
+    <rule id="nothing-left-behind-on-the-machine" sev="block">
+      <text>Every process the agent started is stopped by its id. Every scratch file, build folder, worktree and branch it made is removed or listed in the hand-over with its full path. Nothing is left running in the background.</text>
+      <why>A forgotten build folder filled the disk and stopped capture.</why>
+      <check kind="review">Does the hand-over list everything the agent created outside the diff, and say what became of each?</check>
+    </rule>
+    <rule id="the-diff-is-only-the-task" sev="block">
+      <text>The change touches what the task owns and nothing else: no tidy-up of a neighbour, no reformatting of a file it did not otherwise change, no other module's crate, never the kernel.</text>
+      <why>An unrelated line in a pull request once wiped another module's work.</why>
+      <check kind="review">Is every changed path inside what the task's spec says it owns?</check>
+    </rule>
+  </group>
+
+  <group id="spec" name="the spec the code is written from">
+    <rule id="a-spec-is-walked-as-running-code" sev="block">
+      <text>Before a spec is handed to a builder, its author walks every instruction as code running against the live instance for a month: what each pass costs, what happens when each call fails or never answers, what every combination of the switches does, what happens at a thousand times the volume. Each claim about the code it rests on is checked in that code, with the file.</text>
+      <why>Three reviews of the Antigravity spec checked it on paper. Every fault in the build was ordered by the spec or left open by it.</why>
+      <check kind="spec">Every check of kind spec in this file is answered in the spec, or the spec says why it does not apply.</check>
+    </rule>
+    <rule id="a-spec-states-volume" sev="block">
+      <text>A spec gives the size of what the code will meet, measured: how many items, how large, how fast they grow, how large the first run is. A design is judged at that size and at many times it.</text>
+      <why>A design that is right for ten files is wrong for ten thousand, and the spec is the last place that is cheap to find out.</why>
+      <check kind="spec">Measured counts and sizes, and how they were measured.</check>
+    </rule>
+    <rule id="a-spec-leaves-no-choice-open" sev="block">
+      <text>Where two readings of a line are possible, the spec picks one. Where the spec is silent or two of its lines disagree, the builder stops and says so; it does not choose. A design choice the operator has not seen is named as one.</text>
+      <why>The builder fills every silence with the easiest thing, and the easiest thing is a loop with no wait.</why>
+      <check kind="review">Did the builder decide anything the spec did not say? Each such decision is listed in the pull request.</check>
+    </rule>
+  </group>
+</rules>
