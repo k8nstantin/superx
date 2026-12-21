@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SuperX adapters, build spec: task 578, the Antigravity adapter. File version 4 (2026-12-21).
+  SuperX adapters, build spec: task 578, the Antigravity adapter. File version 5 (2026-12-21).
   One file, whole: an agent pointed at it reads it, the files its reads element names, and nothing else.
   Its GitHub issue is #578. The measurements behind it are in that issue's comments and are made again by
   tools/antigravity_probe.py. Nothing here writes a conversation's content, an id or a value of the operator's instance.
 -->
-<task id="a01" name="antigravity adapter" issue="578" version="4" date="2026-12-21"
+<task id="a01" name="antigravity adapter" issue="578" version="5" date="2026-12-21"
       command="superx-adapter-antigravity run"
       builds="crates/superx-adapter-antigravity/ tools/antigravity_probe.py specs/adapters/tasks/578.xml">
 
-  <start>Pointed at this file, you are told nothing else. The branch feat/578-antigravity-adapter exists on origin, cut from main, holding this file and tools/antigravity_probe.py and nothing else. Work in a checkout or worktree of your own of that branch, updated from origin; if main has moved, merge origin/main into it, never rebase. Read this file whole, then every file its reads element names. That one branch; one PR from it into main; the operator reviews and merges it. You do not merge, deploy, start the adapter on the operator's instance, or run a backfill: step 13 is the operator's. When something this file needs is missing, or two of its lines disagree, stop and hand the operator the branch with exactly what is silent or in conflict; build nothing around it.</start>
+  <start>Pointed at this file, you are told nothing else. This file and tools/antigravity_probe.py are on main. Work in a checkout or worktree of your own of the head of main, updated from origin, and cut one branch from it, feat/578-antigravity-adapter-build; if main moves while you build, merge origin/main into the branch, never rebase. Read this file whole, then every file its reads element names. That one branch; one PR from it into main; the operator reviews and merges it. You do not merge, deploy, start the adapter on the operator's instance, or run a backfill: step 13 is the operator's. When something this file needs is missing, or two of its lines disagree, stop and hand the operator the branch with exactly what is silent or in conflict; build nothing around it.</start>
 
   <piece>A capture adapter for Antigravity (Google's terminal agent, agy), as its own executable. It follows the text transcript Antigravity writes for each conversation and captures every line, whole and once, into the kernel's message and telemetry_stream tables through the kernel's public verbs. It is its own crate, its own program and its own process: the kernel crate, the kernel's schema and the superx program are not changed by one line, and it is added and removed without touching them. A hang, a crash or an error in it cannot reach capture or another adapter.</piece>
 
@@ -131,7 +131,7 @@
     </module>
 
     <module path="tools/" name="the proof">
-      <step n="12" name="the probe">tools/antigravity_probe.py, as it stands on the branch: standard library only, counts and shapes only, databases opened immutable. It gains one mode, --proof &lt;home&gt;, that prints for each conversation: steps in its database, lines in its transcript, the adapter's captured lines as superx-adapter-antigravity --home &lt;home&gt; status --json reports them, and the difference by step type; it exits 0 when every transcript line is captured and 1 otherwise.</step>
+      <step n="12" name="the probe">tools/antigravity_probe.py, as it stands on main: standard library only, counts and shapes only, databases opened immutable. It gains one mode, --proof &lt;home&gt;, that prints for each conversation: steps in its database, lines in its transcript, the adapter's captured lines as superx-adapter-antigravity --home &lt;home&gt; status --json reports them, and the difference by step type; it exits 0 when every transcript line is captured and 1 otherwise.</step>
     </module>
 
     <module path="the operator's instance" name="last, and the operator's">
