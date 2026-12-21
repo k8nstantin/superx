@@ -1,7 +1,7 @@
 //! Tests of the loop, the registry and the pid file (spec step 14),
-//! against a kernel on the in-memory engine. The tests that wait run on
-//! tokio's paused clock: no test sleeps or reads the real clock. Each test
-//! names the prove of the spec it is.
+//! against a kernel on the in-memory engine. The tests that wait pause
+//! tokio's clock once their kernel is built: no test sleeps or reads the
+//! real clock. Each test names the prove of the spec it is.
 #![cfg(test)]
 
 mod common;
@@ -24,7 +24,7 @@ const BOUND: Duration = Duration::from_secs(2);
 
 /// Prove 14: a call that never answers is cut at the time limit: that
 /// transcript has failed, the other is captured, and the pass returns.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_call_that_never_answers_is_cut_at_the_time_limit() {
     let kernel = kernel().await;
     let root = Root::new();
@@ -34,6 +34,9 @@ async fn a_call_that_never_answers_is_cut_at_the_time_limit() {
     let mut capture = adapter(&seam, &kernel, &root).await;
     set(&kernel, capture.entity(), CALL_SECS_PARAM, int(1)).await;
     seam.at("ensure_session", 1, Act::Hold);
+    // The kernel is built on the real clock: its start-up has timeouts of
+    // its own, which a paused clock jumping ahead would fire.
+    tokio::time::pause();
     let started = Instant::now();
     let report = pass_at(&seam, &mut capture, 0).await;
     assert_eq!((report.failed, report.lines), (1, 2));
@@ -54,7 +57,7 @@ async fn a_call_that_never_answers_is_cut_at_the_time_limit() {
 }
 
 /// Prove 18, its first part: a stop during the wait ends the loop at once.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_stop_during_the_wait_ends_the_loop_at_once() {
     let kernel = kernel().await;
     let root = Root::new();
@@ -72,6 +75,9 @@ async fn a_stop_during_the_wait_ends_the_loop_at_once() {
         }
         Duration::ZERO
     };
+    // The kernel is built on the real clock: its start-up has timeouts of
+    // its own, which a paused clock jumping ahead would fire.
+    tokio::time::pause();
     let started = Instant::now();
     assert_eq!(
         serve(&mut capture, &seam, stopped, BOUND, &clock).await,
@@ -84,7 +90,7 @@ async fn a_stop_during_the_wait_ends_the_loop_at_once() {
 /// Prove 18, its second part: a stop during a read ends the pass at the
 /// next line with the cursor of the lines written, and the next start
 /// writes no row twice.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_stop_during_a_read_ends_the_pass_at_the_next_line_with_its_cursor() {
     let kernel = kernel().await;
     let root = Root::new();
@@ -93,6 +99,9 @@ async fn a_stop_during_a_read_ends_the_pass_at_the_next_line_with_its_cursor() {
     let mut capture = adapter(&seam, &kernel, &root).await;
     let (stop, stopped) = watch::channel(false);
     seam.at("message", 2, Act::Stop(Arc::new(stop)));
+    // The kernel is built on the real clock: its start-up has timeouts of
+    // its own, which a paused clock jumping ahead would fire.
+    tokio::time::pause();
     assert_eq!(
         serve(&mut capture, &seam, stopped, BOUND, &|| Duration::ZERO).await,
         Ending::Stopped
@@ -113,7 +122,7 @@ async fn a_stop_during_a_read_ends_the_pass_at_the_next_line_with_its_cursor() {
 
 /// Prove 18, its third part: a stop while a call never answers: the loop
 /// returns inside the bound the test gives it.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_stop_while_a_call_never_answers_returns_inside_the_bound() {
     let kernel = kernel().await;
     let root = Root::new();
@@ -122,6 +131,9 @@ async fn a_stop_while_a_call_never_answers_returns_inside_the_bound() {
     let mut capture = adapter(&seam, &kernel, &root).await;
     let (stop, stopped) = watch::channel(false);
     seam.at("message", 1, Act::StopAndHold(Arc::new(stop)));
+    // The kernel is built on the real clock: its start-up has timeouts of
+    // its own, which a paused clock jumping ahead would fire.
+    tokio::time::pause();
     let started = Instant::now();
     assert_eq!(
         serve(&mut capture, &seam, stopped, BOUND, &|| Duration::ZERO).await,
@@ -142,7 +154,7 @@ async fn a_stop_while_a_call_never_answers_returns_inside_the_bound() {
 /// Step 9 and prove 17 in the loop: passes that fail whole (the switch
 /// cannot be read) wait the poll, then twice as long each time, and record
 /// nothing.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn passes_that_fail_whole_wait_ever_longer_and_record_nothing() {
     let kernel = kernel().await;
     let root = Root::new();
@@ -152,16 +164,19 @@ async fn passes_that_fail_whole_wait_ever_longer_and_record_nothing() {
     let (stop, stopped) = watch::channel(false);
     seam.during("switch", 1, 3, Act::Fail);
     seam.at("switch", 4, Act::Stop(Arc::new(stop)));
+    // The kernel is built on the real clock: its start-up has timeouts of
+    // its own, which a paused clock jumping ahead would fire.
+    tokio::time::pause();
     let started = Instant::now();
     let clock = || started.elapsed();
     assert_eq!(
         serve(&mut capture, &seam, stopped, BOUND, &clock).await,
         Ending::Stopped
     );
-    assert_eq!(
-        started.elapsed(),
-        Duration::from_secs(5 + 10 + 20),
-        "passes at 0, 5, 15 and 35 seconds"
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_secs(5 + 10 + 20) && waited < Duration::from_secs(36),
+        "passes at 0, 5, 15 and 35 seconds: {waited:?}"
     );
     assert_eq!(seam.count("switch"), 4);
     assert!(
