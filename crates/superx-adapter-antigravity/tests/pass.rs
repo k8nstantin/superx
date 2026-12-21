@@ -6,13 +6,14 @@
 mod common;
 
 use common::*;
-use superx_adapter_antigravity::capture::{
-    Outcome, CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT, UNPARSED,
+use superx_adapter_antigravity::follow::{
+    CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT, UNPARSED,
 };
 use superx_adapter_antigravity::params::{
     LINE_BYTES_PARAM, PARSED_DEPTH_PARAM, PASS_BYTES_PARAM, POLL_SECS_PARAM, RETRY_MAX_PARAM,
-    ROLES_PARAM, TRANSCRIPT_PARAM,
+    ROLES_PARAM, ROOT_PARAM, TRANSCRIPT_PARAM,
 };
+use superx_adapter_antigravity::report::Outcome;
 use superx_adapter_antigravity::{ADAPTER_NAME, AGENT_NAME};
 use superx_kernel::types::{Object, Value};
 use superx_kernel::{Kernel, ModuleStatus, NodeKind};
@@ -222,6 +223,51 @@ async fn a_cursor_that_names_another_file_is_recorded_as_moved_and_the_file_read
     assert_eq!(
         (saved.file, saved.lines),
         (other.to_string_lossy().into_owned(), 1)
+    );
+}
+
+/// Prove 8, the rest: a transcript that shrank gets a cursor at 0 before
+/// any line is read; and with that cursor naming another file and the new
+/// file empty, restarts record the move once in all, not once for each.
+#[tokio::test]
+async fn a_moved_transcript_is_recorded_once_however_often_the_adapter_restarts() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let old = root.write("conv-a", steps(0, 2).as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    pass_at(&kernel, &mut capture, 0).await;
+    put(&old, b"");
+    let emptied = pass_at(&kernel, &mut capture, 5).await;
+    assert_eq!((emptied.lines, emptied.cursors), (0, 1));
+    let s = session(&kernel, "conv-a").await;
+    let at_zero = cursor(&kernel, &s).await;
+    assert_eq!(
+        (at_zero.file, at_zero.offset, at_zero.lines),
+        (old.to_string_lossy().into_owned(), 0, 0),
+        "a cursor at 0 straight after the replacement"
+    );
+    let other = root.0.join("brain/conv-a/other.jsonl");
+    put(&other, b"");
+    set(
+        &kernel,
+        capture.entity(),
+        TRANSCRIPT_PARAM,
+        string("brain/*/other.jsonl"),
+    )
+    .await;
+    for start in 0..3 {
+        let mut restarted = adapter(&kernel, &kernel, &root).await;
+        pass_at(&kernel, &mut restarted, 0).await;
+        let kinds: Vec<_> = events(&kernel, TRANSCRIPT_EVENT)
+            .await
+            .iter()
+            .filter_map(|e| text_of(e, "kind"))
+            .collect();
+        assert_eq!(kinds, [REPLACED, MOVED], "after start {start}");
+    }
+    assert_eq!(
+        cursor(&kernel, &s).await.file,
+        other.to_string_lossy().into_owned()
     );
 }
 
@@ -472,7 +518,7 @@ async fn disabled_or_paused_a_pass_captures_nothing_and_enabled_it_resumes() {
     );
 }
 
-/// Prove 19, its part against the database: a refused value runs on its
+/// Prove 19, its part against the database: a refused number runs on its
 /// fallback; the roles changed move a type; the pattern changed finds the
 /// transcripts under it.
 #[tokio::test]
@@ -508,6 +554,56 @@ async fn the_parameters_steer_the_pass() {
             .await
             .len(),
         2
+    );
+}
+
+/// Prove 19, the three that decide what is captured or as what: a value of
+/// the wrong shape stops capture, though the fallback would find the
+/// fixture; set right again, the next pass captures from the saved offset.
+#[tokio::test]
+async fn a_refused_root_pattern_or_roles_stops_capture_until_it_is_set_right() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let path = root.write("conv-a", steps(0, 2).as_bytes());
+    let seam = Seam::new(&kernel);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    assert_eq!(pass_at(&seam, &mut capture, 0).await.lines, 2);
+    let mut roles = Object::new();
+    roles.insert("*".to_string(), string("system"));
+    let cases = [
+        (ROOT_PARAM, int(7), string(&root.0.to_string_lossy())),
+        (
+            TRANSCRIPT_PARAM,
+            string("no star"),
+            string("brain/*/.system_generated/logs/transcript_full.jsonl"),
+        ),
+        (ROLES_PARAM, string("user"), Value::Object(roles)),
+    ];
+    for (next, (name, wrong, right)) in (2_i64..).zip(cases) {
+        let at = u64::try_from(next).expect("small") * 10;
+        append(&path, steps(next, 1).as_bytes());
+        set(&kernel, capture.entity(), name, wrong).await;
+        let rows = counts(&kernel).await;
+        let mark = seam.made().len();
+        let stopped = pass_at(&seam, &mut capture, at).await;
+        assert_eq!(stopped.outcome, Outcome::Refused, "{name}");
+        assert_eq!((stopped.lines, stopped.cursors), (0, 0), "{name}");
+        assert_eq!(
+            seam.since(mark).len(),
+            11,
+            "{name}: the calls of every pass and no other: no file is looked for"
+        );
+        let after = counts(&kernel).await;
+        assert_eq!(after[0], rows[0], "{name}: no message");
+        assert_eq!(after[2], rows[2], "{name}: no cursor");
+        set(&kernel, capture.entity(), name, right).await;
+        let resumed = pass_at(&seam, &mut capture, at + 5).await;
+        assert_eq!(resumed.lines, 1, "{name}: from the saved offset");
+    }
+    assert_eq!(
+        texts(&kernel, &session(&kernel, "conv-a").await).await,
+        lines_of(&steps(0, 5)),
+        "no line twice, none missing"
     );
 }
 

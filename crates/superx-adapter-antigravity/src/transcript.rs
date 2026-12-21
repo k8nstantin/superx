@@ -148,16 +148,16 @@ fn log_without(folder: &Path, folders: u64) {
     tracing::debug!(target: ADAPTER_NAME, folder = %folder.display(), folders, "folders that hold no transcript");
 }
 
-/// One complete line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
+/// One complete line, where it lies in the buffer read: never a copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Line<'a> {
     /// The byte offset in the file the line starts at.
     pub offset: u64,
-    /// The line's bytes, without its newline.
-    pub bytes: Vec<u8>,
+    /// The line's bytes, without its newline, borrowed from the read.
+    pub bytes: &'a [u8],
 }
 
-impl Line {
+impl Line<'_> {
     /// The offset just after this line's newline.
     #[must_use]
     pub fn end(&self) -> u64 {
@@ -170,7 +170,7 @@ impl Line {
 /// The complete lines of `buf`, which starts at byte `start` of its file,
 /// and the offset just after the last of them (`start` when there is none).
 #[must_use]
-pub fn cut(buf: &[u8], start: u64) -> (Vec<Line>, u64) {
+pub fn cut(buf: &[u8], start: u64) -> (Vec<Line<'_>>, u64) {
     let Some(last) = buf.iter().rposition(|&b| b == b'\n') else {
         return (Vec::new(), start);
     };
@@ -179,7 +179,7 @@ pub fn cut(buf: &[u8], start: u64) -> (Vec<Line>, u64) {
     for piece in buf.get(..last).unwrap_or(&[]).split(|&b| b == b'\n') {
         let line = Line {
             offset: at,
-            bytes: piece.to_vec(),
+            bytes: piece,
         };
         at = line.end();
         lines.push(line);
@@ -200,8 +200,12 @@ pub struct TooLong {
 /// What one read of a transcript took.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
-    /// The complete lines taken, none longer than the bound.
-    pub lines: Vec<Line>,
+    /// The bytes read, held once.
+    buf: Vec<u8>,
+    /// The offset in the file `buf` starts at.
+    from: u64,
+    /// How much of `buf` is the complete lines taken.
+    taken_bytes: usize,
     /// The offset just after the last line taken.
     pub end: u64,
     /// Whether the read stopped at its size and not at the file's end, so
@@ -209,6 +213,15 @@ pub struct Read {
     pub more: bool,
     /// The line after the last one taken, when it is longer than the bound.
     pub too_long: Option<TooLong>,
+}
+
+impl Read {
+    /// The complete lines taken, none longer than the bound, in file order:
+    /// each borrows its bytes from the one buffer read.
+    #[must_use]
+    pub fn lines(&self) -> Vec<Line<'_>> {
+        cut(self.buf.get(..self.taken_bytes).unwrap_or(&[]), self.from).0
+    }
 }
 
 /// The two bounds of a read.
@@ -223,9 +236,10 @@ pub struct Limits {
 /// The complete lines of the file at `path` from `from`, read
 /// `chunk_bytes` at a time. A read that holds no newline reads on,
 /// `chunk_bytes` more each time, until one, the file's end, or more than
-/// `line_bytes_max` of that one line: so a pass never holds more than
-/// `chunk_bytes` and one line of `line_bytes_max`, and a long line is never
-/// cut.
+/// `line_bytes_max` of that one line. What is read is held once: a line
+/// borrows from it. So a read never holds more than `chunk_bytes`, or for a
+/// longer line that line up to `line_bytes_max` and one read more; and a
+/// long line is never cut.
 ///
 /// # Errors
 ///
@@ -253,23 +267,23 @@ pub async fn read(path: &Path, from: u64, limits: Limits) -> std::io::Result<Rea
             break (false, true);
         }
     };
-    let (mut lines, mut end) = cut(&buf, from);
+    let (lines, mut end) = cut(&buf, from);
     let mut too_long = unended.then(|| TooLong {
         offset: from,
         seen_bytes: len64(buf.len()),
     });
-    if let Some(at) = lines.iter().position(|l| len64(l.bytes.len()) > line_max) {
-        let long = lines.split_off(at);
-        if let Some(first) = long.first() {
-            too_long = Some(TooLong {
-                offset: first.offset,
-                seen_bytes: len64(first.bytes.len()),
-            });
-            end = first.offset;
-        }
+    if let Some(first) = lines.iter().find(|l| len64(l.bytes.len()) > line_max) {
+        too_long = Some(TooLong {
+            offset: first.offset,
+            seen_bytes: len64(first.bytes.len()),
+        });
+        end = first.offset;
     }
+    let taken_bytes = usize::try_from(end.saturating_sub(from)).unwrap_or(0);
     Ok(Read {
-        lines,
+        buf,
+        from,
+        taken_bytes,
         end,
         more: more && too_long.is_none(),
         too_long,
@@ -426,10 +440,7 @@ mod tests {
     #[test]
     fn complete_lines_only_and_a_last_line_without_its_newline_is_left() {
         let (lines, end) = cut(b"a\n\nbc\nhalf", 10);
-        let got: Vec<(u64, &[u8])> = lines
-            .iter()
-            .map(|l| (l.offset, l.bytes.as_slice()))
-            .collect();
+        let got: Vec<(u64, &[u8])> = lines.iter().map(|l| (l.offset, l.bytes)).collect();
         assert_eq!(got, [(10, &b"a"[..]), (12, &b""[..]), (13, &b"bc"[..])]);
         assert_eq!(end, 16, "just after the last newline; the half line waits");
         assert_eq!(lines[2].end(), 16);
@@ -438,13 +449,13 @@ mod tests {
 
     /// Every line of `path` read from `0` in reads of `chunk` bytes, as
     /// passes would take them, and the offset reached.
-    async fn read_all(path: &Path, chunk: u64) -> (Vec<Line>, u64) {
+    async fn read_all(path: &Path, chunk: u64) -> (Vec<(u64, Vec<u8>)>, u64) {
         let (mut lines, mut at) = (Vec::new(), 0);
         // bounded-by: each read moves the offset or the loop returns.
         loop {
             let r = read(path, at, lim(chunk, UNBOUNDED)).await.expect("read");
             let progressed = r.end > at;
-            lines.extend(r.lines);
+            lines.extend(r.lines().iter().map(|l| (l.offset, l.bytes.to_vec())));
             at = r.end;
             if !progressed {
                 return (lines, at);
@@ -463,7 +474,7 @@ mod tests {
         );
         let (whole, end) = read_all(&path, 1 << 20).await;
         assert_eq!(whole.len(), 4);
-        assert_eq!(whole[2].bytes, long.as_bytes(), "the long line whole");
+        assert_eq!(whole[2].1, long.as_bytes(), "the long line whole");
         for chunk in [1, 3, 7] {
             assert_eq!(
                 read_all(&path, chunk).await,
@@ -472,7 +483,7 @@ mod tests {
             );
         }
         let first = read(&path, 0, lim(3, UNBOUNDED)).await.expect("read");
-        let first_lines: Vec<&[u8]> = first.lines.iter().map(|l| l.bytes.as_slice()).collect();
+        let first_lines: Vec<&[u8]> = first.lines().iter().map(|l| l.bytes).collect();
         assert_eq!(
             first_lines,
             [&b"{\"a\":1}"[..], &b""[..]],
@@ -481,10 +492,31 @@ mod tests {
         assert!(first.more, "it stopped at its size, not at the file's end");
         let last = read(&path, end, lim(3, UNBOUNDED)).await.expect("read");
         assert_eq!(
-            (last.lines.len(), last.end, last.more, last.too_long),
+            (last.lines().len(), last.end, last.more, last.too_long),
             (0, end, false, None),
             "the tail without its newline waits"
         );
+    }
+
+    /// Prove 3: what the reader gives for a line borrows from the one
+    /// buffer read; no line is a copy beside it.
+    #[tokio::test]
+    async fn every_line_of_a_read_lies_inside_the_one_buffer_read() {
+        let root = Scratch::new();
+        let path = root.0.join("t.jsonl");
+        put(&path, b"first\nsecond\nthird\nhalf");
+        let r = read(&path, 0, lim(1 << 20, UNBOUNDED)).await.expect("read");
+        let held = r.buf.as_ptr_range();
+        let lines = r.lines();
+        assert_eq!(lines.len(), 3);
+        for l in &lines {
+            let line = l.bytes.as_ptr_range();
+            assert!(
+                held.start <= line.start && line.end <= held.end,
+                "the line at {} is a copy",
+                l.offset
+            );
+        }
     }
 
     #[tokio::test]
@@ -496,9 +528,9 @@ mod tests {
         let whole = read(&path, 0, lim(1 << 20, 10)).await.expect("read in one");
         assert_eq!(
             whole
-                .lines
+                .lines()
                 .iter()
-                .map(|l| l.bytes.clone())
+                .map(|l| l.bytes.to_vec())
                 .collect::<Vec<_>>(),
             [b"ab".to_vec()]
         );
@@ -513,7 +545,7 @@ mod tests {
         let unended = read(&path, 3, lim(4, 10))
             .await
             .expect("read on, a few bytes at a time");
-        assert!(unended.lines.is_empty());
+        assert!(unended.lines().is_empty());
         assert_eq!(unended.end, 3, "nothing past the line is taken");
         let seen = unended.too_long.expect("too long").seen_bytes;
         assert!(
@@ -522,7 +554,7 @@ mod tests {
         );
         let raised = read(&path, 3, lim(4, 50)).await.expect("the bound raised");
         assert_eq!(
-            raised.lines.first().map(|l| l.bytes.clone()),
+            raised.lines().first().map(|l| l.bytes.to_vec()),
             Some(long.into_bytes()),
             "whole once the bound is raised"
         );

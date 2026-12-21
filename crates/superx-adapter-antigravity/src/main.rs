@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use superx_adapter_antigravity::instance::Instance;
-use superx_adapter_antigravity::{daemon, status, Error, EXE_NAME};
+use superx_adapter_antigravity::{daemon, serve, status, Error, EXE_NAME};
 
 #[derive(Parser)]
 #[command(
@@ -65,10 +65,16 @@ fn main() -> ExitCode {
     }
 }
 
-/// `run`: refused while one runs, its log opened, then the process itself.
+/// `run`: refused while one runs, its log opened, then the process itself,
+/// its runtime shut down under a bound.
 fn run(instance: &Instance) -> Result<(), Error> {
     let _log = daemon::prepare(instance)?;
-    runtime()?.block_on(daemon::run(instance)) // skill-allow: block_on — main is synchronous: no runtime runs here yet
+    let rt = runtime()?;
+    let ran = rt.block_on(serve::run(instance)); // skill-allow: block_on — main is synchronous: no runtime runs here yet
+                                                 // Never left to drop: a drop waits without end for a file read that
+                                                 // never answers, on a thread of the runtime's (spec step 10).
+    rt.shutdown_timeout(serve::shutdown_bound());
+    ran
 }
 
 /// `status`: whether it runs, read before any runtime or database.

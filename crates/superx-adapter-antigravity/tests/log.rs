@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::*;
-use superx_adapter_antigravity::capture::log_pass;
+use superx_adapter_antigravity::params::{PARSED_DEPTH_PARAM, TRANSCRIPT_PARAM};
+use superx_adapter_antigravity::report::log_pass;
 use superx_adapter_antigravity::ADAPTER_NAME;
 
 /// What the test's own subscriber writes.
@@ -21,6 +22,15 @@ struct Lines(Arc<Mutex<Vec<u8>>>);
 impl Lines {
     fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().expect("lines")).into_owned()
+    }
+
+    /// The first line that holds `message`.
+    fn line(&self, message: &str) -> String {
+        self.text()
+            .lines()
+            .find(|l| l.contains(message))
+            .unwrap_or_else(|| panic!("no line says: {message}"))
+            .to_string()
     }
 
     fn count(&self, level: &str) -> usize {
@@ -52,7 +62,10 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Lines {
 
 /// Prove 24: an idle pass writes nothing at info or above; a pass that
 /// wrote rows writes one info line with its counts; a standing failure
-/// writes as many warn lines as tries; no line holds a fixture line's text.
+/// writes as many warn lines as tries; no line holds a fixture line's text;
+/// and the lines for a failed try, a line kept as its text alone, a
+/// transcript replaced and a transcript moved carry every field step 13
+/// names for them.
 #[tokio::test]
 async fn the_log_is_quiet_when_idle_counts_what_was_written_and_warns_once_a_try() {
     let lines = Lines::default();
@@ -95,8 +108,37 @@ async fn the_log_is_quiet_when_idle_counts_what_was_written_and_warns_once_a_try
     }
     assert_eq!(tries, 4, "tried at 0, 5, 15 and 35");
     assert!(lines.count("DEBUG") > 0, "the idle passes, at debug");
+    let failed = lines.line("a transcript failed this pass");
+    for field in ["conversation=conv-b", "file=", "error=", "retry_in_secs="] {
+        assert!(failed.contains(field), "{field} in: {failed}");
+    }
+
+    // The three info lines of step 13, each with every field it names.
+    set(&kernel, capture.entity(), PARSED_DEPTH_PARAM, int(1)).await;
+    let deep = "{\"type\":\"GENERIC\",\"content\":\"made-up\",\"d\":{\"e\":1}}\n";
+    let c = root.write("conv-c", format!("{deep}{deep}").as_bytes());
+    pass_at(&kernel, &mut capture, 100).await;
+    let kept = lines.line("line kept as its text alone");
+    for field in ["conversation=conv-c", "file=", "offset=", "depth="] {
+        assert!(kept.contains(field), "{field} in: {kept}");
+    }
+    put(&c, deep.as_bytes());
+    pass_at(&kernel, &mut capture, 105).await;
+    let replaced = lines.line("the transcript is shorter than captured");
+    for field in ["conversation=conv-c", "file=", "offset=", "size="] {
+        assert!(replaced.contains(field), "{field} in: {replaced}");
+    }
+    put(&root.0.join("brain/conv-c/other.jsonl"), deep.as_bytes());
+    let pattern = string("brain/*/other.jsonl");
+    set(&kernel, capture.entity(), TRANSCRIPT_PARAM, pattern).await;
+    let mut restarted = adapter(&kernel, &kernel, &root).await;
+    pass_at(&kernel, &mut restarted, 0).await;
+    let moved = lines.line("the cursor names another file");
+    for field in ["conversation=conv-c", "file=", "saved_file=", "offset="] {
+        assert!(moved.contains(field), "{field} in: {moved}");
+    }
     assert!(
-        !lines.text().contains(secret),
+        !lines.text().contains(secret) && !lines.text().contains("made-up"),
         "no line holds a fixture line's text"
     );
 }

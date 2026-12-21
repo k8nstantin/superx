@@ -121,8 +121,11 @@ pub struct Setting {
     pub value: serde_json::Value,
     /// Whether a value is set (a refused one included).
     pub set: bool,
-    /// Whether the value set was of the wrong shape, and the fallback runs.
+    /// Whether the value set was of the wrong shape.
     pub refused: bool,
+    /// Whether this parameter decides what is captured or as what: refused,
+    /// it stops capture; else its fallback runs (spec step 11).
+    pub stops_capture: bool,
     /// The shape a value must take.
     pub wanted: &'static str,
     /// The value set, as text, to tell one refused value from the next.
@@ -142,6 +145,11 @@ impl Resolved {
     /// The parameters set to a value of the wrong shape.
     pub fn refused(&self) -> impl Iterator<Item = &Setting> {
         self.settings.iter().filter(|s| s.refused)
+    }
+
+    /// The refused parameters that stop capture until they are set right.
+    pub fn stopped_by(&self) -> impl Iterator<Item = &Setting> {
+        self.refused().filter(|s| s.stops_capture)
     }
 }
 
@@ -270,6 +278,10 @@ fn expand(path: &str, home: Option<&Path>) -> PathBuf {
 }
 
 /// Reads typed values out of the set parameters, noting how each stands.
+/// The parameters that decide what is captured or as what: a row cannot be
+/// unwritten, so a refused value of one stops capture (spec step 11).
+const STOPS_CAPTURE: [&str; 3] = [ROOT_PARAM, TRANSCRIPT_PARAM, ROLES_PARAM];
+
 struct Resolver<'a> {
     values: &'a BTreeMap<&'static str, Value>,
     settings: Vec<Setting>,
@@ -294,6 +306,7 @@ impl Resolver<'_> {
             value: show(&value),
             set: set.is_some(),
             refused,
+            stops_capture: STOPS_CAPTURE.contains(&name),
             wanted,
             given,
         });

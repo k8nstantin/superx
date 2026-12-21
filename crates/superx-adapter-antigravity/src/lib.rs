@@ -12,10 +12,11 @@
 //! - [`transcript`] finds transcripts and cuts complete lines;
 //! - [`line`] turns one line into what is written;
 //! - [`store`] is every call to the database;
-//! - [`capture`] is one pass;
+//! - [`capture`] is one pass, [`follow`] one try of one transcript,
+//!   [`report`] what a pass did and its lines of the log;
 //! - [`params`] the parameters, [`registry`] the registry order,
-//!   [`instance`] the instance, [`daemon`] the process and its loop,
-//!   [`status`] status.
+//!   [`instance`] the instance, [`daemon`] start, stop and the pid file,
+//!   [`serve`] `run`, the loop and stopping, [`status`] status.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -23,10 +24,13 @@ use std::time::Duration;
 
 pub mod capture;
 pub mod daemon;
+pub mod follow;
 pub mod instance;
 pub mod line;
 pub mod params;
 pub mod registry;
+pub mod report;
+pub mod serve;
 pub mod status;
 pub mod store;
 pub mod transcript;
@@ -91,6 +95,22 @@ pub enum Error {
     /// A command could not do what it was asked: said to the operator.
     #[error("{0}")]
     Command(String),
+}
+
+impl Error {
+    /// What failed, from the error's own kind: what `status` prints before
+    /// the error, never one fixed word for every failure.
+    #[must_use]
+    pub fn what_failed(&self) -> &'static str {
+        match self {
+            Self::Kernel(_) => "database",
+            Self::Io { .. } => "file",
+            Self::TimedOut { .. } => "timed out",
+            Self::LineTooLong { .. } => "line",
+            Self::Corrupt(_) => "cursor",
+            Self::Command(_) => "command",
+        }
+    }
 }
 
 /// The crate's result.
