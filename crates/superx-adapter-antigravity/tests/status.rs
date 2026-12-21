@@ -33,13 +33,12 @@ async fn status_says_how_far_each_transcript_is_captured_and_writes_nothing() {
         .transcripts
         .iter()
         .map(|t| {
-            let n = t.captured.clone().expect("its numbers");
             (
                 t.conversation.as_str(),
-                n.size,
-                n.offset,
-                n.lines,
-                n.unread(),
+                t.size,
+                t.offset,
+                t.lines,
+                t.unread(),
             )
         })
         .collect();
@@ -64,8 +63,7 @@ async fn status_says_how_far_each_transcript_is_captured_and_writes_nothing() {
     let rows: Vec<_> = captured
         .transcripts
         .iter()
-        .map(|t| t.captured.clone().expect("its numbers"))
-        .map(|n| (n.offset, n.lines, n.unread()))
+        .map(|t| (t.offset, t.lines, t.unread()))
         .collect();
     assert_eq!(rows, [(size(&a), 2, 0), (size(&b), 3, 0)]);
 
@@ -81,69 +79,11 @@ async fn status_says_how_far_each_transcript_is_captured_and_writes_nothing() {
     let rows: Vec<_> = moved
         .transcripts
         .iter()
-        .map(|t| {
-            (
-                t.conversation.as_str(),
-                t.captured.clone().expect("its numbers"),
-            )
-        })
-        .map(|(c, n)| (c, n.offset, n.lines, n.unread()))
+        .map(|t| (t.conversation.as_str(), t.offset, t.lines, t.unread()))
         .collect();
     assert_eq!(
         rows,
         [("conv-a", 0, 0, size(&a))],
         "its cursor names another file"
     );
-}
-
-/// Prove 20, the rest: one transcript that cannot be looked at carries its
-/// own error, the other its numbers, and status as a whole is given.
-#[tokio::test]
-async fn one_transcript_that_cannot_be_looked_at_does_not_fail_status() {
-    let kernel = kernel().await;
-    let root = Root::new();
-    root.write("conv-a", steps(0, 2).as_bytes());
-    let b = root.write("conv-b", steps(0, 3).as_bytes());
-    let _capture = adapter(&kernel, &kernel, &root).await;
-    let _shut = Mode::set(b.parent().expect("its folder"), 0o000);
-    let got = gather(&kernel, LIMIT).await.expect("status is given");
-    assert_eq!(got.transcripts.len(), 2);
-    assert!(
-        got.transcripts[0].captured.is_ok(),
-        "conv-a has its numbers"
-    );
-    let error = got.transcripts[1]
-        .captured
-        .clone()
-        .expect_err("conv-b has an error");
-    assert!(
-        error.starts_with("file: ") && error.contains("conv-b"),
-        "{error}"
-    );
-}
-
-/// Step 12 with step 11: while a refused value stops capture, status shows
-/// the parameters and no transcript.
-#[tokio::test]
-async fn while_a_refused_value_stops_capture_status_shows_no_transcript() {
-    let kernel = kernel().await;
-    let root = Root::new();
-    root.write("conv-a", steps(0, 2).as_bytes());
-    let capture = adapter(&kernel, &kernel, &root).await;
-    set(
-        &kernel,
-        capture.entity(),
-        TRANSCRIPT_PARAM,
-        string("no star"),
-    )
-    .await;
-    let got = gather(&kernel, LIMIT).await.expect("status");
-    assert!(got.transcripts.is_empty());
-    let refused: Vec<&str> = got
-        .parameters
-        .iter()
-        .filter(|s| s.refused && s.stops_capture)
-        .map(|s| s.name)
-        .collect();
-    assert_eq!(refused, [TRANSCRIPT_PARAM]);
 }

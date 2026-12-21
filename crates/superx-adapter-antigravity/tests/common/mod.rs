@@ -3,12 +3,9 @@
 //! superx-mod-recon's tests make theirs (written again here, not imported);
 //! fixture transcripts of made-up content in a scratch folder the test names
 //! as the Antigravity root; and [`Seam`], the store wrapped to count every
-//! call and to fail, hold or stop at the call a test names; and, in
-//! [`memory`], a store with no engine for the tests that let time pass.
+//! call and to fail, hold or stop at the call a test names.
 #![cfg(test)]
 #![allow(dead_code)] // skill-allow: allow — each test file uses its own part of what is shared here
-
-pub mod memory;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -16,10 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use superx_adapter_antigravity::capture::Capture;
-use superx_adapter_antigravity::follow::{saved, Saved};
+use superx_adapter_antigravity::capture::{saved, Capture, Report, Saved};
 use superx_adapter_antigravity::params::ROOT_PARAM;
-use superx_adapter_antigravity::report::Report;
 use superx_adapter_antigravity::store::Store;
 use superx_adapter_antigravity::{AGENT_NAME, CURSOR_TYPE};
 use superx_kernel::types::{Number, Object, RecordId, Value};
@@ -181,14 +176,6 @@ pub async fn adapter(store: &dyn Store, kernel: &Kernel, root: &Root) -> Capture
         string(&root.0.to_string_lossy()),
     )
     .await;
-    capture
-}
-
-/// The adapter begun on the tests' own store, with `root` as its
-/// Antigravity root.
-pub async fn adapter_in_memory(store: &dyn Store, memory: &memory::Memory, root: &Root) -> Capture {
-    let capture = Capture::begin(store).await.expect("begun");
-    memory.set(ROOT_PARAM, string(&root.0.to_string_lossy()));
     capture
 }
 
@@ -361,17 +348,16 @@ struct Fault {
     act: Act,
 }
 
-/// The store, through the one it wraps (the kernel, or the tests' own in
-/// memory), counting every call by name in the order made, and acting at
-/// the calls a test names.
+/// The store, through the kernel, counting every call by name in the order
+/// made, and acting at the calls a test names.
 pub struct Seam<'a> {
-    kernel: &'a dyn Store,
+    kernel: &'a Kernel,
     made: Mutex<Vec<&'static str>>,
     faults: Mutex<Vec<Fault>>,
 }
 
 impl<'a> Seam<'a> {
-    pub fn new(kernel: &'a dyn Store) -> Self {
+    pub fn new(kernel: &'a Kernel) -> Self {
         Self {
             kernel,
             made: Mutex::new(Vec::new()),
@@ -444,37 +430,37 @@ impl<'a> Seam<'a> {
 impl Store for Seam<'_> {
     async fn register(&self) -> superx_kernel::Result<RecordId> {
         self.gate("register").await?;
-        self.kernel.register().await
+        Store::register(self.kernel).await
     }
 
     async fn mark_starting(&self) -> superx_kernel::Result<()> {
         self.gate("mark_starting").await?;
-        self.kernel.mark_starting().await
+        Store::mark_starting(self.kernel).await
     }
 
     async fn mark_active(&self, startup_ms: u64) -> superx_kernel::Result<()> {
         self.gate("mark_active").await?;
-        self.kernel.mark_active(startup_ms).await
+        Store::mark_active(self.kernel, startup_ms).await
     }
 
     async fn mark_failed(&self, why: &str) -> superx_kernel::Result<()> {
         self.gate("mark_failed").await?;
-        self.kernel.mark_failed(why).await
+        Store::mark_failed(self.kernel, why).await
     }
 
     async fn mark_disabled(&self) -> superx_kernel::Result<()> {
         self.gate("mark_disabled").await?;
-        self.kernel.mark_disabled().await
+        Store::mark_disabled(self.kernel).await
     }
 
     async fn ensure_agent(&self) -> superx_kernel::Result<RecordId> {
         self.gate("ensure_agent").await?;
-        self.kernel.ensure_agent().await
+        Store::ensure_agent(self.kernel).await
     }
 
     async fn ensure_cursor_type(&self) -> superx_kernel::Result<()> {
         self.gate("ensure_cursor_type").await?;
-        self.kernel.ensure_cursor_type().await
+        Store::ensure_cursor_type(self.kernel).await
     }
 
     async fn parameter(
@@ -483,12 +469,12 @@ impl Store for Seam<'_> {
         name: &str,
     ) -> superx_kernel::Result<Option<Value>> {
         self.gate("parameter").await?;
-        self.kernel.parameter(entity, name).await
+        Store::parameter(self.kernel, entity, name).await
     }
 
     async fn switch(&self, entity: &RecordId) -> superx_kernel::Result<Option<Value>> {
         self.gate("switch").await?;
-        self.kernel.switch(entity).await
+        Store::switch(self.kernel, entity).await
     }
 
     async fn ensure_session(
@@ -498,19 +484,17 @@ impl Store for Seam<'_> {
         locator: &str,
     ) -> superx_kernel::Result<RecordId> {
         self.gate("ensure_session").await?;
-        self.kernel
-            .ensure_session(agent, conversation, locator)
-            .await
+        Store::ensure_session(self.kernel, agent, conversation, locator).await
     }
 
     async fn latest_cursor(&self, session: &RecordId) -> superx_kernel::Result<Option<Cursor>> {
         self.gate("latest_cursor").await?;
-        self.kernel.latest_cursor(session).await
+        Store::latest_cursor(self.kernel, session).await
     }
 
     async fn message(&self, message: NewMessage, raw_text: String) -> superx_kernel::Result<()> {
         self.gate("message").await?;
-        self.kernel.message(message, raw_text).await
+        Store::message(self.kernel, message, raw_text).await
     }
 
     async fn event(
@@ -521,7 +505,7 @@ impl Store for Seam<'_> {
         agent: &RecordId,
     ) -> superx_kernel::Result<()> {
         self.gate("event").await?;
-        self.kernel.event(event, payload, subject, agent).await
+        Store::event(self.kernel, event, payload, subject, agent).await
     }
 
     async fn cursor(
@@ -531,16 +515,16 @@ impl Store for Seam<'_> {
         metadata: Object,
     ) -> superx_kernel::Result<()> {
         self.gate("cursor").await?;
-        self.kernel.cursor(session, last_processed, metadata).await
+        Store::cursor(self.kernel, session, last_processed, metadata).await
     }
 
     async fn find_module(&self) -> superx_kernel::Result<Option<RecordId>> {
         self.gate("find_module").await?;
-        self.kernel.find_module().await
+        Store::find_module(self.kernel).await
     }
 
     async fn find_session(&self, name: &str) -> superx_kernel::Result<Option<RecordId>> {
         self.gate("find_session").await?;
-        self.kernel.find_session(name).await
+        Store::find_session(self.kernel, name).await
     }
 }
