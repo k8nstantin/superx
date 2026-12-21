@@ -1,0 +1,33 @@
+[package]
+name = "superx-adapter-antigravity"
+description = "The Antigravity capture adapter: every line of every Antigravity transcript captured whole into the kernel's tables — its own executable, superx-adapter-antigravity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Its own executable (operator, 2026-12-21): its own process, never linked
+# into `superx` and never in the kernel's lists, so nothing it does can
+# reach capture or another adapter. It is added and removed without
+# touching the kernel.
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "superx-adapter-antigravity"
+path = "src/main.rs"
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+superx-kernel = { path = "../superx-kernel" }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "signal", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+surrealdb.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -17,12 +17,14 @@ fields a capture adapter can rely on.
     python3 tools/antigravity_probe.py [--root ~/.gemini/antigravity-cli] [--json]
     python3 tools/antigravity_probe.py --tail-test     # the adapter's read path, rehearsed
     python3 tools/antigravity_probe.py --watch 120     # while a turn runs in Antigravity
+    python3 tools/antigravity_probe.py --proof <home>  # every transcript line captured by the adapter?
 """
 import argparse
 import collections
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -283,6 +285,43 @@ def watch(root, seconds):
     print(f"changes {changes} · ended mid-line {partial} · rewrote earlier bytes {rewritten}")
 
 
+def proof(root, home, adapter):
+    """Every conversation: steps in its database, lines in its transcript, the
+    lines the adapter says it captured (its `status --json`), and the
+    database's steps missing from the transcript by type. True when every
+    transcript line is captured and no transcript has bytes left."""
+    try:
+        run = subprocess.run([adapter, "--home", str(home), "status", "--json"], capture_output=True, text=True)
+    except OSError as e:
+        print(f"the adapter {adapter} could not be run: {e}")
+        return False
+    try:
+        status = json.loads(run.stdout)
+    except ValueError:
+        print(f"{adapter} status --json gave no JSON (exit {run.returncode}): {run.stderr.strip()}")
+        return False
+    if "error" in status:
+        print(f"the adapter's status could not read the database: {status['error']}")
+        return False
+    captured = {t["conversation"]: t for t in status.get("transcripts", [])}
+    dbs = {p.stem for p in (root / "conversations").glob("*.db")}
+    ok = True
+    for conv in sorted(dbs | set(captured)):
+        if conv in dbs:
+            r = probe(root, conv)
+            steps, t = r["steps_immutable"], r["transcript"]
+        else:
+            steps, t = None, None
+        lines = t["lines"] if t else 0
+        got = captured.get(conv)
+        took, unread = (got["lines"], got["unread"]) if got else (0, None)
+        whole = (not t and not got) or (got is not None and took == lines and unread == 0)
+        ok &= whole
+        print(f"{conv[:8]}  db steps {steps}  transcript lines {lines}  captured {took}  unread {unread}  "
+              f"db steps not in the transcript {t['missing_by_db_type'] if t else {}}  {'ok' if whole else 'NOT WHOLE'}")
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=os.path.expanduser("~/.gemini/antigravity-cli"))
@@ -290,8 +329,12 @@ def main():
     ap.add_argument("--tail-test", action="store_true", help="rehearse the adapter's read path on every transcript")
     ap.add_argument("--watch", type=float, metavar="SECONDS", help="watch the transcripts grow while a turn runs")
     ap.add_argument("--with-wal", action="store_true", help="also open read-only: sees the write-ahead log, and leaves -shm/-wal files beside each database")
+    ap.add_argument("--proof", metavar="HOME", help="compare every transcript with what the adapter of the SuperX instance at HOME captured")
+    ap.add_argument("--adapter", default="superx-adapter-antigravity", help="the adapter's executable, for --proof")
     args = ap.parse_args()
     root = Path(args.root)
+    if args.proof:
+        sys.exit(0 if proof(root, Path(args.proof), args.adapter) else 1)
     if args.watch:
         watch(root, args.watch)
         return
