@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX adapters, build spec: task 578, the Antigravity adapter. File version 1 (2026-12-21).
+  One file, whole: an agent pointed at it reads it, the files its reads element names, and nothing else.
+  Its GitHub issue is #578. The measurements behind it are in that issue's comments and are made again by
+  tools/antigravity_probe.py. Nothing here writes a conversation's content, an id or a value of the operator's instance.
+-->
+<task id="a01" name="antigravity adapter" issue="578" version="1" date="2026-12-21"
+      command="superx-adapter-antigravity run"
+      builds="crates/superx-adapter-antigravity/ tools/antigravity_probe.py specs/adapters/tasks/578.xml">
+
+  <start>Pointed at this file, you are told nothing else. Work on a checkout of the head of main updated from origin. Read this file whole, then every file its reads element names. One branch, feat/578-antigravity-adapter, cut from the head of main; one PR into main; the operator reviews and merges it. You do not merge, deploy, start the adapter on the operator's instance, or run a backfill: step 16 is the operator's. When something this file needs is missing, or two of its lines disagree, stop and hand the operator the branch with exactly what is silent or in conflict; build nothing around it.</start>
+
+  <piece>A capture adapter for Antigravity (Google's terminal agent, agy), as its own executable. It follows the text transcript Antigravity writes for each conversation and captures every line, whole and once, into the kernel's message and telemetry_stream tables through the kernel's public verbs. It is its own crate, its own program and its own process: the kernel crate, the kernel's schema and the superx program are not changed by one line, and it is added and removed without touching them. A hang, a crash or an error in it cannot reach capture or another adapter.</piece>
+
+  <before>Merged on main when this task starts: the kernel with its three adapters compiled in (Claude Code, Gemini CLI, Claude Desktop), which this task does not touch, and superx-mod-recon, a module that is its own executable, whose shape this task follows. Antigravity is captured by nothing.</before>
+
+  <after>Who uses what this task builds: the operator, who starts and stops it; the core dashboard and recon, which read the rows it captures as they read every other agent's. Showing Antigravity sessions on the dashboard, measuring them in recon, the docs, and moving the three compiled-in adapters out of the kernel are other tasks, each ordered by the operator.</after>
+
+  <rules>
+    <rule id="kernel-off-limits">No file under crates/superx-kernel/, no file under schema/, not SUPERX_SCHEMA.md and no file under crates/superx/ is created, changed or removed. The adapter uses the kernel as a library, by its public names only. A verb the adapter needs that is not public is a stop (start), never an edit and never a copy of the kernel's private code that writes rows another way.</rule>
+    <rule id="its-own-process">The adapter is a separate executable. It is not registered in the kernel's ADAPTERS or KERNEL_MODULES lists and is not a dependency of any other crate. It depends on superx-kernel and on no module.</rule>
+    <rule id="append-only">SELECT and CREATE through the kernel's verbs. No UPDATE, DELETE, UPSERT or DDL, and no query text of its own that writes.</rule>
+    <rule id="nothing-dropped">Every line of a transcript is captured whole, as written, once. A line is never shortened, merged with another, skipped for repeating an earlier step, or parsed into something smaller. The kernel captures raw; recon parses.</rule>
+    <rule id="antigravity-read-only">The adapter opens Antigravity's files for reading and nothing else. It creates, changes and locks nothing under the Antigravity root. It never opens a conversation database: opening one read-only made SQLite create -shm and -wal files beside it (measured 2026-12-21).</rule>
+    <rule id="no-hardcoded-policy">Every tunable is a parameter on the adapter's registry entity with a fallback (step 12). A constant that is a read-path bound and not policy carries the audit's marker, as the other crates write it.</rule>
+    <rule id="it-cannot-hang">Every call to the kernel and every file read runs under a time limit (step 11). A pass that fails or runs out of time is logged and recorded, and the next pass starts from the saved positions.</rule>
+    <rule id="gates-are-the-truth">Nothing is called done until every gate of this file passed, each exit code read on its own.</rule>
+  </rules>
+
+  <reflects>
+    <file path="BLUEPRINT.md" keys="the module facility contract; G11">
+      <quote>It is never linked into `superx`, so nothing it does can reach capture.</quote>
+    </file>
+    <file path="crates/superx-kernel/src/capture.rs" keys="AgentAdapter; ensure_agent; ensure_session; module_enabled">
+      <quote>pub async fn ensure_agent(kernel: &amp;Kernel, adapter: &amp;dyn AgentAdapter) -> Result&lt;RecordId&gt; {</quote>
+      <quote>pub async fn ensure_session(</quote>
+    </file>
+    <file path="crates/superx-kernel/src/message.rs" keys="NewMessage; log_message_line; line_to_object">
+      <quote>pub async fn log_message_line(&amp;self, msg: NewMessage, raw_text: Option&lt;String&gt;) -> Result&lt;RecordId&gt; {</quote>
+    </file>
+    <file path="crates/superx-mod-recon/Cargo.toml" keys="the bin section">
+      <quote># URL, never linked into `superx`, so nothing it does can reach capture.</quote>
+    </file>
+  </reflects>
+
+  <reads>
+    <code path="crates/superx-kernel/src/capture.rs">Whole: AgentAdapter, ensure_agent, ensure_session, module_enabled, and how a poll error becomes capture_error telemetry.</code>
+    <code path="crates/superx-kernel/src/adapters/gemini_cli.rs">Whole: the pattern this adapter follows for a file that grows: complete lines from a saved byte offset, the cursor type made with ensure_cursor_type, the offsets kept in a cursor's metadata, the order rows and the cursor are written in.</code>
+    <code path="crates/superx-kernel/src/adapters/claude_code.rs">Whole: how a line is captured whole with log_message_line, and how a line that is not JSON becomes a transcript_event.</code>
+    <code path="crates/superx-kernel/src/message.rs">NewMessage, log_message_line, line_to_object.</code>
+    <code path="crates/superx-kernel/src/cursor.rs">ensure_cursor_type, latest_cursor, write_cursor.</code>
+    <code path="crates/superx-kernel/src/telemetry.rs">log_telemetry_for_agent.</code>
+    <code path="crates/superx-kernel/src/registry.rs">KernelModuleDescriptor, NodeKind, register_module, find_module_by_name.</code>
+    <code path="crates/superx-kernel/src/lifecycle.rs">mark_starting, mark_active, mark_failed, mark_disabled.</code>
+    <code path="crates/superx-kernel/src/parameters.rs">get_parameter.</code>
+    <code path="crates/superx-kernel/src/substrate.rs">Kernel::connect_service_with_password, with_home.</code>
+    <code path="crates/superx-kernel/src/logging.rs">init_with_filter.</code>
+    <code path="crates/superx-mod-recon/src/main.rs">Whole: the shape of a module that is its own executable: start, stop, status, run; the stop signals; the registry order.</code>
+    <code path="crates/superx-mod-recon/src/daemon.rs">Whole: start in the background, the pid file, stop and its wait.</code>
+    <code path="crates/superx-mod-recon/src/instance.rs">Whole: the instance's home, endpoint and service password.</code>
+    <code path="crates/superx-mod-recon/src/registry.rs">Whole: registered and starting, active, failed, stopped.</code>
+    <code path="crates/superx-mod-recon/Cargo.toml">The bin section and the dependencies.</code>
+    <code path="crates/superx-mod-recon/tests/">How a test of a module runs against a database of its own.</code>
+    <code path="Cargo.toml">The workspace's members and dependencies.</code>
+    <code path="tools/antigravity_probe.py">Whole: what was measured and how.</code>
+    <code path="tools/skill_audit.py">The rules the audit reads.</code>
+  </reads>
+
+  <source>
+    <note>What Antigravity writes, measured on agy 1.5.20 (2026-12-21). There is no published format; the adapter relies on nothing below but that the file is JSON lines that only grow.</note>
+    <root>The Antigravity root, attr_antigravity_root, fallback ~/.gemini/antigravity-cli.</root>
+    <transcript>&lt;root&gt;/brain/&lt;conversation id&gt;/.system_generated/logs/transcript_full.jsonl: one conversation, one JSON object per line, one line per step. A conversation with no step has no such file. The sibling transcript.jsonl is the same with long fields cut; it is not read.</transcript>
+    <line>Seen on every line: step_index (integer), type, source, status, created_at (RFC 3339). Types seen: USER_INPUT, PLANNER_RESPONSE, GENERIC (a tool step), SYSTEM_MESSAGE, CHECKPOINT, ERROR_MESSAGE. Also seen: content, error, media; on PLANNER_RESPONSE model, input_tokens, output_tokens, cache_read_tokens, thinking, tool_calls. The longest line seen is 171,587 bytes.</line>
+    <behaviour>A line arrives whole and is appended; bytes already written did not change (watched live for one reply; 2,493 lines read back byte for byte). A line is written once and its status is not updated later. A background tool step can be appended a second time, byte for byte, far below its first: step_index repeats and does not only rise. The transcript holds fewer steps than the conversation's database when steps are empty (43 of 2,534 on the longest conversation, none carrying tokens); that difference is counted by the probe, not repaired by the adapter.</behaviour>
+  </source>
+
+  <command>
+    <form>superx-adapter-antigravity [--home &lt;home&gt;] start | stop | status | run, as superx-recon takes them. No --initialize: it has no database of its own and writes the kernel's tables as the instance's service account.</form>
+    <runs>Its own process. run registers it, then loops: a pass every attr_antigravity_poll_secs until SIGINT or SIGTERM. start runs it in the background with a pid file and a log under &lt;home&gt;/modules/adapter_antigravity/; stop asks it to stop and waits.</runs>
+  </command>
+
+  <build>
+    <module path="crates/superx-adapter-antigravity/" name="the crate">
+      <step n="1" name="its own crate and program">A new workspace member, crates/superx-adapter-antigravity, with one [[bin]] named superx-adapter-antigravity. Its dependencies are superx-kernel and what the workspace already holds (tokio, clap, chrono, serde_json, tracing, async-trait, uuid as needed); no SQLite, no protobuf, no HTTP server, no other superx crate. The workspace Cargo.toml gains the member and nothing else; it is not added to workspace.dependencies and no crate depends on it.</step>
+      <step n="2" name="its names">Adapter name adapter_antigravity; agent name antigravity; a session is named antigravity/&lt;conversation id&gt;, the conversation id being the transcript's folder name under brain/; cursor type antigravity_transcript_offset, category telemetry. Each is one constant.</step>
+      <step n="3" name="the registry">run registers the adapter with register_module, its descriptor's kind NodeKind::Adapter, and keeps its lifecycle in the order superx-recon keeps a module's: starting, then active with its startup time or failed with why, and disabled when it stops. A stop that comes while it starts ends it there. If registering under NodeKind::Adapter is refused, or makes superx boot or superx status fail (the test of step 14 proves which), stop (start).</step>
+      <step n="4" name="the agent and the sessions">The agent entity is made with ensure_agent, given a value of the crate's that implements AgentAdapter for its two names; that value is never placed in ADAPTERS and its discover and poll are never called by the kernel. Each conversation's session entity is made with ensure_session: agent name antigravity, session key the conversation id, locator the transcript's path.</step>
+      <step n="5" name="discovery">Each pass lists &lt;root&gt;/brain/*/.system_generated/logs/transcript_full.jsonl, in the order of their conversation ids. A root that does not exist, or holds no transcript, is no error: the pass captures nothing and says so at debug level.</step>
+      <step n="6" name="its place in a file">One cursor per session entity, of the cursor type of step 2, made with ensure_cursor_type before its first use: its metadata holds the byte offset read up to and the lines captured so far. latest_cursor gives the place at the start of a file's read; write_cursor records the new one after the rows of that read are written, in the order the Gemini adapter writes rows and its cursor.</step>
+      <step n="7" name="complete lines only">From the saved offset the adapter reads at most attr_antigravity_pass_bytes and takes the lines that end in a newline. Bytes after the last newline wait for a later pass; they are not captured in part. When one line is longer than attr_antigravity_pass_bytes the read is extended to that line's newline, so a long line is never cut and never blocks the file.</step>
+      <step n="8" name="a line becomes a row">Each complete line that is a JSON object becomes one message row, with log_message_line: session and agent, the entities of step 4; role by its type: USER_INPUT user, PLANNER_RESPONSE assistant, GENERIC tool, every other type and a line with no type system; content, the line's content when it is a string, else the empty string; raw, the whole object, by line_to_object; raw_text, the line's bytes exactly as read, without its newline; seq, step_index when it is an integer; emitted_at, created_at when it parses as RFC 3339. No field of the line is required: a line missing any of them is still captured. A line with a step_index captured before is captured again (rule nothing-dropped).</step>
+      <step n="9" name="a line that is not a JSON object">It is captured whole as a transcript_event, with log_telemetry_for_agent, as the Claude Code adapter captures a line it cannot parse: its payload holds the session's key, the line's text whole and its byte offset.</step>
+      <step n="10" name="a file that shrank">When a transcript is shorter than its saved offset, the adapter records a transcript_event naming the session, the saved offset and the file's size, and reads the file again from its start. Nothing is dropped; what it holds twice is for recon to tell.</step>
+      <step n="11" name="it cannot hang, and it cannot take capture down">Each kernel call and each file read runs under tokio's timeout of attr_antigravity_call_secs. One file failing ends that file's read for this pass, is logged at warn and recorded as capture_error telemetry with the session's key and the error, and the pass goes on to the next file. A pass that fails whole is logged and the loop waits for the next. No unwrap, expect or panic outside tests. A pass does nothing while module_enabled says the adapter is disabled, checked at the start of each pass, so the operator switches it off without stopping it.</step>
+      <step n="12" name="the parameters">On the adapter's registry entity, read at each pass with get_parameter, each running on its fallback until it is set, each named in status with whether it is set:
+        <param name="attr_antigravity_root" fallback="~/.gemini/antigravity-cli" shape="a path">Where Antigravity keeps its files.</param>
+        <param name="attr_antigravity_poll_secs" fallback="5" shape="a whole number, 0 or more">Seconds between passes; 0 pauses it.</param>
+        <param name="attr_antigravity_pass_bytes" fallback="8388608" shape="a whole number, 1 or more">The most read from one transcript in one pass, in bytes.</param>
+        <param name="attr_antigravity_call_secs" fallback="120" shape="a whole number, 1 or more">The time limit of one kernel call or one file read, in seconds.</param>
+      </step>
+      <step n="13" name="status">status says, first and even when the database does not answer, whether it runs and its pid; then, for each transcript found: its conversation id, its size, the offset captured up to, the lines captured, and the bytes not yet captured; then the last pass (when, lines captured, files failed) and the parameters. A transcript wholly captured shows 0 bytes not yet captured.</step>
+    </module>
+
+    <module path="crates/superx-adapter-antigravity/tests/" name="the tests">
+      <step n="14" name="the tests">Against a database of their own, as the recon module's tests run, with fixture transcripts written by the tests (made-up content; never a line copied from the operator's files):
+        <prove n="1">Every line of a fixture is one row, once, in file order, and raw_text of each row is the line's bytes exactly.</prove>
+        <prove n="2">Each type gets the role of step 8; a PLANNER_RESPONSE with no content has the empty string and its whole object in raw.</prove>
+        <prove n="3">A last line without its newline is not captured; after the newline is appended it is captured once, whole.</prove>
+        <prove n="4">A restart between passes resumes at the saved offset: no row twice, none missing.</prove>
+        <prove n="5">A file read in slices of a few bytes (attr_antigravity_pass_bytes set small) is captured the same as in one read, and a line longer than the slice is captured whole.</prove>
+        <prove n="6">A step appended a second time is captured a second time.</prove>
+        <prove n="7">A line that is not JSON is a transcript_event holding it whole, and the lines after it are captured.</prove>
+        <prove n="8">A file that shrank is recorded and read again from its start.</prove>
+        <prove n="9">Two conversations give two sessions, antigravity/&lt;id&gt; each, each with its own cursor.</prove>
+        <prove n="10">A missing root and an empty brain folder capture nothing and fail nothing.</prove>
+        <prove n="11">One unreadable transcript fails alone: the other is captured and a capture_error names the first.</prove>
+        <prove n="12">Disabled, a pass captures nothing; enabled again, it resumes at the saved offset.</prove>
+        <prove n="13">With the adapter registered, the kernel's boot and its module listing still succeed (step 3).</prove>
+        <prove n="14">No fixture or test writes under a real Antigravity root, and the adapter opens transcripts read-only.</prove>
+      </step>
+    </module>
+
+    <module path="tools/" name="the proof">
+      <step n="15" name="the probe">tools/antigravity_probe.py, as it stands on the branch: standard library only, counts and shapes only, databases opened immutable. It is committed with this task. It gains one mode, --proof &lt;home&gt;, that prints for each conversation: steps in its database, lines in its transcript, the adapter's captured lines as superx-adapter-antigravity status reports them, and the difference by step type; it exits 0 when every transcript line is captured and 1 otherwise.</step>
+    </module>
+
+    <module path="the operator's instance" name="last, and the operator's">
+      <step n="16" name="deploy and backfill">Not this task's agent's. After the PR is merged the operator builds from main and starts the adapter. Its first start is the backfill: every transcript from its first byte, in slices, by the same path as every later pass. It is proved with the probe's --proof.</step>
+    </module>
+  </build>
+
+  <gates>
+    <gate id="G1" kind="local" proves="the code exists">
+      <cmd>cargo test --workspace</cmd>
+      <expect>exit 0; the tests of step 14 are in the run</expect>
+    </gate>
+    <gate id="G2" kind="local" proves="the code is clean">
+      <cmd>cargo clippy --workspace --all-targets --all-features -- -D warnings</cmd>
+      <expect>exit 0</expect>
+    </gate>
+    <gate id="G3" kind="local" proves="the mandates the audit reads">
+      <cmd>python3 tools/skill_audit.py</cmd>
+      <expect>no violation in a file this task owns; outside them, only what the audit names on the head of main the branch was cut from</expect>
+    </gate>
+    <gate id="G4" kind="local" proves="rule kernel-off-limits and rule its-own-process">
+      <cmd>git diff --exit-code origin/main -- crates/superx-kernel schema SUPERX_SCHEMA.md crates/superx</cmd>
+      <cmd>grep -rn "superx-adapter-antigravity\|superx_adapter_antigravity" crates --include=Cargo.toml --include=*.rs -l</cmd>
+      <expect>git exits 0 and prints nothing; grep names files under crates/superx-adapter-antigravity/ only</expect>
+    </gate>
+    <gate id="G5" kind="local" proves="the read path on the transcripts of this machine, without writing a row">
+      <cmd>python3 tools/antigravity_probe.py --tail-test</cmd>
+      <expect>every transcript: captured_equals_file True and left_unread_bytes 0</expect>
+    </gate>
+    <gate id="G6" kind="live" proves="step 16, run by the operator after the merge">
+      <cmd>superx-adapter-antigravity --home &lt;home&gt; status</cmd>
+      <cmd>python3 tools/antigravity_probe.py --proof &lt;home&gt;</cmd>
+      <expect>status says it runs and every transcript shows 0 bytes not yet captured; the proof exits 0</expect>
+    </gate>
+  </gates>
+
+  <owns>crates/superx-adapter-antigravity/**; Cargo.toml, the one member added; Cargo.lock, as cargo writes it; tools/antigravity_probe.py; specs/adapters/tasks/578.xml.</owns>
+  <forbid>crates/superx-kernel/**; schema/**; SUPERX_SCHEMA.md; crates/superx/**; every other crate; everything under the Antigravity root; the operator's instance.</forbid>
+
+  <done>On the branch, in one PR: the adapter as its own crate and executable, capturing every transcript line whole and once through the kernel's public verbs; its tests; the probe with its proof mode; gates G1 to G5 passed with their exit codes in the PR body under its Skill compliance block; G4 showing the kernel, the schema and the superx program untouched. Not merged, not deployed, not started on the operator's instance, no backfill run.</done>
+</task>
