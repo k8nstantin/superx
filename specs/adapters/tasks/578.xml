@@ -219,7 +219,7 @@
 - §14 typed throughout?  yes
 - §3 architecture change? Operator-approved: 2026-12-21 — one BLUEPRINT.md decisions row (G12) naming the crate
 and above it a table of gates G1 to G5 with each exit code, and one line for each change of the revision element saying which test proves it. It ends with no "Generated with" line.</body>
-    <commits>Explicit paths in every git add, never -A or a folder above the crate. Each commit message ends with the Co-Authored-By line of the model that wrote it and no other trailer.</commits>
+    <commits>Explicit paths in every git add, never -A or a folder above the crate. No commit message carries a Co-Authored-By line, a "Generated with" line or any other trailer (operator, 2026-12-21).</commits>
     <ci>CI's check "Bright-line skill rules" fails on main today for lines under crates/superx-mod-entities/; when it names only those, it stands as main's and is said so in the PR. A line of it naming a file this task owns is this task's to fix.</ci>
     <audit>The audit's DDL detector does not read files of a checkout under .claude/worktrees/. This task writes no DDL anywhere; the PR says where G3 was run. The audit wants every crate named in BLUEPRINT.md: the row G12 names this one and is on the branch.</audit>
     <guard>A hook on this machine refuses an edit or a commit that touches crates/superx-kernel/, schema/ or SUPERX_SCHEMA.md. When it refuses, that is rule kernel-off-limits: stop (start); do not reach the same change another way.</guard>
