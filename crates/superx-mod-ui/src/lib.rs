@@ -29,6 +29,7 @@ pub mod history;
 pub mod insights;
 pub mod landed;
 pub mod models;
+mod newrows;
 mod parsed;
 mod server;
 pub mod reach;
