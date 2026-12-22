@@ -3,26 +3,23 @@
 //! names the prove of the spec it is.
 #![cfg(test)]
 
+#[allow(dead_code)] // skill-allow: allow — each test file uses its own part of what is shared there
 mod common;
 
 use common::*;
-use superx_adapter_antigravity::capture::{
-    Outcome, CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT, UNPARSED,
-};
+use superx_adapter_antigravity::capture::{Capture, CAPTURE_ERROR};
+use superx_adapter_antigravity::follow::{MOVED, REPLACED, TRANSCRIPT_EVENT, UNPARSED};
 use superx_adapter_antigravity::params::{
     LINE_BYTES_PARAM, PARSED_DEPTH_PARAM, PASS_BYTES_PARAM, POLL_SECS_PARAM, RETRY_MAX_PARAM,
-    ROLES_PARAM, TRANSCRIPT_PARAM,
+    ROLES_PARAM, ROOT_PARAM, TRANSCRIPT_PARAM,
 };
-use superx_adapter_antigravity::{ADAPTER_NAME, AGENT_NAME};
+use superx_adapter_antigravity::report::Outcome;
+use superx_adapter_antigravity::{session_name, ADAPTER_NAME, CURSOR_TYPE};
 use superx_kernel::types::{Object, Value};
 use superx_kernel::{Kernel, ModuleStatus, NodeKind};
 
 fn len(s: &str) -> u64 {
     u64::try_from(s.len()).expect("small")
-}
-
-fn lines_of(s: &str) -> Vec<String> {
-    s.lines().map(str::to_string).collect()
 }
 
 /// Prove 5: every line one row, once, in file order, its text exact; an
@@ -225,6 +222,123 @@ async fn a_cursor_that_names_another_file_is_recorded_as_moved_and_the_file_read
     );
 }
 
+/// Step 7: the pattern set to another file of the same conversation and then
+/// back, while the adapter runs. No line is written twice, the cursor names
+/// the file followed each time, and a restart finds nothing to do.
+#[tokio::test]
+async fn a_pattern_changed_and_changed_back_writes_no_line_twice() {
+    let (kernel, root) = (kernel().await, Root::new());
+    let full = root.write("conv-a", steps(0, 3).as_bytes());
+    put(
+        &root.0.join("brain/conv-a/other.jsonl"),
+        steps(10, 5).as_bytes(),
+    );
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    let entity = capture.entity().clone();
+    let first = pass_at(&kernel, &mut capture, 0).await;
+    let there = string("brain/*/other.jsonl");
+    set(&kernel, &entity, TRANSCRIPT_PARAM, there).await;
+    let second = pass_at(&kernel, &mut capture, 5).await;
+    append(&full, steps(3, 1).as_bytes());
+    let back = string("brain/*/.system_generated/logs/transcript_full.jsonl");
+    set(&kernel, &entity, TRANSCRIPT_PARAM, back).await;
+    let third = pass_at(&kernel, &mut capture, 10).await;
+    assert_eq!((first.lines, second.lines, third.lines), (3, 5, 1));
+    assert_eq!((third.events, third.cursors), (1, 2));
+
+    let s = session(&kernel, "conv-a").await;
+    let saved = cursor(&kernel, &s).await;
+    assert_eq!(
+        (saved.file, saved.offset, saved.lines),
+        (full.to_string_lossy().into_owned(), len(&steps(0, 4)), 4)
+    );
+    let idle = pass_at(&kernel, &mut capture, 15).await;
+    let mut restarted = Capture::begin(&kernel).await.expect("begun");
+    let after = pass_at(&kernel, &mut restarted, 20).await;
+    assert!(!idle.wrote() && !after.wrote(), "{idle:?} {after:?}");
+    assert_eq!(texts(&kernel, &s).await.len(), 9);
+}
+
+/// Step 7: a cursor owed when the pattern changes is not lost by the look
+/// again: the lines it stood for are not written twice.
+#[tokio::test]
+async fn a_cursor_owed_when_the_pattern_changes_is_still_written() {
+    let (kernel, root) = (kernel().await, Root::new());
+    root.write("conv-a", steps(0, 3).as_bytes());
+    let seam = Seam::new(&kernel);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    let entity = capture.entity().clone();
+    seam.at("cursor", 1, Act::Fail);
+    assert_eq!(pass_at(&seam, &mut capture, 0).await.failed, 1);
+    let same = string("brain/*/./.system_generated/logs/transcript_full.jsonl");
+    set(&kernel, &entity, TRANSCRIPT_PARAM, same).await;
+    let next = pass_at(&seam, &mut capture, 5).await;
+    assert_eq!((next.lines, next.cursors, next.failed), (0, 1, 0));
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(texts(&kernel, &s).await.len(), 3);
+}
+
+/// Prove 8, its last part: with the other file's cursor at offset 0 and the
+/// new file empty, the move is recorded once in all, not at each start; and
+/// when the new cursor's write fails, the next try writes it and records the
+/// move no second time.
+#[tokio::test]
+async fn a_move_to_an_empty_file_is_recorded_once_in_all_not_once_for_each_start() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let old = root.write("conv-a", steps(0, 2).as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    pass_at(&kernel, &mut capture, 0).await;
+    put(&old, b"");
+    pass_at(&kernel, &mut capture, 5).await;
+    let s = session(&kernel, "conv-a").await;
+    let was = cursor(&kernel, &s).await;
+    assert_eq!((was.offset, was.lines), (0, 0), "replaced by an empty file");
+    let new = root.0.join("brain/conv-a/other.jsonl");
+    put(&new, b"");
+    let pattern = string("brain/*/other.jsonl");
+    set(&kernel, capture.entity(), TRANSCRIPT_PARAM, pattern).await;
+
+    let seam = Seam::new(&kernel);
+    seam.at("cursor", 1, Act::Fail);
+    let mut restarted = Capture::begin(&seam).await.expect("begun");
+    assert_eq!(pass_at(&seam, &mut restarted, 0).await.failed, 1);
+    let next = pass_at(&seam, &mut restarted, 5).await;
+    assert_eq!((next.failed, next.cursors, next.events), (0, 1, 0));
+    for _ in 0..2 {
+        let mut again = Capture::begin(&kernel).await.expect("begun");
+        let report = pass_at(&kernel, &mut again, 0).await;
+        assert!(!report.wrote(), "nothing to record: {report:?}");
+    }
+    let moved = events(&kernel, TRANSCRIPT_EVENT).await;
+    let kinds: Vec<_> = moved.iter().filter_map(|e| text_of(e, "kind")).collect();
+    assert_eq!(kinds, [REPLACED, MOVED]);
+    assert_eq!(
+        cursor(&kernel, &s).await.file,
+        new.to_string_lossy().into_owned()
+    );
+}
+
+/// Step 7: a cursor that holds no whole offset and lines is a failure of
+/// its transcript, never taken for zero.
+#[tokio::test]
+async fn a_cursor_in_a_shape_the_adapter_never_writes_fails_its_transcript() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    root.write("conv-a", steps(0, 2).as_bytes());
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    pass_at(&kernel, &mut capture, 0).await;
+    let s = session(&kernel, "conv-a").await;
+    kernel
+        .write_cursor(s.clone(), CURSOR_TYPE, None, Some(Object::new()))
+        .await
+        .expect("a foreign cursor");
+    let mut restarted = adapter(&kernel, &kernel, &root).await;
+    let report = pass_at(&kernel, &mut restarted, 0).await;
+    assert_eq!((report.failed, report.lines), (1, 0));
+    assert_eq!(texts(&kernel, &s).await.len(), 2, "no line twice");
+}
+
 /// Prove 9: two conversations, two sessions, each with its own cursor.
 #[tokio::test]
 async fn two_conversations_give_two_sessions_each_with_its_own_cursor() {
@@ -268,10 +382,7 @@ async fn a_transcript_that_cannot_be_read_fails_alone() {
     );
     let errors = events(&kernel, CAPTURE_ERROR).await;
     assert_eq!(errors.len(), 1);
-    assert_eq!(
-        text_of(&errors[0], "source"),
-        Some(format!("{AGENT_NAME}/conv-a"))
-    );
+    assert_eq!(text_of(&errors[0], "source"), Some(session_name("conv-a")));
     assert!(text_of(&errors[0], "error").is_some_and(|e| e.contains(&*shut.to_string_lossy())));
 }
 
@@ -511,6 +622,46 @@ async fn the_parameters_steer_the_pass() {
     );
 }
 
+/// Prove 19, for the three that decide what is captured, or as what: while
+/// one is refused a pass writes nothing and makes the calls of every pass
+/// and no other; set right again, the next captures from the saved offset.
+#[tokio::test]
+async fn a_refused_value_of_what_is_captured_stops_capture_until_it_is_right() {
+    let kernel = kernel().await;
+    let root = Root::new();
+    let path = root.write("conv-a", steps(0, 2).as_bytes());
+    let seam = Seam::new(&kernel);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    assert_eq!(pass_at(&seam, &mut capture, 0).await.lines, 2);
+    let mut right = Object::new();
+    right.insert("*".to_string(), string("system"));
+    let of_this_root = string(&root.0.to_string_lossy());
+    let pattern = string("brain/*/.system_generated/logs/transcript_full.jsonl");
+    let mut written = 2;
+    for (name, wrong, right) in [
+        (ROOT_PARAM, int(7), of_this_root),
+        (TRANSCRIPT_PARAM, string("brain/no-star.jsonl"), pattern),
+        (ROLES_PARAM, string("user"), Value::Object(right)),
+    ] {
+        append(&path, steps(written, 1).as_bytes());
+        set(&kernel, capture.entity(), name, wrong).await;
+        let (rows, mark) = (counts(&kernel).await, seam.made().len());
+        let refused = pass_at(&seam, &mut capture, 5).await;
+        assert_eq!(refused.outcome, Outcome::Refused, "{name}");
+        assert_eq!(
+            seam.since(mark).len(),
+            11,
+            "{name}: the calls of every pass"
+        );
+        assert_eq!(counts(&kernel).await, rows, "{name}: no row, no cursor");
+        set(&kernel, capture.entity(), name, right).await;
+        assert_eq!(pass_at(&seam, &mut capture, 10).await.lines, 1, "{name}");
+        written += 1;
+    }
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(texts(&kernel, &s).await, lines_of(&steps(0, written)));
+}
+
 async fn roles_of(kernel: &Kernel, conversation: &str) -> Vec<String> {
     roles(kernel, &session(kernel, conversation).await).await
 }
@@ -526,6 +677,7 @@ async fn transcripts_are_opened_for_reading_only() {
     let _read_only = Mode::set(&path, 0o444);
     let mut capture = adapter(&kernel, &kernel, &root).await;
     assert_eq!(pass_at(&kernel, &mut capture, 0).await.lines, 3);
+    // bounded-by: one fixture of three lines.
     assert_eq!(std::fs::read(&path).expect("read"), bytes.as_bytes());
 }
 

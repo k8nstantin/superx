@@ -4,7 +4,8 @@ description = "The Antigravity capture adapter: every line of every Antigravity 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+# std::fs::File::try_lock, which keeps a second adapter out, is Rust 1.89.
+rust-version = "1.89"
 
 # Its own executable (operator, 2026-12-21): its own process, never linked
 # into `superx` and never in the kernel's lists, so nothing it does can

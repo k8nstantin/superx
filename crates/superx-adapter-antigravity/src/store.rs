@@ -210,6 +210,7 @@ impl Store for Kernel {
 
     async fn find_module(&self) -> Result<Option<RecordId>> {
         absent_when_undefined(
+            // once: status alone asks, a command the operator runs, never the loop.
             self.find_module_by_name(NodeKind::Adapter, ADAPTER_NAME)
                 .await,
         )
@@ -217,6 +218,7 @@ impl Store for Kernel {
 
     async fn find_session(&self, name: &str) -> Result<Option<RecordId>> {
         absent_when_undefined(
+            // once: status alone asks, once for each transcript it shows, never the loop.
             self.find_entity_by_name(SESSION_TYPE, SESSION_DESCRIPTOR, name)
                 .await,
         )

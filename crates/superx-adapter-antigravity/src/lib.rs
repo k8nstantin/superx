@@ -12,10 +12,13 @@
 //! - [`transcript`] finds transcripts and cuts complete lines;
 //! - [`line`] turns one line into what is written;
 //! - [`store`] is every call to the database;
-//! - [`capture`] is one pass;
+//! - [`capture`] is one pass, [`follow`] one try of one transcript,
+//!   [`report`] what a pass did;
 //! - [`params`] the parameters, [`registry`] the registry order,
-//!   [`instance`] the instance, [`daemon`] the process and its loop,
-//!   [`status`] status.
+//!   [`instance`] the instance;
+//! - [`serve`] the running process: its loop, its waits and its stop;
+//!   [`daemon`] starting and stopping it from outside;
+//! - [`status`] status.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -23,10 +26,13 @@ use std::time::Duration;
 
 pub mod capture;
 pub mod daemon;
+pub mod follow;
 pub mod instance;
 pub mod line;
 pub mod params;
 pub mod registry;
+pub mod report;
+pub mod serve;
 pub mod status;
 pub mod store;
 pub mod transcript;
@@ -56,21 +62,37 @@ pub enum Error {
     /// The kernel refused or could not answer.
     #[error(transparent)]
     Kernel(#[from] superx_kernel::KernelError),
-    /// A file or folder could not be read.
+    /// The instance's database refused the connection.
+    #[error("cannot reach the substrate at {endpoint}: {source}")]
+    Unreachable {
+        /// Where the instance says its database is.
+        endpoint: String,
+        /// Why it could not be reached.
+        source: Box<superx_kernel::KernelError>,
+    },
+    /// A file or folder could not be read or written.
     #[error("{}: {source}", path.display())]
     Io {
         /// The file or folder.
         path: PathBuf,
-        /// Why it could not be read.
+        /// Why it could not.
         source: std::io::Error,
     },
+    /// The instance's params file is not the JSON `superx` writes.
+    #[error("{}: {source}", path.display())]
+    ParamsFile {
+        /// The params file.
+        path: PathBuf,
+        /// What is wrong with it.
+        source: serde_json::Error,
+    },
     /// A call ran past its time limit (`attr_antigravity_call_secs`).
-    #[error("{what} took longer than {millis} ms")]
+    #[error("{what} took longer than {limit_ms} ms")]
     TimedOut {
         /// What was being done.
         what: &'static str,
         /// The limit it ran past.
-        millis: u128,
+        limit_ms: u128,
     },
     /// A line longer than `attr_antigravity_line_bytes_max`: never cut and
     /// never sent, its transcript waits at it.
@@ -85,12 +107,43 @@ pub enum Error {
         /// `attr_antigravity_line_bytes_max` when it was seen.
         max_bytes: u64,
     },
-    /// A row the adapter wrote reads back in a shape it never writes.
-    #[error("{0}")]
-    Corrupt(String),
+    /// A cursor in a shape the adapter never writes.
+    #[error("cursor {id:?} holds no file with a whole offset and lines")]
+    BadCursor {
+        /// The cursor's row.
+        id: Box<superx_kernel::types::RecordId>,
+    },
     /// A command could not do what it was asked: said to the operator.
     #[error("{0}")]
     Command(String),
+}
+
+impl Error {
+    /// What failed, one fixed word for each case, said before the error's
+    /// own text wherever status prints it.
+    #[must_use]
+    pub fn what_failed(&self) -> &'static str {
+        match self {
+            Self::Kernel(_) | Self::Unreachable { .. } => "database",
+            Self::TimedOut { .. } => "timed out",
+            Self::Io { .. } | Self::ParamsFile { .. } => "file",
+            Self::BadCursor { .. } => "cursor",
+            Self::LineTooLong { .. } => "line",
+            Self::Command(_) => "command",
+        }
+    }
+
+    /// The error as status prints it: what failed, then its text.
+    #[must_use]
+    pub fn said(&self) -> String {
+        format!("{}: {self}", self.what_failed())
+    }
+}
+
+/// The name of `conversation`'s session, as the kernel's capture makes it.
+#[must_use]
+pub fn session_name(conversation: &str) -> String {
+    format!("{AGENT_NAME}/{conversation}")
 }
 
 /// The crate's result.
@@ -111,7 +164,7 @@ pub async fn within<T, E: Into<Error>>(
         Ok(out) => out.map_err(Into::into),
         Err(_) => Err(Error::TimedOut {
             what,
-            millis: limit.as_millis(),
+            limit_ms: limit.as_millis(),
         }),
     }
 }

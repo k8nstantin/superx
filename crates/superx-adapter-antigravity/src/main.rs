@@ -7,12 +7,12 @@
 //! Its output is the command's answer to the operator, printed here and
 //! nowhere else.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use superx_adapter_antigravity::instance::Instance;
-use superx_adapter_antigravity::{daemon, status, Error, EXE_NAME};
+use superx_adapter_antigravity::{daemon, serve, status, Error, EXE_NAME};
 
 #[derive(Parser)]
 #[command(
@@ -46,18 +46,12 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let instance = match Instance::read(&cli.home) {
-        Ok(instance) => instance,
-        Err(e) => return fail(&e),
-    };
-    let result = match cli.command.unwrap_or(Command::Status { json: false }) {
-        Command::Start => std::env::current_exe()
-            .map_err(|e| Error::Command(format!("its own path: {e}")))
-            .and_then(|exe| daemon::start(&instance, &exe)),
-        Command::Stop => daemon::stop(&instance),
-        Command::Run => run(&instance).map(|()| String::new()),
-        Command::Status { json } => return status(&instance, json),
+    let Cli { home, command } = Cli::parse();
+    let result = match command.unwrap_or(Command::Status { json: false }) {
+        Command::Start => start(&home),
+        Command::Stop => daemon::stop(&home),
+        Command::Run => run(&home).map(|()| String::new()),
+        Command::Status { json } => return status(&home, json),
     };
     match result {
         Ok(text) => answer(&text),
@@ -65,21 +59,35 @@ fn main() -> ExitCode {
     }
 }
 
-/// `run`: refused while one runs, its log opened, then the process itself.
-fn run(instance: &Instance) -> Result<(), Error> {
-    let _log = daemon::prepare(instance)?;
-    runtime()?.block_on(daemon::run(instance)) // skill-allow: block_on — main is synchronous: no runtime runs here yet
+fn start(home: &Path) -> Result<String, Error> {
+    let exe = std::env::current_exe().map_err(|e| Error::Command(format!("its own path: {e}")))?;
+    daemon::start(&Instance::read(home)?, &exe)
 }
 
-/// `status`: whether it runs, read before any runtime or database.
-fn status(instance: &Instance, json: bool) -> ExitCode {
-    let pid = daemon::live_pid(instance);
+/// `run`: refused while another runs, its lock held to the end, its log
+/// opened, then the process itself.
+fn run(home: &Path) -> Result<(), Error> {
+    let instance = Instance::read(home)?;
+    let _held = daemon::prepare(&instance)?;
+    let rt = runtime()?;
+    let ran = rt.block_on(serve::run(&instance)); // skill-allow: block_on — main is synchronous: no runtime runs here yet
+    serve::shut_down(rt, &daemon::PidFile::at(instance.pid_path()));
+    ran
+}
+
+/// `status`: whether it runs is read before any runtime, instance or
+/// database.
+fn status(home: &Path, json: bool) -> ExitCode {
+    let pid = daemon::live_pid(home);
+    let instance = Instance::read(home);
     let rt = match runtime() {
         Ok(rt) => rt,
         Err(e) => return fail(&e),
     };
     // skill-allow: block_on — main is synchronous: no runtime runs here yet
-    match rt.block_on(status::run(instance, pid, json, &mut std::io::stdout())) {
+    let said = rt.block_on(status::run(instance, pid, json, &mut std::io::stdout()));
+    rt.shutdown_timeout(serve::shutdown_bound());
+    match said {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => fail(&Error::Command(format!("status could not be written: {e}"))),
@@ -101,6 +109,6 @@ fn answer(text: &str) -> ExitCode {
 
 #[allow(clippy::print_stderr)] // skill-allow: allow — a command's failure to the operator is its error output
 fn fail(e: &Error) -> ExitCode {
-    eprintln!("{EXE_NAME}: {e}");
+    eprintln!("{EXE_NAME}: {}", e.said());
     ExitCode::FAILURE
 }
