@@ -39,6 +39,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use superx_kernel::types::{Object, RecordId, RecordIdKey, Uuid, Value};
 use superx_kernel::{Kernel, Result};
 
+use crate::reach::Reach;
 use crate::thrown::{key_of, obj, str_of, time_of};
 
 /// Rows read at once from one table.
@@ -63,6 +64,9 @@ pub struct Tally {
     history: crate::history::History,
     /// A read has reached the newest row of both tables.
     whole: bool,
+    /// Every event captured before this has been read; `None` until a read
+    /// has reached the newest.
+    events_to: Option<DateTime<Utc>>,
 }
 
 /// Where a table's next read starts: the ids read within the late-commit
@@ -83,7 +87,33 @@ struct Figures {
     sessions: HashMap<String, Session>,
     /// Action events by who emitted them, their subject and their source
     /// key: what [`crate::activity::action_counts`] groups them by.
-    emitted: HashMap<Emitted, i64>,
+    emitted: HashMap<Emitted, Events>,
+}
+
+/// How many events there are of one kind of [`Emitted`], and when the first
+/// and the last were captured.
+#[derive(Debug, Default)]
+struct Events {
+    count: i64,
+    span: Option<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
+impl Events {
+    fn add(&mut self, at: Option<DateTime<Utc>>) {
+        self.count += 1;
+        self.span = joined(self.span, at.map(|at| (at, at)));
+    }
+}
+
+/// The stretch of time that holds both.
+fn joined(
+    a: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    b: Option<(DateTime<Utc>, DateTime<Utc>)>,
+) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+        (a, b) => a.or(b),
+    }
 }
 
 /// One session's figures.
@@ -119,12 +149,15 @@ impl Tally {
             history.message(o);
         })
         .await?;
+        let began = Utc::now();
         read(kernel, "telemetry_stream", EVENT_FIELDS, &mut self.events, |o| {
             let key = (record_key(o.get("agent")), record_key(o.get("subject")), str_of(o, "src").map(str::to_string));
-            *figures.emitted.entry(key).or_default() += 1;
+            figures.emitted.entry(key).or_default().add(time_of(o, "valid_from"));
             history.event(o);
         })
         .await?;
+        // A row stamped before the read may commit after it (#183).
+        self.events_to = Some(began - TimeDelta::seconds(crate::activity::LATE_COMMIT_SECS));
         self.whole = true;
         Ok(())
     }
@@ -180,7 +213,7 @@ impl Tally {
             }
         }
         let mut counts: HashMap<String, i64> = HashMap::new();
-        for ((agent, subject, src), n) in &self.figures.emitted {
+        for ((agent, subject, src), events) in &self.figures.emitted {
             let mut of: BTreeSet<&String> = BTreeSet::new();
             if let Some(subject) = subject.as_ref().filter(|s| listed.contains(*s)) {
                 of.insert(subject);
@@ -192,10 +225,29 @@ impl Tally {
                 }
             }
             for session in of {
-                *counts.entry(session.clone()).or_default() += n;
+                *counts.entry(session.clone()).or_default() += events.count;
             }
         }
         counts
+    }
+
+    /// Where in time a session's action events lie, matched as
+    /// [`Tally::actions`] matches them; `None` until every event has been
+    /// read once.
+    #[must_use]
+    pub fn reach(&self, session: &RecordId, scope: Option<&(RecordId, String)>) -> Option<Reach> {
+        let session = superx_ops::record_uuid(session);
+        let scope = scope.map(|(agent, src)| (superx_ops::record_uuid(agent), src));
+        let held = self
+            .figures
+            .emitted
+            .iter()
+            .filter(|((agent, subject, src), _)| {
+                subject.as_ref() == Some(&session)
+                    || scope.as_ref().is_some_and(|(a, s)| agent.as_ref() == Some(a) && src.as_ref() == Some(*s))
+            })
+            .fold(None, |held, (_, events)| joined(held, events.span));
+        self.events_to.map(|read_to| Reach { held, read_to })
     }
 }
 

@@ -31,6 +31,7 @@ pub mod landed;
 pub mod models;
 mod parsed;
 mod server;
+pub mod reach;
 mod span;
 pub mod stats;
 pub mod tally;

@@ -30,6 +30,7 @@ use superx_kernel::types::{RecordId, Value};
 use superx_kernel::{Kernel, MessageRecord, Result, TelemetryRecord};
 
 use crate::api::SseEvent;
+use crate::reach::{second_after, windows, Reach, Window};
 
 /// The source-session key an adapter stamped on a per-session event
 /// (`payload.session`), when present. `None` for global events and
@@ -481,10 +482,10 @@ pub(crate) fn act_match() -> String {
     )
 }
 
-/// Assemble one page query. Every fragment spliced in here is a
+/// Assemble one page query over `rows`, the table or a stretch of it. Every fragment spliced in here is a
 /// compile-time constant; the operator's keyword and the cursor reach
 /// the engine ONLY as bound parameters, never as query text.
-fn page_query(table: &str, scope: Option<&str>, before: Before, q: Query, keyword: &str) -> String {
+fn page_query(table: &str, rows: &str, scope: Option<&str>, before: Before, q: Query, keyword: &str) -> String {
     let mut wheres: Vec<&str> = Vec::new();
     if let Some(s) = scope {
         wheres.push(s);
@@ -504,7 +505,7 @@ fn page_query(table: &str, scope: Option<&str>, before: Before, q: Query, keywor
     } else {
         format!("WHERE {} ", wheres.join(" AND "))
     };
-    format!("SELECT {} FROM {table} {clause}ORDER BY valid_from DESC, id DESC LIMIT $limit", projection(table))
+    format!("SELECT {} FROM {rows} {clause}ORDER BY valid_from DESC, id DESC LIMIT $limit", projection(table))
 }
 
 /// Run a page query with only the bindings its clauses actually use.
@@ -525,12 +526,6 @@ macro_rules! page {
         })
         .await?
     }};
-}
-
-/// The bound a backward page reads to: just past the cursor's second, so
-/// the page holds that second whole (#487).
-fn second_after(cut: chrono::DateTime<chrono::Utc>) -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::from_timestamp(cut.timestamp() + 1, 1_000).unwrap_or(cut)
 }
 
 /// One table's rows for a backward page, ending on a whole second (#487).
@@ -596,22 +591,22 @@ async fn recent_messages(
     before: Before,
     q: Query<'_>,
 ) -> Result<Vec<MessageRecord>> {
-    if before.is_none() && q.is_none() {
-        let rows = whole_seconds(limit, None, |ask| async move {
-            crate::answered("recent messages", || async {
-                Ok(kernel
-                    .db()
-                    .query(format!("SELECT {} FROM message ORDER BY valid_from DESC LIMIT $limit", projection("message")))
-                    .bind(("limit", ask))
-                    .await?
-                    .take(0)?)
+    // No index orders `message` by time alone (#589): with no keyword the
+    // page is looked for in the last hour before its cursor, then further
+    // back, by the rows' ids. A keyword may match nothing, and is searched
+    // for once, in the whole table.
+    if q.is_none() {
+        let until = before.map(|(cut, _)| second_after(cut));
+        let rows: Vec<MessageRecord> = whole_seconds(limit, before, |ask| {
+            crate::span::newest(None, until, ask as usize, move |span| async move {
+                let sql = page_query("message", span.rows(), None, before, q, MSG_MATCH);
+                Ok(page!(kernel, "message", sql, ask, before, q, ("floor", span.floor()), ("ceil", span.ceil())))
             })
-            .await
         })
         .await?;
         return crate::parsed::messages(kernel, rows).await;
     }
-    let sql = page_query("message", None, before, q, MSG_MATCH);
+    let sql = page_query("message", "message", None, before, q, MSG_MATCH);
     let rows: Vec<MessageRecord> = whole_seconds(limit, before, |ask| {
         let sql = sql.clone();
         async move { Ok(page!(kernel, "message", sql, ask, before, q)) }
@@ -637,7 +632,7 @@ async fn recent_actions(
         })
         .await;
     }
-    let sql = page_query("telemetry_stream", None, before, q, &act_match());
+    let sql = page_query("telemetry_stream", "telemetry_stream", None, before, q, &act_match());
     let rows: Vec<TelemetryRecord> = whole_seconds(limit, before, |ask| {
         let sql = sql.clone();
         async move { Ok(page!(kernel, "telemetry_stream", sql, ask, before, q)) }
@@ -681,49 +676,106 @@ pub async fn session_activity(
     q: Query<'_>,
 ) -> Result<Vec<SseEvent>> {
     let scope = session_scope(kernel, session.clone()).await?;
+    session_page(kernel, session, scope, None, limit, before, q).await
+}
 
-    let msg_sql = page_query("message", Some("session = $sess"), before, q, MSG_MATCH);
+/// [`session_activity`], its actions read only where the sessions `tally`
+/// has seen them and past where it has read to: the same rows, without the
+/// walk through every other session's. While the tally reads, its answer is
+/// waited for; until it has read every row once, the actions are read as
+/// [`session_activity`] reads them.
+///
+/// # Errors
+///
+/// [`superx_kernel::KernelError::Db`] for engine errors.
+pub async fn tallied_session_activity(
+    kernel: &Kernel,
+    tally: &tokio::sync::Mutex<crate::tally::Tally>,
+    session: RecordId,
+    limit: u32,
+    before: Before,
+    q: Query<'_>,
+) -> Result<Vec<SseEvent>> {
+    let scope = session_scope(kernel, session.clone()).await?;
+    let reach = tally.lock().await.reach(&session, scope.as_ref());
+    session_page(kernel, session, scope, reach, limit, before, q).await
+}
+
+/// One page of a session's feed: its messages, by their index, then its
+/// actions, in the stretches of time that can hold one of the page's.
+async fn session_page(
+    kernel: &Kernel,
+    session: RecordId,
+    scope: Option<(RecordId, String)>,
+    reach: Option<Reach>,
+    limit: u32,
+    before: Before,
+    q: Query<'_>,
+) -> Result<Vec<SseEvent>> {
+    let msg_sql = page_query("message", "message", Some("session = $sess"), before, q, MSG_MATCH);
     let messages: Vec<MessageRecord> = whole_seconds(limit, before, |ask| {
         let (sql, session) = (msg_sql.clone(), session.clone());
         async move { Ok(page!(kernel, "message", sql, ask, before, q, ("sess", session.clone()))) }
     })
     .await?;
+    // The page keeps the newest `limit` rows of the two: when the messages
+    // alone fill it, an action older than all of them is not on it.
+    let oldest = messages.iter().map(|m| m.valid_from).min();
+    let since = oldest.filter(|_| messages.len() >= limit as usize);
     let messages = crate::parsed::messages(kernel, messages).await?;
 
-    // Two ways an action belongs to a session (see the module doc);
-    // without a resolved scope only the subject arm can match — it must
-    // never widen to everything.
-    let act_sql = page_query(
-        "telemetry_stream",
-        Some(match scope {
-            Some(_) => "(subject = $sess OR (agent = $agent AND payload.session = $src))",
-            None => "subject = $sess",
-        }),
-        before,
-        q,
-        &act_match(),
-    );
-    let actions: Vec<TelemetryRecord> = whole_seconds(limit, before, |ask| {
-        let (sql, session, scope) = (act_sql.clone(), session.clone(), scope.clone());
+    let mut actions = Vec::new();
+    for window in windows(reach, since, before.map(|(cut, _)| second_after(cut))) {
+        actions.extend(session_actions(kernel, &session, scope.as_ref(), window, limit, before, q).await?);
+    }
+    Ok(merge_newest(&messages, &actions, limit))
+}
+
+/// The newest `limit` action events of a session captured in `window`.
+///
+/// Two ways an action belongs to a session (see the module doc); without a
+/// resolved scope only the subject arm can match — it must never widen to
+/// everything.
+async fn session_actions(
+    kernel: &Kernel,
+    session: &RecordId,
+    scope: Option<&(RecordId, String)>,
+    window: Window,
+    limit: u32,
+    before: Before,
+    q: Query<'_>,
+) -> Result<Vec<TelemetryRecord>> {
+    let mut arms = match scope {
+        Some(_) => "(subject = $sess OR (agent = $agent AND payload.session = $src))".to_string(),
+        None => "subject = $sess".to_string(),
+    };
+    if window.from.is_some() {
+        arms.push_str(" AND valid_from >= $from");
+    }
+    if window.until.is_some() {
+        arms.push_str(" AND valid_from < $until");
+    }
+    let sql = page_query("telemetry_stream", "telemetry_stream", Some(&arms), before, q, &act_match());
+    let (agent, src) = scope.cloned().unzip();
+    whole_seconds(limit, before, |ask| {
+        let (sql, session, agent, src) = (sql.clone(), session.clone(), agent.clone(), src.clone());
         async move {
-            Ok(match scope {
-                Some((agent, src_key)) => page!(
-                    kernel,
-                    "telemetry_stream",
-                    sql,
-                    ask,
-                    before,
-                    q,
-                    ("sess", session.clone()),
-                    ("agent", agent.clone()),
-                    ("src", src_key.clone())
-                ),
-                None => page!(kernel, "telemetry_stream", sql, ask, before, q, ("sess", session.clone())),
-            })
+            Ok(page!(
+                kernel,
+                "telemetry_stream",
+                sql,
+                ask,
+                before,
+                q,
+                ("sess", session.clone()),
+                ("agent", agent.clone()),
+                ("src", src.clone()),
+                ("from", window.from),
+                ("until", window.until)
+            ))
         }
     })
-    .await?;
-    Ok(merge_newest(&messages, &actions, limit))
+    .await
 }
 
 /// Pull an i64 field out of a dynamic row object; 0 when absent.
