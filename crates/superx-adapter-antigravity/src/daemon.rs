@@ -1,30 +1,20 @@
-//! The adapter as its own process (spec step 10), as superx-recon runs
-//! (its `daemon.rs` and `main.rs`, written again here, not imported):
+//! The adapter's process seen from outside (spec step 10), as superx-recon
+//! keeps its own (its `daemon.rs`, written again here, not imported):
 //!
 //! - `start` runs this executable again as `run` in the background, in its
 //!   own process group, its output appended to its log, and waits for its
 //!   pid file, which `run` writes once it is active;
-//! - `stop` asks it to stop (SIGINT) and waits for it to go;
-//! - `run` registers it, then [`serve`]s: a pass, then a wait, until SIGINT
-//!   or SIGTERM. A pass still held by a call when the stop comes is given
-//!   half of `stop`'s wait, then abandoned, so `stop` never waits on the
-//!   database.
+//! - `stop` asks it to stop (SIGINT) and waits for it to go.
 
-use std::future::Future;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use superx_kernel::Kernel;
-use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::watch;
 use tracing_appender::non_blocking::WorkerGuard;
 
-use crate::capture::{self, Capture, Outcome, Report};
-use crate::instance::Instance;
-use crate::params::{self, Params};
-use crate::store::Store;
-use crate::{registry, Error, Result, ADAPTER_NAME, EXE_NAME};
+use crate::instance::{pid_path, Instance};
+use crate::{Error, Result, EXE_NAME};
 
 /// How long `start` waits for the process to write its pid file, and `stop`
 /// for it to exit, in 200 ms polls.
@@ -42,18 +32,13 @@ pub fn stop_wait() -> Duration {
     POLL * WAIT_POLLS
 }
 
-/// How long `run` gives a pass, and the registry's last write, once a stop
-/// comes: half of `stop`'s wait.
+/// The pid in the pid file of the adapter of the instance at `home`, when
+/// the process it names is alive and is this executable. Blocking: it runs
+/// `ps`.
 #[must_use]
-pub fn stop_bound() -> Duration {
-    stop_wait() / 2
-}
-
-/// The pid in the pid file, when the process it names is alive and is this
-/// executable. Blocking: it runs `ps`.
-#[must_use]
-pub fn live_pid(instance: &Instance) -> Option<u32> {
-    let pid: u32 = std::fs::read_to_string(instance.pid_path())
+pub fn live_pid(home: &Path) -> Option<u32> {
+    // bounded-by: the pid file `run` wrote, a number.
+    let pid: u32 = std::fs::read_to_string(pid_path(home))
         .ok()?
         .trim()
         .parse()
@@ -106,7 +91,7 @@ fn is_ours(pid: u32) -> bool {
 /// What kept it from starting: a log it cannot open, a spawn that failed, or
 /// a process that exited before it wrote its pid file.
 pub fn start(instance: &Instance, exe: &Path) -> Result<String> {
-    if let Some(pid) = live_pid(instance) {
+    if let Some(pid) = live_pid(&instance.home) {
         return Ok(format!("{EXE_NAME} is already running (pid {pid})\n"));
     }
     let logs = instance.log_dir();
@@ -140,7 +125,7 @@ pub fn start(instance: &Instance, exe: &Path) -> Result<String> {
         .spawn()
         .map_err(|e| Error::Command(format!("spawn {}: {e}", exe.display())))?;
     for _ in 0..WAIT_POLLS {
-        if let Some(pid) = live_pid(instance) {
+        if let Some(pid) = live_pid(&instance.home) {
             return Ok(format!(
                 "{EXE_NAME} running in the background (pid {pid}), its log in {}\n",
                 logs.display()
@@ -160,15 +145,15 @@ pub fn start(instance: &Instance, exe: &Path) -> Result<String> {
     )))
 }
 
-/// Ask the running adapter to stop, and wait for it to go. A command of its
+/// Ask the running adapter of the instance at `home` to stop, and wait for it to go. A command of its
 /// own, outside any runtime.
 ///
 /// # Errors
 ///
 /// A signal that could not be sent, or a process still running after the
 /// wait.
-pub fn stop(instance: &Instance) -> Result<String> {
-    let Some(pid) = live_pid(instance) else {
+pub fn stop(home: &Path) -> Result<String> {
+    let Some(pid) = live_pid(home) else {
         return Ok(format!("{EXE_NAME} is not running\n"));
     };
     let sent = Command::new("kill")
@@ -197,7 +182,7 @@ pub fn stop(instance: &Instance) -> Result<String> {
 ///
 /// It is already running, or its log cannot be opened.
 pub fn prepare(instance: &Instance) -> Result<WorkerGuard> {
-    if let Some(pid) = live_pid(instance) {
+    if let Some(pid) = live_pid(&instance.home) {
         return Err(Error::Command(format!(
             "already running (pid {pid}): `{EXE_NAME} stop` first"
         )));
@@ -208,289 +193,50 @@ pub fn prepare(instance: &Instance) -> Result<WorkerGuard> {
     )?)
 }
 
-/// The pid file, written once it is active and removed when it stops.
-pub struct PidFile(std::path::PathBuf);
+/// The pid file, written once the adapter is active and removed when it
+/// stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PidFile(PathBuf);
 
 impl PidFile {
-    /// Write this process's pid.
+    /// The pid file at `path`, written or not.
+    #[must_use]
+    pub fn at(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    fn failed(&self, source: std::io::Error) -> Error {
+        Error::Io {
+            path: self.0.clone(),
+            source,
+        }
+    }
+
+    /// Write this process's pid, the file's folder made.
     ///
     /// # Errors
     ///
     /// The pid file's path and why it could not be written.
-    pub async fn write(instance: &Instance) -> Result<Self> {
-        let path = instance.pid_path();
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|source| Error::Io {
-                    path: parent.to_path_buf(),
-                    source,
-                })?;
+    pub async fn write(&self) -> Result<()> {
+        if let Some(folder) = self.0.parent() {
+            let made = tokio::fs::create_dir_all(folder).await;
+            made.map_err(|e| self.failed(e))?;
         }
-        tokio::fs::write(&path, std::process::id().to_string())
-            .await
-            .map_err(|source| Error::Io {
-                path: path.clone(),
-                source,
-            })?;
-        Ok(Self(path))
+        let written = tokio::fs::write(&self.0, std::process::id().to_string()).await;
+        written.map_err(|e| self.failed(e))
     }
 
-    /// Remove it; a pid file that cannot be removed is logged.
-    pub async fn remove(self) {
-        if let Err(e) = tokio::fs::remove_file(&self.0).await {
-            tracing::warn!(target: ADAPTER_NAME, error = %e, file = %self.0.display(), "pid file not removed");
+    /// Remove it; one that is not there is removed.
+    ///
+    /// # Errors
+    ///
+    /// The pid file's path and why it could not be removed.
+    pub async fn remove(&self) -> Result<()> {
+        match tokio::fs::remove_file(&self.0).await {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(self.failed(e)),
+            Ok(()) | Err(_) => Ok(()),
         }
     }
-}
-
-/// The process itself, in the order the kernel's boot starts a module:
-/// registered and starting; active; served until asked to stop; then
-/// stopped. A stop that comes while it starts ends it there.
-///
-/// # Errors
-///
-/// The stop signals cannot be watched, the substrate cannot be reached, or
-/// it could not start.
-pub async fn run(instance: &Instance) -> Result<()> {
-    let (asked, stop) = watch::channel(false);
-    let signals = tokio::spawn(stop_on_signal(asked));
-    let ran = run_until(instance, stop).await;
-    signals.abort();
-    ran
-}
-
-async fn run_until(instance: &Instance, mut stop: watch::Receiver<bool>) -> Result<()> {
-    let started = Instant::now();
-    let limit = params::fallback(None).params.call_limit();
-    log_starting(instance);
-    let Some(kernel) = unless_stopped(&mut stop, instance.connect(limit)).await else {
-        log_stopped("a stop came before it reached the substrate");
-        return Ok(());
-    };
-    let kernel = kernel?;
-    let Some(up) = unless_stopped(&mut stop, start_up(&kernel, instance, started)).await else {
-        log_stopped("a stop came while it started");
-        told(registry::stopped(&kernel, stop_bound()).await, "stopped");
-        return Ok(());
-    };
-    let (mut capture, pid) = match up {
-        Ok(up) => up,
-        Err(why) => {
-            log_not_started(&why);
-            told(
-                registry::failed(&kernel, &why.to_string(), limit).await,
-                "failed",
-            );
-            return Err(why);
-        }
-    };
-    log_running(instance, started.elapsed());
-    let clock = move || started.elapsed();
-    let ended = serve(&mut capture, &kernel, stop, stop_bound(), &clock).await;
-    told(registry::stopped(&kernel, stop_bound()).await, "stopped");
-    pid.remove().await;
-    log_stopped(match ended {
-        Ending::Stopped => "asked to stop",
-        Ending::Abandoned => "asked to stop; a pass held by a call was abandoned",
-    });
-    Ok(())
-}
-
-// Each log line is a function of its own: tracing's macros, with the
-// workspace's `log` feature, weigh heavily in clippy's cognitive complexity.
-
-fn log_starting(instance: &Instance) {
-    tracing::info!(target: ADAPTER_NAME, home = %instance.home.display(), "starting");
-}
-
-fn log_running(instance: &Instance, startup: Duration) {
-    tracing::info!(target: ADAPTER_NAME, home = %instance.home.display(), startup_ms = startup.as_millis(), "running");
-}
-
-fn log_stopped(why: &str) {
-    tracing::info!(target: ADAPTER_NAME, why, "stopped");
-}
-
-fn log_not_started(why: &Error) {
-    tracing::error!(target: ADAPTER_NAME, error = %why, "not started; the registry is told it failed and the process exits 1");
-}
-
-fn log_abandoned(conversation: Option<&str>, bound: Duration) {
-    tracing::warn!(target: ADAPTER_NAME, conversation = conversation.unwrap_or(""), bound_ms = bound.as_millis(), "a pass still held by a call at the stop is abandoned; lines it wrote without a cursor are read again at the next start");
-}
-
-fn log_failed_whole(e: &Error, wait: Duration) {
-    tracing::warn!(target: ADAPTER_NAME, error = %e, retry_in_secs = wait.as_secs(), "the pass failed whole; nothing is recorded; the next pass runs after retry_in_secs");
-}
-
-/// Registered and starting, the agent and the cursor type made, active,
-/// and its pid file written.
-async fn start_up(
-    kernel: &Kernel,
-    instance: &Instance,
-    started: Instant,
-) -> Result<(Capture, PidFile)> {
-    let capture = Capture::begin(kernel).await?;
-    let startup_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    registry::active(kernel, startup_ms, capture.params().call_limit()).await?;
-    Ok((capture, PidFile::write(instance).await?))
-}
-
-/// How a pass ended, for the wait after it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ended {
-    /// It ran; `more` when it moved an offset and left bytes unread.
-    Ran {
-        /// Whether it left bytes a pass at once would take.
-        more: bool,
-    },
-    /// The adapter is switched off.
-    Disabled,
-    /// `attr_antigravity_poll_secs` is 0.
-    Paused,
-    /// It failed whole; the wait it failed after, when the pass before
-    /// failed whole too.
-    Failed {
-        /// The wait after the pass before, when that one failed whole too.
-        before: Option<Duration>,
-    },
-}
-
-impl Ended {
-    fn of(report: &Report) -> Self {
-        match report.outcome {
-            Outcome::Ran => Self::Ran { more: report.more },
-            Outcome::Disabled => Self::Disabled,
-            Outcome::Paused => Self::Paused,
-        }
-    }
-}
-
-/// The wait after a pass (spec step 10), in one place: the catch-up pause
-/// after a pass that left bytes unread, the only wait that may be zero;
-/// else never less than a second.
-#[must_use]
-pub fn wait_after(ended: Ended, p: &Params) -> Duration {
-    let floor = capture::MIN_WAIT;
-    match ended {
-        Ended::Ran { more: true } => Duration::from_millis(p.catchup_pause_ms),
-        Ended::Ran { more: false } => Duration::from_secs(p.poll_secs).max(floor),
-        Ended::Disabled if p.poll_secs > 0 => Duration::from_secs(p.poll_secs),
-        Ended::Disabled | Ended::Paused => p.call_limit().max(floor),
-        Ended::Failed { before } => capture::retry_wait(before, p),
-    }
-}
-
-/// Why [`serve`] returned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ending {
-    /// A stop came during a wait, or a pass ended at it.
-    Stopped,
-    /// A stop came while a pass was held by a call that did not answer
-    /// inside the bound: the pass was abandoned.
-    Abandoned,
-}
-
-/// The loop: a pass at `clock()`, then the wait after it, until `stop`. A
-/// stop during the wait ends it at once; during a pass, the pass ends at its
-/// next line, and is given `bound` before it is abandoned.
-pub async fn serve(
-    capture: &mut Capture,
-    store: &dyn Store,
-    mut stop: watch::Receiver<bool>,
-    bound: Duration,
-    clock: &dyn Fn() -> Duration,
-) -> Ending {
-    let mut failing: Option<Duration> = None;
-    // bounded-by: the stop, which ends every wait and every pass.
-    loop {
-        if *stop.borrow() {
-            return Ending::Stopped;
-        }
-        let started = clock();
-        let Some(passed) = bounded_pass(capture, store, started, &mut stop, bound).await else {
-            log_abandoned(capture.in_flight(), bound);
-            return Ending::Abandoned;
-        };
-        let ended = match &passed {
-            Ok(report) => {
-                capture::log_pass(report, clock().saturating_sub(started));
-                Ended::of(report)
-            }
-            Err(_) => Ended::Failed { before: failing },
-        };
-        let wait = wait_after(ended, capture.params());
-        failing = None;
-        if let Err(e) = &passed {
-            log_failed_whole(e, wait);
-            failing = Some(wait);
-        }
-        tokio::select! {
-            () = tokio::time::sleep(wait) => {}
-            _ = stop.wait_for(|stopped| *stopped) => return Ending::Stopped,
-        }
-    }
-}
-
-/// One pass, raced against the stop: `None` when it was still running
-/// `bound` after the stop came.
-async fn bounded_pass(
-    capture: &mut Capture,
-    store: &dyn Store,
-    now: Duration,
-    stop: &mut watch::Receiver<bool>,
-    bound: Duration,
-) -> Option<Result<Report>> {
-    let watching = stop.clone();
-    let pass = capture.pass(store, now, &watching);
-    tokio::pin!(pass);
-    tokio::select! {
-        passed = &mut pass => Some(passed),
-        _ = stop.wait_for(|stopped| *stopped) => tokio::time::timeout(bound, &mut pass).await.ok(),
-    }
-}
-
-/// A registry write that did not go through is logged; the process goes on.
-fn told(result: Result<()>, what: &str) {
-    if let Err(e) = result {
-        log_untold(&e, what);
-    }
-}
-
-fn log_untold(e: &Error, state: &str) {
-    tracing::warn!(target: ADAPTER_NAME, error = %e, state, "the registry was not told the adapter's state; status reads the pid file, as before");
-}
-
-/// `step`, unless a stop comes first: then `None`.
-async fn unless_stopped<T>(
-    stop: &mut watch::Receiver<bool>,
-    step: impl Future<Output = T>,
-) -> Option<T> {
-    tokio::select! {
-        out = step => Some(out),
-        _ = stop.wait_for(|stopped| *stopped) => None,
-    }
-}
-
-/// Sends the stop on SIGINT (`stop`, ctrl-c) or SIGTERM. Owned by `run`,
-/// which aborts it when it returns.
-async fn stop_on_signal(asked: watch::Sender<bool>) {
-    let (Ok(mut interrupt), Ok(mut terminate)) = (
-        signal(SignalKind::interrupt()),
-        signal(SignalKind::terminate()),
-    ) else {
-        tracing::error!(target: ADAPTER_NAME, "the stop signals cannot be watched: stopping");
-        asked.send_replace(true);
-        return;
-    };
-    tokio::select! {
-        _ = interrupt.recv() => {}
-        _ = terminate.recv() => {}
-    }
-    asked.send_replace(true);
-    // The sender lives until `run` aborts this task, so no pass sees it gone.
-    std::future::pending::<()>().await;
 }
 
 #[cfg(test)]
@@ -513,73 +259,5 @@ mod tests {
         ] {
             assert!(!names_this_executable(other), "{other}");
         }
-    }
-
-    fn with(poll_secs: u64) -> Params {
-        Params {
-            poll_secs,
-            ..params::fallback(None).params
-        }
-    }
-
-    const S: fn(u64) -> Duration = Duration::from_secs;
-
-    #[test]
-    fn the_wait_after_every_way_a_pass_can_go_with_the_poll_at_zero_and_at_five() {
-        let ways = [
-            Ended::Ran { more: true },
-            Ended::Ran { more: false },
-            Ended::Disabled,
-            Ended::Paused,
-            Ended::Failed { before: None },
-            Ended::Failed {
-                before: Some(S(40)),
-            },
-        ];
-        // skill-allow: §9-duration — the catch-up pause's fallback, a test's expected wait
-        let pause = Duration::from_millis(100);
-        let five: Vec<Duration> = ways.iter().map(|&w| wait_after(w, &with(5))).collect();
-        assert_eq!(five, [pause, S(5), S(5), S(120), S(5), S(80)]);
-        let zero: Vec<Duration> = ways.iter().map(|&w| wait_after(w, &with(0))).collect();
-        assert_eq!(zero, [pause, S(1), S(120), S(120), S(1), S(80)]);
-        for (i, w) in five.iter().chain(&zero).enumerate() {
-            assert!(
-                i % ways.len() == 0 || *w >= S(1),
-                "only the catch-up pause is under a second: way {i}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_catch_up_pause_is_the_only_wait_that_may_be_zero() {
-        let p = Params {
-            catchup_pause_ms: 0,
-            ..with(0)
-        };
-        assert_eq!(wait_after(Ended::Ran { more: true }, &p), Duration::ZERO);
-        for way in [
-            Ended::Ran { more: false },
-            Ended::Disabled,
-            Ended::Paused,
-            Ended::Failed { before: None },
-        ] {
-            assert!(wait_after(way, &p) >= S(1), "{way:?}");
-        }
-    }
-
-    #[test]
-    fn passes_that_keep_failing_whole_wait_twice_as_long_up_to_the_most_and_no_further() {
-        let p = Params {
-            retry_max_secs: 60,
-            ..with(5)
-        };
-        let mut before = None;
-        let mut waits = Vec::new();
-        for _ in 0..7 {
-            let w = wait_after(Ended::Failed { before }, &p);
-            waits.push(w.as_secs());
-            before = Some(w);
-        }
-        assert_eq!(waits, [5, 10, 20, 40, 60, 60, 60]);
     }
 }

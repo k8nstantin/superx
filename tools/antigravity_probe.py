@@ -303,6 +303,10 @@ def proof(root, home, adapter):
     if "error" in status:
         print(f"the adapter's status could not read the database: {status['error']}")
         return False
+    stopping = [p["name"] for p in status["parameters"] if p["refused"] and p["value"] is None]
+    if stopping:
+        print(f"capture is stopped by a refused value: {', '.join(stopping)}")
+        return False
     captured = {t["conversation"]: t for t in status.get("transcripts", [])}
     dbs = {p.stem for p in (root / "conversations").glob("*.db")}
     ok = True

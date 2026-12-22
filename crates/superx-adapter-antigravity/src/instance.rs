@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use superx_kernel::Kernel;
 
-use crate::{Error, Result, ADAPTER_NAME, EXE_NAME};
+use crate::{within, Error, Result, ADAPTER_NAME, EXE_NAME};
 
 /// Where `superx` falls back to when its params file names nothing: the
 /// same values, read the same way.
@@ -33,6 +33,18 @@ struct Params {
     database: Option<String>,
     data_dir: Option<String>,
     log_filter: Option<String>,
+}
+
+/// The adapter's own folder in the instance at `home`.
+fn module_dir(home: &Path) -> PathBuf {
+    home.join("modules").join(ADAPTER_NAME)
+}
+
+/// The adapter's pid file in the instance at `home`: known from the home
+/// alone, so whether it runs is said when the instance cannot be read.
+#[must_use]
+pub fn pid_path(home: &Path) -> PathBuf {
+    module_dir(home).join(format!("{EXE_NAME}.pid"))
 }
 
 /// One instance, as this executable finds it.
@@ -61,9 +73,10 @@ impl Instance {
     /// The params file's path and what was wrong with it.
     pub fn read(home: &Path) -> Result<Self> {
         let path = home.join("params").join("superx.json");
+        // bounded-by: the instance's params file, a few hundred bytes `superx` writes.
         let params = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<Params>(&text)
-                .map_err(|e| Error::Command(format!("{}: {e}", path.display())))?,
+                .map_err(|source| Error::ParamsFile { path, source })?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Params::default(),
             Err(source) => return Err(Error::Io { path, source }),
         };
@@ -105,6 +118,7 @@ impl Instance {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .join("superx-credentials");
+        // bounded-by: the credentials file, one password `superx` wrote.
         let text = tokio::fs::read_to_string(path).await.ok()?;
         Some(text.trim_end_matches(['\r', '\n']).to_string()).filter(|s| !s.is_empty())
     }
@@ -117,7 +131,8 @@ impl Instance {
     /// No credentials, a substrate that refused, or one that did not answer
     /// within `limit`.
     pub async fn connect(&self, limit: Duration) -> Result<Kernel> {
-        let Some(password) = self.password().await else {
+        let reading = async { Ok::<_, Error>(self.password().await) };
+        let Some(password) = within(limit, "reading the service password", reading).await? else {
             return Err(Error::Command(format!(
                 "no credentials: export {PASSWORD_ENV} or run `superx --initialize` first"
             )));
@@ -128,29 +143,26 @@ impl Instance {
             &self.database,
             &password,
         );
-        match tokio::time::timeout(limit, connecting).await {
-            Ok(Ok(kernel)) => Ok(kernel.with_home(self.home.clone())),
-            Ok(Err(e)) => Err(Error::Command(format!(
-                "cannot reach the substrate at {}: {e}",
-                self.endpoint
-            ))),
-            Err(_) => Err(Error::TimedOut {
-                what: "reaching the substrate",
-                millis: limit.as_millis(),
-            }),
-        }
+        let reaching = async {
+            connecting.await.map_err(|source| Error::Unreachable {
+                endpoint: self.endpoint.clone(),
+                source: Box::new(source),
+            })
+        };
+        let kernel = within(limit, "reaching the substrate", reaching).await?;
+        Ok(kernel.with_home(self.home.clone()))
     }
 
     /// This adapter's own folder in the instance.
     #[must_use]
     pub fn module_dir(&self) -> PathBuf {
-        self.home.join("modules").join(ADAPTER_NAME)
+        module_dir(&self.home)
     }
 
     /// Its pid file, written while it runs.
     #[must_use]
     pub fn pid_path(&self) -> PathBuf {
-        self.module_dir().join(format!("{EXE_NAME}.pid"))
+        pid_path(&self.home)
     }
 
     /// Its log folder.
@@ -212,9 +224,11 @@ mod tests {
         );
         assert_eq!(set.data_dir, PathBuf::from("/abs/x.db"));
         std::fs::write(home.join("params/superx.json"), "{not json").expect("write");
+        let refused = Instance::read(home).expect_err("an unreadable params file is said");
+        let said = refused.said();
         assert!(
-            Instance::read(home).is_err(),
-            "an unreadable params file is said"
+            said.starts_with("file: ") && said.contains("params/superx.json"),
+            "{said}"
         );
     }
 

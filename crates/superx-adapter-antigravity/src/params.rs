@@ -1,15 +1,19 @@
 //! What the adapter is tuned by (spec step 11). Every tunable is a parameter
 //! on its registry entity, set with `superx param set adapter_antigravity
 //! <name> <json>`, and runs on the fallback below until it is set (§9). The
-//! fallbacks are written here and nowhere else. A value of the wrong shape
-//! is refused by name and its fallback stands in for it: the adapter never
-//! runs on a guess, and never hides one.
+//! fallbacks are written here and nowhere else.
+//!
+//! A value of the wrong shape is refused by name, and never reaches the
+//! code. For the seven that say how often, how much and how long, the
+//! fallback runs in its place. For the three that say what is captured, or
+//! as what (the root, the transcript's pattern, the roles), nothing does: a
+//! row is never unwritten, so capture stops until the value is set right.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use superx_kernel::types::{RecordId, Value};
+use superx_kernel::types::{Number, RecordId, Value};
 
 use crate::line::Roles;
 use crate::store::Store;
@@ -79,15 +83,23 @@ pub const NAMES: [&str; 10] = [
     RETRY_MAX_PARAM,
 ];
 
-/// The parameters in force.
+/// What is captured, and as what.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Params {
+pub struct Source {
     /// The root, its `~` resolved.
     pub root: PathBuf,
     /// Where a conversation's transcript is, under the root.
     pub transcript: Pattern,
     /// The role each line type is captured under.
     pub roles: Roles,
+}
+
+/// The parameters in force.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Params {
+    /// What is captured, and as what: none while one of its three
+    /// parameters is refused, and then nothing is captured.
+    pub source: Option<Source>,
     /// Seconds between passes; 0 pauses it.
     pub poll_secs: u64,
     /// The most read from one transcript in one read.
@@ -117,12 +129,15 @@ impl Params {
 pub struct Setting {
     /// Its name.
     pub name: &'static str,
-    /// The value in force, as it would be set.
+    /// The value in force, as it would be set; null when a refused value
+    /// stops capture and none is.
     pub value: serde_json::Value,
     /// Whether a value is set (a refused one included).
     pub set: bool,
-    /// Whether the value set was of the wrong shape, and the fallback runs.
+    /// Whether the value set is of the wrong shape.
     pub refused: bool,
+    /// Whether capture is stopped by it: refused, and no fallback runs.
+    pub stops: bool,
     /// The shape a value must take.
     pub wanted: &'static str,
     /// The value set, as text, to tell one refused value from the next.
@@ -171,47 +186,16 @@ pub fn home() -> Option<PathBuf> {
 }
 
 /// The parameters from the values set, by name, with `home` standing for a
-/// leading `~`; an unset value is its fallback, and so is one of the wrong
-/// shape, which is refused.
+/// leading `~`. A value not set is its fallback; one of the wrong shape is
+/// refused, and what runs in its place depends on what it decides.
 #[must_use]
 pub fn from_values(values: &BTreeMap<&'static str, Value>, home: Option<&Path>) -> Resolved {
     let mut r = Resolver {
         values,
         settings: Vec::new(),
     };
-    let root = r.read(
-        ROOT_PARAM,
-        "a non-empty string",
-        FALLBACK_ROOT.to_string(),
-        non_empty,
-        |s| serde_json::Value::String(s.clone()),
-    );
-    let transcript = r.read(
-        TRANSCRIPT_PARAM,
-        "a relative path with exactly one *, which is a whole folder name",
-        Pattern::around(FALLBACK_TRANSCRIPT.0, FALLBACK_TRANSCRIPT.1),
-        |v| text(v).and_then(Pattern::parse),
-        |p| serde_json::Value::String(p.as_str().to_string()),
-    );
-    let roles = r.read(
-        ROLES_PARAM,
-        "an object of non-empty strings that holds the key *",
-        Roles::fixed(&FALLBACK_ROLES, FALLBACK_OTHER_ROLE),
-        roles,
-        |roles| {
-            serde_json::Value::Object(
-                roles
-                    .entries()
-                    .into_iter()
-                    .map(|(t, r)| (t.to_string(), r.into()))
-                    .collect(),
-            )
-        },
-    );
     let params = Params {
-        root: expand(&root, home),
-        transcript,
-        roles,
+        source: r.source(home),
         poll_secs: r.count(POLL_SECS_PARAM, 0, FALLBACK_POLL_SECS),
         pass_bytes: r.count(PASS_BYTES_PARAM, 1, FALLBACK_PASS_BYTES),
         call_secs: r.count(CALL_SECS_PARAM, 1, FALLBACK_CALL_SECS),
@@ -252,9 +236,21 @@ fn roles(v: &Value) -> Option<Roles> {
         .and_then(Roles::new)
 }
 
-fn whole(v: &Value) -> Option<u64> {
-    let Value::Number(n) = v else { return None };
-    n.to_int().and_then(|i| u64::try_from(i).ok())
+/// `v` as the whole number, 0 or more, that it is. A number with a fraction
+/// is none: the database's own conversion would cut it.
+pub(crate) fn whole(v: &Value) -> Option<u64> {
+    let Value::Number(Number::Int(i)) = v else {
+        return None;
+    };
+    u64::try_from(*i).ok()
+}
+
+fn roles_as_set(roles: &Roles) -> serde_json::Value {
+    roles
+        .entries()
+        .into_iter()
+        .map(|(t, r)| (t, serde_json::Value::from(r)))
+        .collect()
 }
 
 /// `path` with a leading `~` standing for `home`; as given when there is no
@@ -269,6 +265,22 @@ fn expand(path: &str, home: Option<&Path>) -> PathBuf {
     }
 }
 
+/// What runs while a parameter's value is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// Its fallback.
+    FallbackRuns,
+    /// Nothing: capture stops.
+    CaptureStops,
+}
+
+/// What a parameter is, whatever its value.
+struct Shape {
+    name: &'static str,
+    wanted: &'static str,
+    refusal: Refusal,
+}
+
 /// Reads typed values out of the set parameters, noting how each stands.
 struct Resolver<'a> {
     values: &'a BTreeMap<&'static str, Value>,
@@ -276,44 +288,89 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
+    /// What the parameter `shape` names is in force as: none when its value
+    /// is refused and that stops capture.
     fn read<T>(
         &mut self,
-        name: &'static str,
-        wanted: &'static str,
+        shape: &Shape,
         fallback: T,
         parse: impl Fn(&Value) -> Option<T>,
         show: impl Fn(&T) -> serde_json::Value,
-    ) -> T {
-        let set = self.values.get(name);
-        let parsed = set.and_then(&parse);
+    ) -> Option<T> {
+        let set = self.values.get(shape.name);
+        let parsed = set.and_then(parse);
         let refused = set.is_some() && parsed.is_none();
-        let value = parsed.unwrap_or(fallback);
-        let given = set.map(|v| format!("{v:?}"));
+        let stops = refused && shape.refusal == Refusal::CaptureStops;
+        let value = if stops {
+            None
+        } else {
+            Some(parsed.unwrap_or(fallback))
+        };
         self.settings.push(Setting {
-            name,
-            value: show(&value),
+            name: shape.name,
+            value: value.as_ref().map_or(serde_json::Value::Null, show),
             set: set.is_some(),
             refused,
-            wanted,
-            given,
+            stops,
+            wanted: shape.wanted,
+            given: set.map(|v| format!("{v:?}")),
         });
         value
     }
 
-    /// A whole number, `min` or more.
-    fn count(&mut self, name: &'static str, min: u64, fallback: u64) -> u64 {
-        let wanted = if min == 0 {
-            "a whole number, 0 or more"
-        } else {
-            "a whole number, 1 or more"
-        };
-        self.read(
+    /// The three that decide what is captured, or as what: none when one of
+    /// them is refused.
+    fn source(&mut self, home: Option<&Path>) -> Option<Source> {
+        let stops = |name, wanted| Shape {
             name,
             wanted,
-            fallback,
-            |v| whole(v).filter(|&i| i >= min),
-            |&n| serde_json::Value::from(n),
-        )
+            refusal: Refusal::CaptureStops,
+        };
+        let root = self.read(
+            &stops(ROOT_PARAM, "a non-empty string"),
+            FALLBACK_ROOT.to_string(),
+            non_empty,
+            |s| serde_json::Value::from(s.as_str()),
+        );
+        let transcript = self.read(
+            &stops(
+                TRANSCRIPT_PARAM,
+                "a relative path with exactly one *, which is a whole folder name",
+            ),
+            Pattern::around(FALLBACK_TRANSCRIPT.0, FALLBACK_TRANSCRIPT.1),
+            |v| text(v).and_then(Pattern::parse),
+            |p| serde_json::Value::from(p.as_str()),
+        );
+        let roles = self.read(
+            &stops(
+                ROLES_PARAM,
+                "an object of non-empty strings that holds the key *",
+            ),
+            Roles::fixed(&FALLBACK_ROLES, FALLBACK_OTHER_ROLE),
+            roles,
+            roles_as_set,
+        );
+        Some(Source {
+            root: expand(&root?, home),
+            transcript: transcript?,
+            roles: roles?,
+        })
+    }
+
+    /// A whole number, `min` or more.
+    fn count(&mut self, name: &'static str, min: u64, fallback: u64) -> u64 {
+        let shape = Shape {
+            name,
+            wanted: if min == 0 {
+                "a whole number, 0 or more"
+            } else {
+                "a whole number, 1 or more"
+            },
+            refusal: Refusal::FallbackRuns,
+        };
+        let parse = |v: &Value| whole(v).filter(|&i| i >= min);
+        self.read(&shape, fallback, parse, |&n| serde_json::Value::from(n))
+            .unwrap_or(fallback)
     }
 }
 
@@ -331,18 +388,19 @@ mod tests {
 
     #[test]
     fn the_fallbacks_are_the_ones_the_spec_names() {
-        let r = fallback(Some(Path::new("/home/u")));
+        let r = fallback(Some(Path::new("/h")));
         let p = &r.params;
-        assert_eq!(p.root, PathBuf::from("/home/u/.gemini/antigravity-cli"));
+        let source = p.source.as_ref().expect("the fallbacks capture");
+        assert_eq!(source.root, PathBuf::from("/h/.gemini/antigravity-cli"));
         assert_eq!(
-            p.transcript.as_str(),
+            source.transcript.as_str(),
             "brain/*/.system_generated/logs/transcript_full.jsonl"
         );
         assert_eq!(
-            Some(&p.transcript),
+            Some(&source.transcript),
             Pattern::parse("brain/*/.system_generated/logs/transcript_full.jsonl").as_ref()
         );
-        let roles: Vec<(&str, &str)> = p.roles.entries().into_iter().collect();
+        let roles: Vec<(&str, &str)> = source.roles.entries().into_iter().collect();
         assert_eq!(
             roles,
             [
@@ -372,14 +430,13 @@ mod tests {
             .all(|s| !s.set && !s.refused && s.given.is_none()));
         assert_eq!(
             r.settings[0].value,
-            serde_json::json!("~/.gemini/antigravity-cli"),
+            serde_json::json!("~/.gemini/antigravity-cli"), // skill-allow: §9-default — a test's own text of a path under a made-up home
             "the root as it would be set"
         );
     }
 
-    #[test]
-    fn each_parameter_of_the_wrong_shape_is_refused_by_name_and_its_fallback_runs() {
-        let wrong = BTreeMap::from([
+    fn wrong() -> BTreeMap<&'static str, Value> {
+        BTreeMap::from([
             (ROOT_PARAM, string("")),
             (TRANSCRIPT_PARAM, string("brain/*/*/t.jsonl")),
             (ROLES_PARAM, string("USER_INPUT=user")),
@@ -388,13 +445,19 @@ mod tests {
             (CALL_SECS_PARAM, string("120")),
             (PARSED_DEPTH_PARAM, number(0)),
             (LINE_BYTES_PARAM, number(0)),
-            (CATCHUP_PAUSE_PARAM, number(-5)),
+            (CATCHUP_PAUSE_PARAM, Value::Number(Number::Float(5.7))),
             (RETRY_MAX_PARAM, number(0)),
-        ]);
-        let r = from_values(&wrong, Some(Path::new("/h")));
+        ])
+    }
+
+    #[test]
+    fn each_number_of_the_wrong_shape_is_refused_by_name_and_its_fallback_runs() {
+        let mut set = wrong();
+        set.retain(|name, _| ![ROOT_PARAM, TRANSCRIPT_PARAM, ROLES_PARAM].contains(name));
+        let r = from_values(&set, Some(Path::new("/h")));
         assert_eq!(
             r.refused().map(|s| s.name).collect::<Vec<_>>(),
-            NAMES,
+            NAMES[3..],
             "each one refused by name"
         );
         assert_eq!(
@@ -402,7 +465,24 @@ mod tests {
             fallback(Some(Path::new("/h"))).params,
             "and each runs on its fallback"
         );
-        assert!(r.settings.iter().all(|s| s.set && s.given.is_some()));
+        assert!(r
+            .refused()
+            .all(|s| s.set && s.given.is_some() && !s.stops && !s.value.is_null()));
+    }
+
+    #[test]
+    fn each_of_the_three_that_decide_what_is_captured_stops_it_when_refused() {
+        for name in [ROOT_PARAM, TRANSCRIPT_PARAM, ROLES_PARAM] {
+            let mut set = wrong();
+            set.retain(|n, _| *n == name);
+            let r = from_values(&set, Some(Path::new("/h")));
+            assert_eq!(r.params.source, None, "{name}: no fallback runs");
+            let refused: Vec<_> = r.refused().map(|s| (s.name, s.stops, &s.value)).collect();
+            assert_eq!(refused, [(name, true, &serde_json::Value::Null)]);
+        }
+        let all = from_values(&wrong(), None);
+        assert_eq!(all.refused().map(|s| s.name).collect::<Vec<_>>(), NAMES);
+        assert_eq!(all.refused().filter(|s| s.stops).count(), 3);
     }
 
     #[test]
@@ -430,11 +510,12 @@ mod tests {
         ]);
         let r = from_values(&set, Some(Path::new("/h")));
         assert_eq!(r.refused().count(), 0);
-        assert_eq!(r.params.roles.role(Some("GENERIC")), "assistant");
-        assert_eq!(r.params.roles.role(Some("USER_INPUT")), "other");
-        assert_eq!(r.params.root, PathBuf::from("/abs/root"));
+        let source = r.params.source.expect("every value is right");
+        assert_eq!(source.roles.role(Some("GENERIC")), "assistant");
+        assert_eq!(source.roles.role(Some("USER_INPUT")), "other");
+        assert_eq!(source.root, PathBuf::from("/abs/root"));
         assert_eq!(
-            r.params.transcript.path(Path::new("/r"), "c"),
+            source.transcript.path(Path::new("/r"), "c".as_ref()),
             PathBuf::from("/r/convs/c/t.jsonl")
         );
     }
@@ -443,13 +524,13 @@ mod tests {
     fn a_leading_tilde_is_the_home_folder_and_stays_as_given_without_one() {
         assert_eq!(expand("~", Some(Path::new("/h"))), PathBuf::from("/h"));
         assert_eq!(
-            expand("~/a/b", Some(Path::new("/h"))),
+            expand("~/a/b", Some(Path::new("/h"))), // skill-allow: §9-default — a test's own text of a path under a made-up home
             PathBuf::from("/h/a/b")
         );
         assert_eq!(
             expand("~other/a", Some(Path::new("/h"))),
             PathBuf::from("~other/a")
         );
-        assert_eq!(expand("~/a", None), PathBuf::from("~/a"));
+        assert_eq!(expand("~/a", None), PathBuf::from("~/a")); // skill-allow: §9-default — a test's own text of a path under a made-up home
     }
 }

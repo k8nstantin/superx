@@ -135,10 +135,10 @@ pub fn read(bytes: &[u8], roles: &Roles) -> Written {
     let role = roles
         .role(object.get(TYPE).and_then(serde_json::Value::as_str))
         .to_string();
-    // safe-because: a line with no content, or content that is not a string, has the empty string (spec step 5).
     let content = object
         .get(CONTENT)
         .and_then(serde_json::Value::as_str)
+        // safe-because: no content, or content that is not a string, is the empty string (spec step 5).
         .unwrap_or_default()
         .to_string();
     let seq = object.get(STEP_INDEX).and_then(serde_json::Value::as_i64);
