@@ -844,9 +844,8 @@ async fn api_session_activity(
         Ok(b) => b,
         Err(e) => return Response::err(e),
     };
-    match crate::activity::session_activity(kernel, session, limit, before, keyword(q.q.as_ref()))
-        .await
-    {
+    let keyword = keyword(q.q.as_ref());
+    match crate::activity::tallied_session_activity(kernel, &state.tally, session, limit, before, keyword).await {
         Ok(events) => Response::ok(events),
         Err(e) => Response::err(e.to_string()),
     }
