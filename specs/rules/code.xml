@@ -34,7 +34,7 @@
 <rules product="SuperX" name="code" version="2" date="2026-12-21">
 
   <use>
-    <as kind="skill">The text and why of every rule, read before the first line of code is written.</as>
+    <as kind="skill">specs/rules/code_skill.xml: how these rules are applied. The two files are read together, whole, before the first line of code is written.</as>
     <as kind="hook">Every check of kind pattern, run on the file an Edit or Write just changed; a block rule refuses the edit with the rule's id and text.</as>
     <as kind="lints">Every check of kind lint, as a [workspace.lints] table, and a clippy.toml written from the parameters that name a clippy key. A crate takes them with one line in its own Cargo.toml; which crates do is the parameter crates-in-scope.</as>
     <as kind="fix">The group "existing": how an agent given this file reviews the merged code against every rule and fixes it.</as>

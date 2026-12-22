@@ -13,6 +13,8 @@
 -->
 <rules product="SuperX Recon" epic="466" version="0" date="2026-10-26">
 
+  <code-rules rules="specs/rules/code.xml" skill="specs/rules/code_skill.xml">Both files bind this one and every line of code built from it. Read both, whole, before anything else this file names, and apply them.</code-rules>
+
   <rule id="one-module-its-own-process">
     <from>BLUEPRINT.md: "It is never linked into `superx`, so nothing it does can reach capture."; "own db `superx/&lt;name&gt;` + service account". The operator, 2026-10-24 and 2026-10-25: its own executable, schema and URL; one module, one port, one schema</from>
     <text>Recon is one module: its own executable, superx-recon; its own process, with its pid file and its logs in its module folder; its own database, superx/recon, applied by superx-recon --initialize; its own port and tab; its own parameters on its registry entity. It depends on superx-kernel alone, and no crate of the workspace depends on it. The kernel never waits on it: a recon that is stopped, slow or broken leaves capture untouched.</text>
