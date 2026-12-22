@@ -58,8 +58,14 @@ pub const PARSED_DEPTH_PARAM: &str = "attr_antigravity_parsed_depth_max";
 const FALLBACK_PARSED_DEPTH: u64 = 15; // skill-allow: §9-const — bootstrap fallback (the kernel's own for Claude Code), overridable by attr_antigravity_parsed_depth_max
 
 /// The longest line that is read and sent to the database, in bytes.
+///
+/// One message's call holds its line up to three times (its text, its
+/// content, its parsed copy), and the database's client refuses a call over
+/// 64 MiB: three times the fallback is under that. A line that is nothing
+/// but small numbers or objects grows more than that when parsed, and can
+/// still be refused: it then fails and is tried again as any other.
 pub const LINE_BYTES_PARAM: &str = "attr_antigravity_line_bytes_max";
-const FALLBACK_LINE_BYTES: u64 = 33_554_432; // skill-allow: §9-const — bootstrap fallback, overridable by attr_antigravity_line_bytes_max
+const FALLBACK_LINE_BYTES: u64 = 16_777_216; // skill-allow: §9-const — bootstrap fallback, overridable by attr_antigravity_line_bytes_max
 
 /// The pause between two passes while a transcript has bytes unread, in ms.
 pub const CATCHUP_PAUSE_PARAM: &str = "attr_antigravity_catchup_pause_ms";
@@ -421,7 +427,7 @@ mod tests {
                 p.catchup_pause_ms,
                 p.retry_max_secs
             ),
-            (15, 33_554_432, 100, 300)
+            (15, 16_777_216, 100, 300)
         );
         assert_eq!(r.settings.iter().map(|s| s.name).collect::<Vec<_>>(), NAMES);
         assert!(r

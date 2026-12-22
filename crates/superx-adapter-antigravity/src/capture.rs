@@ -25,7 +25,7 @@ use crate::follow::{follow, object, Held, On};
 use crate::params::{self, Params, Source};
 use crate::report::{Outcome, Report};
 use crate::store::Store;
-use crate::transcript::{self, Place};
+use crate::transcript::{self, Pattern, Place};
 use crate::{registry, session_name, within, Error, Result, ADAPTER_NAME};
 
 /// The telemetry event of a failed try, as the kernel's engine records a
@@ -78,6 +78,8 @@ pub struct Capture {
     params: Params,
     /// The refused values already said, by parameter.
     refused: BTreeMap<&'static str, Option<String>>,
+    /// Where the transcripts held were found: the root and the pattern.
+    found_by: Option<(PathBuf, Pattern)>,
     held: BTreeMap<PathBuf, Held>,
     failing: BTreeMap<PathBuf, Retry>,
     in_flight: Option<InFlight>,
@@ -102,6 +104,7 @@ impl Capture {
             agent,
             params,
             refused: BTreeMap::new(),
+            found_by: None,
             held: BTreeMap::new(),
             failing: BTreeMap::new(),
             in_flight: None,
@@ -164,6 +167,7 @@ impl Capture {
         let Some(source) = self.params.source.clone() else {
             return Ok(Report::of(Outcome::Refused));
         };
+        self.note_where(&source);
         self.in_flight = Some(InFlight::Listing);
         let places = places(&source, self.params.call_limit()).await?;
         let given = Given {
@@ -181,6 +185,17 @@ impl Capture {
             self.one(&given, place, &mut report).await;
         }
         Ok(report)
+    }
+
+    /// When the root or the pattern is not the one of the pass before, a
+    /// session's newest cursor may name another of its files: every one held
+    /// is looked at again, one read by an index each, once.
+    fn note_where(&mut self, source: &Source) {
+        let now = (source.root.clone(), source.transcript.clone());
+        if self.found_by.as_ref().is_some_and(|before| *before != now) {
+            self.held.values_mut().for_each(Held::look_again);
+        }
+        self.found_by = Some(now);
     }
 
     /// The parameters, a value of the wrong shape logged once when it first

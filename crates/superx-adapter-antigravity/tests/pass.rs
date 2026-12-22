@@ -222,6 +222,62 @@ async fn a_cursor_that_names_another_file_is_recorded_as_moved_and_the_file_read
     );
 }
 
+/// Step 7: the pattern set to another file of the same conversation and then
+/// back, while the adapter runs. No line is written twice, the cursor names
+/// the file followed each time, and a restart finds nothing to do.
+#[tokio::test]
+async fn a_pattern_changed_and_changed_back_writes_no_line_twice() {
+    let (kernel, root) = (kernel().await, Root::new());
+    let full = root.write("conv-a", steps(0, 3).as_bytes());
+    put(
+        &root.0.join("brain/conv-a/other.jsonl"),
+        steps(10, 5).as_bytes(),
+    );
+    let mut capture = adapter(&kernel, &kernel, &root).await;
+    let entity = capture.entity().clone();
+    let first = pass_at(&kernel, &mut capture, 0).await;
+    let there = string("brain/*/other.jsonl");
+    set(&kernel, &entity, TRANSCRIPT_PARAM, there).await;
+    let second = pass_at(&kernel, &mut capture, 5).await;
+    append(&full, steps(3, 1).as_bytes());
+    let back = string("brain/*/.system_generated/logs/transcript_full.jsonl");
+    set(&kernel, &entity, TRANSCRIPT_PARAM, back).await;
+    let third = pass_at(&kernel, &mut capture, 10).await;
+    assert_eq!((first.lines, second.lines, third.lines), (3, 5, 1));
+    assert_eq!((third.events, third.cursors), (1, 2));
+
+    let s = session(&kernel, "conv-a").await;
+    let saved = cursor(&kernel, &s).await;
+    assert_eq!(
+        (saved.file, saved.offset, saved.lines),
+        (full.to_string_lossy().into_owned(), len(&steps(0, 4)), 4)
+    );
+    let idle = pass_at(&kernel, &mut capture, 15).await;
+    let mut restarted = Capture::begin(&kernel).await.expect("begun");
+    let after = pass_at(&kernel, &mut restarted, 20).await;
+    assert!(!idle.wrote() && !after.wrote(), "{idle:?} {after:?}");
+    assert_eq!(texts(&kernel, &s).await.len(), 9);
+}
+
+/// Step 7: a cursor owed when the pattern changes is not lost by the look
+/// again: the lines it stood for are not written twice.
+#[tokio::test]
+async fn a_cursor_owed_when_the_pattern_changes_is_still_written() {
+    let (kernel, root) = (kernel().await, Root::new());
+    root.write("conv-a", steps(0, 3).as_bytes());
+    let seam = Seam::new(&kernel);
+    let mut capture = adapter(&seam, &kernel, &root).await;
+    let entity = capture.entity().clone();
+    seam.at("cursor", 1, Act::Fail);
+    assert_eq!(pass_at(&seam, &mut capture, 0).await.failed, 1);
+    let same = string("brain/*/./.system_generated/logs/transcript_full.jsonl");
+    set(&kernel, &entity, TRANSCRIPT_PARAM, same).await;
+    let next = pass_at(&seam, &mut capture, 5).await;
+    assert_eq!((next.lines, next.cursors, next.failed), (0, 1, 0));
+    let s = session(&kernel, "conv-a").await;
+    assert_eq!(texts(&kernel, &s).await.len(), 3);
+}
+
 /// Prove 8, its last part: with the other file's cursor at offset 0 and the
 /// new file empty, the move is recorded once in all, not at each start; and
 /// when the new cursor's write fails, the next try writes it and records the

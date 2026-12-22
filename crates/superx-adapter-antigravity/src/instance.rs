@@ -47,6 +47,13 @@ pub fn pid_path(home: &Path) -> PathBuf {
     module_dir(home).join(format!("{EXE_NAME}.pid"))
 }
 
+/// The file a running adapter holds locked in the instance at `home`. It
+/// stays when the adapter ends: the lock is what counts, not the file.
+#[must_use]
+pub fn lock_path(home: &Path) -> PathBuf {
+    module_dir(home).join(format!("{EXE_NAME}.lock"))
+}
+
 /// One instance, as this executable finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance {

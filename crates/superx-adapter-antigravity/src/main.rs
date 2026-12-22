@@ -64,10 +64,11 @@ fn start(home: &Path) -> Result<String, Error> {
     daemon::start(&Instance::read(home)?, &exe)
 }
 
-/// `run`: refused while one runs, its log opened, then the process itself.
+/// `run`: refused while another runs, its lock held to the end, its log
+/// opened, then the process itself.
 fn run(home: &Path) -> Result<(), Error> {
     let instance = Instance::read(home)?;
-    let _log = daemon::prepare(&instance)?;
+    let _held = daemon::prepare(&instance)?;
     let rt = runtime()?;
     let ran = rt.block_on(serve::run(&instance)); // skill-allow: block_on — main is synchronous: no runtime runs here yet
     serve::shut_down(rt, &daemon::PidFile::at(instance.pid_path()));

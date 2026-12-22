@@ -3,17 +3,20 @@
 //!
 //! - `start` runs this executable again as `run` in the background, in its
 //!   own process group, its output appended to its log, and waits for its
-//!   pid file, which `run` writes once it is active;
+//!   pid file, which `run` writes once it is active; a process that has not
+//!   written it by then is ended, never left to become active unseen;
+//! - `run` holds a lock for as long as it lives, so there is never a second;
 //! - `stop` asks it to stop (SIGINT) and waits for it to go.
 
+use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use tracing_appender::non_blocking::WorkerGuard;
 
-use crate::instance::{pid_path, Instance};
+use crate::instance::{lock_path, pid_path, Instance};
 use crate::{Error, Result, EXE_NAME};
 
 /// How long `start` waits for the process to write its pid file, and `stop`
@@ -89,7 +92,7 @@ fn is_ours(pid: u32) -> bool {
 /// # Errors
 ///
 /// What kept it from starting: a log it cannot open, a spawn that failed, or
-/// a process that exited before it wrote its pid file.
+/// a process that exited, or was ended, before it wrote its pid file.
 pub fn start(instance: &Instance, exe: &Path) -> Result<String> {
     if let Some(pid) = live_pid(&instance.home) {
         return Ok(format!("{EXE_NAME} is already running (pid {pid})\n"));
@@ -124,25 +127,58 @@ pub fn start(instance: &Instance, exe: &Path) -> Result<String> {
     let mut child = command
         .spawn()
         .map_err(|e| Error::Command(format!("spawn {}: {e}", exe.display())))?;
-    for _ in 0..WAIT_POLLS {
-        if let Some(pid) = live_pid(&instance.home) {
-            return Ok(format!(
-                "{EXE_NAME} running in the background (pid {pid}), its log in {}\n",
-                logs.display()
-            ));
+    let see = log_path.display();
+    match started(&mut child, WAIT_POLLS, &|| live_pid(&instance.home)) {
+        Started::Running(pid) => Ok(format!(
+            "{EXE_NAME} running in the background (pid {pid}), its log in {}\n",
+            logs.display()
+        )),
+        Started::Exited(how) => Err(Error::Command(format!(
+            "{EXE_NAME} exited before it was running ({how}): see {see}"
+        ))),
+        Started::Ended => Err(Error::Command(format!(
+            "{EXE_NAME} was not running after {} s and was ended; it captured nothing: see {see}",
+            stop_wait().as_secs()
+        ))),
+        Started::NotEnded(e) => Err(Error::Command(format!(
+            "{EXE_NAME} (pid {}) was not running after {} s and could not be ended ({e}): see {see}",
+            child.id(),
+            stop_wait().as_secs()
+        ))),
+    }
+}
+
+/// How a process `start` launched came out.
+#[derive(Debug)]
+enum Started {
+    /// Its pid file names it.
+    Running(u32),
+    /// It exited by itself first.
+    Exited(std::process::ExitStatus),
+    /// It was not running in time, and was ended.
+    Ended,
+    /// It was not running in time, and could not be ended.
+    NotEnded(std::io::Error),
+}
+
+/// What becomes of `child` within `polls`, `running` giving the pid once the
+/// pid file is written. One that is not running by then is ended here: left
+/// alone it would become active later, unknown to `stop` until it did. It
+/// captures nothing before its pid file is written, so no line is lost.
+fn started(child: &mut Child, polls: u32, running: &dyn Fn() -> Option<u32>) -> Started {
+    for _ in 0..polls {
+        if let Some(pid) = running() {
+            return Started::Running(pid);
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            return Err(Error::Command(format!(
-                "{EXE_NAME} exited before it was running ({status}): see {}",
-                log_path.display()
-            )));
+        if let Ok(Some(how)) = child.try_wait() {
+            return Started::Exited(how);
         }
         std::thread::sleep(POLL); // sync-context: start is a command of its own, run outside any runtime
     }
-    Err(Error::Command(format!(
-        "{EXE_NAME} did not report running: see {}",
-        log_path.display()
-    )))
+    match child.kill().and_then(|()| child.wait()) {
+        Ok(_) => Started::Ended,
+        Err(e) => Started::NotEnded(e),
+    }
 }
 
 /// Ask the running adapter of the instance at `home` to stop, and wait for it to go. A command of its
@@ -175,22 +211,59 @@ pub fn stop(home: &Path) -> Result<String> {
     )))
 }
 
-/// What `run` needs before its runtime: it refuses while its pid file names
-/// a live one, then opens its log. The guard keeps the log open.
+/// What `run` holds for as long as it lives: the lock that keeps a second
+/// adapter out, and its log.
+#[derive(Debug)]
+pub struct Prepared {
+    _lock: File,
+    _log: WorkerGuard,
+}
+
+/// The lock of the instance at `home`, held until the file given back is
+/// dropped. The system lets go of it when the process ends, however it ends,
+/// so none is ever left behind. It is taken before anything else is done:
+/// two adapters would write every line twice.
 ///
 /// # Errors
 ///
-/// It is already running, or its log cannot be opened.
-pub fn prepare(instance: &Instance) -> Result<WorkerGuard> {
+/// Another adapter of this instance holds it, or its file cannot be opened.
+pub fn lock(home: &Path) -> Result<File> {
+    let path = lock_path(home);
+    let failed = |source| Error::Io {
+        path: path.clone(),
+        source,
+    };
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(failed)?;
+    }
+    let file = File::create(&path).map_err(failed)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(Error::Command(format!(
+            "another {EXE_NAME} of this instance is starting, running or stopping"
+        ))),
+        Err(TryLockError::Error(e)) => Err(failed(e)),
+    }
+}
+
+/// What `run` needs before its runtime: it refuses while its pid file names
+/// a live one or another holds the lock, then opens its log.
+///
+/// # Errors
+///
+/// It is already running, or its lock or its log cannot be opened.
+pub fn prepare(instance: &Instance) -> Result<Prepared> {
     if let Some(pid) = live_pid(&instance.home) {
         return Err(Error::Command(format!(
             "already running (pid {pid}): `{EXE_NAME} stop` first"
         )));
     }
-    Ok(superx_kernel::logging::init_with_filter(
-        &instance.log_dir(),
-        &instance.log_filter,
-    )?)
+    let lock = lock(&instance.home)?;
+    let log = superx_kernel::logging::init_with_filter(&instance.log_dir(), &instance.log_filter)?;
+    Ok(Prepared {
+        _lock: lock,
+        _log: log,
+    })
 }
 
 /// The pid file, written once the adapter is active and removed when it
@@ -242,6 +315,70 @@ impl PidFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scratch home, removed when dropped, a failed test included.
+    struct Home(PathBuf);
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let removed = std::fs::remove_dir_all(&self.0);
+            assert!(
+                removed.is_ok() || std::thread::panicking(),
+                "scratch {} not removed: {removed:?}",
+                self.0.display()
+            );
+        }
+    }
+
+    /// A child process, ended when dropped, a failed test included.
+    struct Running(Child);
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let ended = self.0.kill().and_then(|()| self.0.wait());
+            assert!(ended.is_ok() || std::thread::panicking(), "{ended:?}");
+        }
+    }
+
+    fn idle_child() -> Running {
+        Running(Command::new("sleep").arg("600").spawn().expect("a child"))
+    }
+
+    #[test]
+    fn one_instance_has_one_adapter_and_the_lock_goes_with_the_one_that_held_it() {
+        let scratch = |n| {
+            Home(std::env::temp_dir().join(format!(
+                "superx-adapter-antigravity-lock-{n}-{}",
+                superx_kernel::types::Uuid::new_v7()
+            )))
+        };
+        let (home, other) = (scratch(1), scratch(2));
+        let held = lock(&home.0).expect("the first");
+        let second = lock(&home.0);
+        assert!(matches!(second, Err(Error::Command(_))), "{second:?}");
+        let elsewhere = lock(&other.0);
+        assert!(elsewhere.is_ok(), "another instance has its own");
+        drop(held);
+        assert!(lock(&home.0).is_ok(), "free once the first is gone");
+    }
+
+    #[test]
+    fn a_process_that_is_not_running_in_time_is_ended_and_not_left_behind() {
+        let mut child = idle_child();
+        let how = started(&mut child.0, 0, &|| None);
+        assert!(matches!(how, Started::Ended), "{how:?}");
+        let gone = child.0.try_wait().expect("asked");
+        assert!(gone.is_some(), "it has exited");
+    }
+
+    #[test]
+    fn a_process_whose_pid_file_is_written_is_left_running() {
+        let mut child = idle_child();
+        let how = started(&mut child.0, 1, &|| Some(7));
+        assert!(matches!(how, Started::Running(7)), "{how:?}");
+        let gone = child.0.try_wait().expect("asked");
+        assert!(gone.is_none(), "it still runs");
+    }
 
     #[test]
     fn names_this_executable_accepts_its_own_name_and_refuses_every_other() {

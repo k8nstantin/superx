@@ -74,11 +74,23 @@ pub fn saved(cursor: &Cursor) -> Result<Saved> {
     })
 }
 
+/// What is known of a session's newest cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sight {
+    /// Nothing yet: it is read, and says where to start.
+    None,
+    /// It was read, but where transcripts are was changed since, so it may
+    /// name another file now: it is read again, and what is held stands.
+    Stale,
+    /// It names this file, or there is none.
+    Read,
+}
+
 /// What the adapter holds of one transcript while the process lives.
 pub struct Held {
     session: RecordId,
-    /// Whether the session's newest cursor has been read.
-    sighted: bool,
+    /// What is known of the session's newest cursor.
+    sight: Sight,
     /// The offset captured up to.
     offset: u64,
     /// The offset the newest cursor in the database says.
@@ -100,7 +112,7 @@ impl Held {
     pub fn new(session: RecordId) -> Self {
         Self {
             session,
-            sighted: false,
+            sight: Sight::None,
             offset: 0,
             saved: 0,
             lines: 0,
@@ -121,6 +133,15 @@ impl Held {
     #[must_use]
     pub fn waits_at_a_long_line(&self, line_bytes_max: u64) -> bool {
         self.too_long_at_bytes == Some(line_bytes_max)
+    }
+
+    /// Where transcripts are was changed: the session's newest cursor is
+    /// read again before anything else, and a line that waited is tried.
+    pub fn look_again(&mut self) {
+        if self.sight == Sight::Read {
+            self.sight = Sight::Stale;
+        }
+        self.too_long_at_bytes = None;
     }
 
     fn owes_cursor(&self) -> bool {
@@ -187,7 +208,7 @@ impl On<'_> {
 /// A call or the read failed, or a line is longer than the bound: the try
 /// has failed.
 pub async fn follow(on: &On<'_>, held: &mut Held, size: u64, report: &mut Report) -> Result<()> {
-    if !held.sighted {
+    if held.sight != Sight::Read {
         first_sight(on, held, size, report).await?;
     }
     if held.owes_cursor() {
@@ -210,7 +231,10 @@ pub async fn follow(on: &On<'_>, held: &mut Held, size: u64, report: &mut Report
 }
 
 /// The first sight of a transcript: its session's newest cursor, which is
-/// this transcript's only when it names this file.
+/// this transcript's only when it names this file. What was captured of this
+/// file while the process lived is held, and is not read again: a cursor
+/// that came to name another file since is answered with one for this file,
+/// at the offset held.
 async fn first_sight(on: &On<'_>, held: &mut Held, size: u64, report: &mut Report) -> Result<()> {
     let cursor = within(
         on.limit(),
@@ -220,20 +244,26 @@ async fn first_sight(on: &On<'_>, held: &mut Held, size: u64, report: &mut Repor
     .await?;
     if let Some(cursor) = cursor {
         let was = saved(&cursor)?;
-        if was.file == on.place.path.to_string_lossy() {
+        let ours = was.file == on.place.path.to_string_lossy();
+        if ours && held.sight == Sight::None {
             (held.offset, held.saved, held.lines) = (was.offset, was.offset, was.lines);
-        } else {
+        } else if !ours {
             let fields = [
                 ("saved_file", Value::String(was.file.clone())),
                 ("saved_offset", number(was.offset)),
             ];
             on.event(held, MOVED, fields).await?;
             report.events += 1;
-            log_moved(on.place, &was, size);
-            held.start_over();
+            if held.sight == Sight::None {
+                log_moved(on.place, &was, size);
+                held.start_over();
+            } else {
+                log_back(on.place, held.offset, &was, size);
+                held.owed = true;
+            }
         }
     }
-    held.sighted = true;
+    held.sight = Sight::Read;
     Ok(())
 }
 
@@ -419,6 +449,10 @@ fn path_value(path: &Path) -> Value {
 
 fn log_moved(place: &Place, was: &Saved, size: u64) {
     tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_file = %was.file, offset = was.offset, size, "the cursor names another file: read from the start");
+}
+
+fn log_back(place: &Place, offset: u64, was: &Saved, size: u64) {
+    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_file = %was.file, offset, size, "the cursor names another file: this one is read on from where it was left");
 }
 
 fn log_replaced(place: &Place, offset: u64, size: u64) {
