@@ -13,8 +13,12 @@
     why     what goes wrong without it; where this repository already paid for it, the incident
     check   what catches a breach, one or more, each of a kind:
               lint     a clippy or rustc lint, by name
-              pattern  a regular expression over source lines (Python re), with the files it reads and
-                       the comment marker that excuses a line, if one may
+              pattern  a regular expression (Python re), with the files it reads and the comment marker
+                       that excuses a hit, if one may. It is searched in each source line, one at a
+                       time; with on="file text" it is searched in the whole text of the file, so
+                       that it can follow a string written over several lines, and the hit is the
+                       line where the match starts. A comment line is never a hit. The marker
+                       excuses a hit from the hit's own line or the line above it.
               test     what a test must prove
               review   a question a reviewer answers yes or no, with the file and line
               spec     what the build spec must state before the code is written
@@ -58,7 +62,7 @@
       <text>What the code decides (what to read next, how long to wait, what a line becomes, whether to retry) is a function of its inputs alone. The clock, the database, the file system and the environment are given to it by its caller; it reads none of them itself.</text>
       <why>A decision that reads the clock or the database can only be tested slowly or not at all, so it ships untested. The wait that spun and the retry that never backed off were both decisions buried in a loop.</why>
       <check kind="review">Is every wait, retry, limit and choice of what to do next a function that a test calls with plain values?</check>
-      <check kind="pattern" state="to-build" files="crates/*/src/**" re="(Utc::now|Instant::now|SystemTime::now)\(" marker="// clock-edge:" note="allowed only where the process meets the world: the loop, main, a log line"/>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="(Utc|Instant|SystemTime)::now\(\)\s*([-+&lt;&gt;]|[=!]=)|((?&lt;![-=])[&lt;&gt;]=?|[=!]=|[-+])\s*(\w+::)*(Utc|Instant|SystemTime)::now\(" marker="// clock-edge:" note="the clock read and compared or computed with in one expression: a decision that reads the clock itself. A clock read that only stamps a row, a log line or an answer, or is handed to a function as a value, is no hit. A clock read kept in a variable and decided on later is not seen by this pattern: the review question finds it"/>
     </rule>
     <rule id="every-effect-behind-a-seam" sev="fix">
       <text>Every call that leaves the process (the database, the network, a child process) goes through one trait of the crate, one method for each call. A test wraps it to count the calls, fail one, or hold one so that it never answers.</text>
@@ -104,7 +108,7 @@
       <why>A number in the code is a rebuild and a redeploy to change, at the moment the operator needs it changed.</why>
       <check kind="pattern" state="exists" files="crates/*/src/**" re="Duration::from_(secs|millis|micros|nanos)\(\s*\d" marker="// skill-allow: §9-"/>
       <check kind="pattern" state="exists" files="crates/*/src/**" re="default_value\s*=\s*&quot;[^&quot;]+&quot;" marker="// skill-allow: §9-"/>
-      <check kind="pattern" state="to-build" files="crates/*/src/**" re="&quot;(/|~/|\.\./)[A-Za-z0-9_./-]+&quot;" marker="// skill-allow: §9-" note="a path written in the code"/>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" re="^(?!.*\b(include_str!|include_bytes!|export_to\s*=)).*&quot;(~/|\.\./|/(Users|home|root|tmp|private|var|etc|opt|usr|bin|sbin|dev|proc|sys|run|mnt|srv|Volumes|Library|Applications)[/&quot;])" marker="// skill-allow: §9-" note="a path of the machine written in the code: under the home folder, relative to the folder above, or under a root folder of the system. A URL route, a JSON pointer, a part of a URL and a path the compiler reads (include_str!, include_bytes!, export_to) are no hits. A part of a path matched inside a longer one (&quot;/dist/&quot;, &quot;/.claude/&quot;) is not seen by this pattern"/>
       <check kind="spec">Every parameter is listed with its name, fallback, shape and what it does.</check>
     </rule>
     <rule id="written-once" sev="fix">
@@ -189,7 +193,7 @@
     <rule id="every-read-is-bounded" sev="block">
       <text>A read returns a bounded number of rows and a bounded number of bytes, both parameters. More is read in pages, by the id range, each page under its own time limit. Never a SELECT without a limit over a table that grows, and never a page ordered by a time that two rows can share.</text>
       <why>A read of more than 64 MiB dropped the one socket and killed live capture. An unbounded statistics read reset the same socket. Paging by time lost rows that shared a second.</why>
-      <check kind="pattern" state="to-build" files="crates/*/src/**" re="&quot;[^&quot;]*\bSELECT\b(?![^&quot;]*\b(LIMIT|ONLY)\b)[^&quot;]*&quot;" marker="// bounded-by:" note="a SELECT whose text holds no LIMIT"/>
+      <check kind="pattern" state="to-build" files="crates/*/src/**" on="file text" re="\bSELECT\b(?:(?!\b(?:LIMIT|ONLY)\b)(?:[^&quot;\\]|\\[\s\S]))*&quot;" marker="// bounded-by:" note="a SELECT with no LIMIT and no ONLY between it and the end of its string, however many lines the string is written over"/>
       <check kind="test">A table larger than one page is read whole, page by page, with no row twice and none missing.</check>
     </rule>
     <rule id="append-only" sev="block">
