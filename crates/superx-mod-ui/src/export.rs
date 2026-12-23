@@ -41,6 +41,7 @@ use superx_kernel::types::{RecordId, Value};
 use superx_kernel::{Kernel, MessageRecord, Result, TelemetryRecord};
 
 use crate::activity::LiveRow;
+use crate::reach::{windows, Reach, Window};
 
 /// Messages read at a time. Each carries its whole captured event, so
 /// fewer of them than actions.
@@ -202,6 +203,36 @@ impl Default for Pages {
     }
 }
 
+/// What the sessions tally knows of a session already (#606), so that its
+/// export reads only what it has to. The default knows nothing.
+#[derive(Debug, Clone, Default)]
+pub struct Known {
+    /// Where in time its action events lie.
+    pub reach: Option<Reach>,
+    /// Its current model and effort.
+    pub model_effort: Option<(Option<String>, Option<String>)>,
+}
+
+impl Known {
+    /// What `tally` knows of `session`: nothing until it has read every row
+    /// once; while it reads, its answer is waited for.
+    ///
+    /// # Errors
+    ///
+    /// The engine's, or a read that got no answer, twice.
+    pub async fn from_tally(
+        kernel: &Kernel,
+        tally: &tokio::sync::Mutex<crate::tally::Tally>,
+        session: &RecordId,
+    ) -> Result<Self> {
+        let scope = crate::activity::session_scope(kernel, session.clone()).await?;
+        let tally = tally.lock().await;
+        let reach = tally.reach(session, scope.as_ref());
+        let model_effort = reach.is_some().then(|| tally.model_effort(&superx_ops::record_uuid(session)));
+        Ok(Self { reach, model_effort })
+    }
+}
+
 /// The session as one file, in pieces as it is written: every row captured
 /// for the session up to `until`, oldest first, merged by capture time and
 /// id as the feed merges them. A read that fails ends the stream with the
@@ -213,10 +244,28 @@ pub fn session_export(
     until: DateTime<Utc>,
     pages: Pages,
 ) -> impl Stream<Item = Result<Bytes>> + Send + 'static {
+    known_session_export(kernel, session, options, until, pages, Known::default())
+}
+
+/// [`session_export`], the same file, its action events read only where
+/// `known` says they lie. No index serves the two ways an event belongs to a
+/// session, so without it each read of them starts at the stream's first
+/// event and ends at its last: 62 s for a session of 63 rows (2026-12-22).
+pub fn known_session_export(
+    kernel: Kernel,
+    session: RecordId,
+    options: ExportOptions,
+    until: DateTime<Utc>,
+    pages: Pages,
+    known: Known,
+) -> impl Stream<Item = Result<Bytes>> + Send + 'static {
     async_stream::try_stream! {
         let started = std::time::Instant::now();
         let (src, agent) = crate::activity::descriptor_parts(&kernel, session.clone()).await?;
-        let (model, effort) = crate::activity::session_model_effort(&kernel, session.clone()).await?;
+        let (model, effort) = match known.model_effort {
+            Some(known) => known,
+            None => crate::activity::session_model_effort(&kernel, session.clone()).await?,
+        };
         let identity = format!(
             "{}/{}",
             agent.as_deref().unwrap_or("unknown"),
@@ -237,11 +286,11 @@ pub fn session_export(
         // The conversation, oldest first: the messages and the transcript's
         // other lines together, each where it happened (#477).
         let mut messages: Walk<MessageRecord> = Walk::new(pages.messages);
-        let mut lines: Walk<TelemetryRecord> = Walk::new(pages.lines);
+        let mut lines: Walk<TelemetryRecord> = Walk::over(pages.lines, windows(known.reach, None, None));
         loop {
             while messages.wants_page() {
                 let rows = message_page(
-                    &kernel, &session, keyword.as_deref(), messages.after(), until, messages.page,
+                    &kernel, &session, keyword.as_deref(), messages.window(), until, messages.page,
                     options.format == Format::Jsonl,
                 )
                 .await?;
@@ -249,7 +298,7 @@ pub fn session_export(
             }
             while lines.wants_page() {
                 let rows = action_page(
-                    &kernel, &session, scope.as_ref(), Actions::Lines, keyword.as_deref(), lines.after(),
+                    &kernel, &session, scope.as_ref(), Actions::Lines, keyword.as_deref(), lines.window(),
                     until, lines.page,
                 )
                 .await?;
@@ -279,12 +328,12 @@ pub fn session_export(
         // had to read past.
         if options.include == Include::Everything {
             file.appendix();
-            let mut actions: Walk<TelemetryRecord> = Walk::new(pages.actions);
+            let mut actions: Walk<TelemetryRecord> = Walk::over(pages.actions, windows(known.reach, None, None));
             loop {
                 while actions.wants_page() {
                     let rows = action_page(
                         &kernel, &session, scope.as_ref(), Actions::Others, keyword.as_deref(),
-                        actions.after(), until, actions.page,
+                        actions.window(), until, actions.page,
                     )
                     .await?;
                     actions.take(rows);
@@ -331,17 +380,33 @@ struct Walk<T> {
     /// brings nothing new — a second holding more rows than a page.
     page: u32,
     base: u32,
-    done: bool,
+    /// The stretches of time still to read, the first of them now, oldest
+    /// first; none is left when the walk is done.
+    windows: VecDeque<Window>,
 }
 
 impl<T: LiveRow> Walk<T> {
+    /// A walk over all of time.
     fn new(page: u32) -> Self {
+        Self::over(page, windows(None, None, None))
+    }
+
+    /// A walk over `windows`, oldest first, none overlapping another.
+    fn over(page: u32, windows: Vec<Window>) -> Self {
         let page = page.max(1);
-        Self { rows: VecDeque::new(), held: Vec::new(), open: None, seen: HashSet::new(), page, base: page, done: false }
+        Self {
+            rows: VecDeque::new(),
+            held: Vec::new(),
+            open: None,
+            seen: HashSet::new(),
+            page,
+            base: page,
+            windows: windows.into(),
+        }
     }
 
     fn wants_page(&self) -> bool {
-        self.rows.is_empty() && !self.done
+        self.rows.is_empty() && !self.windows.is_empty()
     }
 
     /// Where the next page starts: just before the second being read, so
@@ -351,7 +416,15 @@ impl<T: LiveRow> Walk<T> {
         Some(second - chrono::Duration::microseconds(1))
     }
 
-    /// A page as read. A short one is the end.
+    /// The stretch the next page reads: from [`Walk::after`], or from the
+    /// window's own start, to its end.
+    fn window(&self) -> Window {
+        let window = self.windows.front().copied();
+        // `None` is less than any instant: the later of the two.
+        Window { from: self.after().max(window.and_then(|w| w.from)), until: window.and_then(|w| w.until) }
+    }
+
+    /// A page as read. A short one is the end of its window.
     fn take(&mut self, rows: Vec<T>) {
         let full = rows.len() >= self.page as usize;
         let (mut fresh, mut opened) = (false, false);
@@ -381,8 +454,10 @@ impl<T: LiveRow> Walk<T> {
             fresh = true;
         }
         if !full {
-            self.done = true;
+            self.windows.pop_front();
             self.release();
+            self.open = None;
+            self.seen.clear();
         }
         if opened {
             self.page = self.base;
@@ -432,12 +507,15 @@ enum Actions {
 /// the agent's own structured copy of output the message already carries,
 /// stays in the engine. A `whole` read takes every field: the `jsonl`
 /// export writes each row as it is stored (#524).
-fn walk_query(table: &str, scope: &str, cursor: bool, keyword: Option<&str>, whole: bool) -> String {
+fn walk_query(table: &str, scope: &str, window: Window, keyword: Option<&str>, whole: bool) -> String {
     let mut wheres = vec![scope.to_string(), "valid_from <= $until".to_string()];
     // From the second the last page stopped in, read whole: the walk
     // skips what it has read (#485).
-    if cursor {
-        wheres.push("valid_from >= $at".to_string());
+    if window.from.is_some() {
+        wheres.push("valid_from >= $from".to_string());
+    }
+    if window.until.is_some() {
+        wheres.push("valid_from < $end".to_string());
     }
     if let Some(k) = keyword {
         wheres.push(k.to_string());
@@ -455,7 +533,7 @@ async fn message_page(
     kernel: &Kernel,
     session: &RecordId,
     keyword: Option<&str>,
-    after: Option<DateTime<Utc>>,
+    window: Window,
     until: DateTime<Utc>,
     page: u32,
     whole: bool,
@@ -463,7 +541,7 @@ async fn message_page(
     let sql = walk_query(
         "message",
         "session = $sess",
-        after.is_some(),
+        window,
         keyword.map(|_| crate::activity::MSG_MATCH),
         whole,
     );
@@ -477,8 +555,11 @@ async fn message_page(
                 .bind(("sess", session))
                 .bind(("until", until))
                 .bind(("page", page));
-            if let Some(at) = after {
-                q = q.bind(("at", at));
+            if let Some(from) = window.from {
+                q = q.bind(("from", from));
+            }
+            if let Some(end) = window.until {
+                q = q.bind(("end", end));
             }
             if let Some(k) = keyword {
                 q = q.bind(("q", k));
@@ -502,7 +583,7 @@ async fn action_page(
     scope: Option<&(RecordId, String)>,
     which: Actions,
     keyword: Option<&str>,
-    after: Option<DateTime<Utc>>,
+    window: Window,
     until: DateTime<Utc>,
     page: u32,
 ) -> Result<Vec<TelemetryRecord>> {
@@ -515,7 +596,7 @@ async fn action_page(
         Actions::Lines => format!("{arms} AND {WHOLE_LINE}"),
         Actions::Others => format!("{arms} AND !{WHOLE_LINE}"),
     };
-    let sql = walk_query("telemetry_stream", &scope_clause, after.is_some(), keyword.map(|_| act_match.as_str()), false);
+    let sql = walk_query("telemetry_stream", &scope_clause, window, keyword.map(|_| act_match.as_str()), false);
     crate::answered("export actions", || {
         let (sql, session, scope) = (sql.clone(), session.clone(), scope.cloned());
         let keyword = keyword.map(str::to_lowercase);
@@ -529,8 +610,11 @@ async fn action_page(
             if let Some((agent, src)) = scope {
                 q = q.bind(("agent", agent)).bind(("src", src));
             }
-            if let Some(at) = after {
-                q = q.bind(("at", at));
+            if let Some(from) = window.from {
+                q = q.bind(("from", from));
+            }
+            if let Some(end) = window.until {
+                q = q.bind(("end", end));
             }
             if let Some(k) = keyword {
                 q = q.bind(("q", k));
@@ -2853,9 +2937,9 @@ mod tests {
 
     #[test]
     fn a_jsonl_export_reads_every_field_and_the_others_the_feeds() {
-        let whole = walk_query("message", "session = $sess", false, None, true);
+        let whole = walk_query("message", "session = $sess", Window { from: None, until: None }, None, true);
         assert!(whole.starts_with("SELECT * FROM message"), "{whole}");
-        let feed = walk_query("message", "session = $sess", false, None, false);
+        let feed = walk_query("message", "session = $sess", Window { from: None, until: None }, None, false);
         assert!(feed.contains("OMIT raw.toolUseResult"), "{feed}");
     }
 

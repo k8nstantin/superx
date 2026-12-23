@@ -105,6 +105,12 @@ impl Pass<'_> {
         Ok(Some(fresh))
     }
 
+    /// The last id of the newest page, when another follows it: every row
+    /// with a lower one, committed by now, has been read.
+    pub(crate) fn reached(&self) -> Option<Uuid> {
+        self.from.filter(|_| !self.done)
+    }
+
     /// Every row captured before this has been read, once the pass is done: a
     /// row stamped before the read began may commit after it (#183).
     pub(crate) fn settled(&self) -> DateTime<Utc> {

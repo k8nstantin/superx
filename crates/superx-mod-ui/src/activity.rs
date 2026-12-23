@@ -411,7 +411,7 @@ enum Raw<'a> {
 /// return 2×limit. This function is the SOLE ordering authority: the
 /// input slices may arrive in any order. Rows of one instant order by
 /// id, the order the page cursor walks (#273).
-fn merge_newest(
+pub(crate) fn merge_newest(
     messages: &[MessageRecord],
     actions: &[TelemetryRecord],
     limit: u32,
@@ -460,7 +460,7 @@ pub(crate) const MSG_MATCH: &str = "string::contains(string::lowercase(content),
 /// vocabulary the adapters and modules actually emit (the same kind of
 /// captured-shape knowledge as `stats::WRITE_TOOLS`). Each is read as
 /// the string it already is: no `<string>` cast, which §14 forbids.
-const SEARCHED_PAYLOAD_FIELDS: &[&str] = &[
+pub(crate) const SEARCHED_PAYLOAD_FIELDS: &[&str] = &[
     "tool", "name", "file", "line", "session", "error", "source", "kind", "url", "detail",
     "snippet", "adapter", "reason", "status",
 ];
