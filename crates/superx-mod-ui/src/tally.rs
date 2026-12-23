@@ -24,21 +24,14 @@
 //! hold no prompt, and then the tally names the newest that does. Times are
 //! compared in full here, where the substrate's datetime index orders within
 //! one second wrongly (#486).
-//!
-//! A row's id is minted before it is written, so a row can commit after a
-//! newer one was read. It commits within the late-commit window
-//! ([`crate::activity::LATE_COMMIT_SECS`]) of its stamp, as the live feed
-//! takes it (#183), so each read starts again at the newest id stamped
-//! before that window of when the read before it began, and skips the ids it
-//! holds after it. When capture is quiet, that is the newest row alone: the
-//! read costs one row, not the window again at every poll.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, TimeDelta, Utc};
-use superx_kernel::types::{Object, RecordId, RecordIdKey, Uuid, Value};
+use chrono::{DateTime, Utc};
+use superx_kernel::types::{Object, RecordId};
 use superx_kernel::{Kernel, Result};
 
+use crate::newrows::{record_key, Cursor};
 use crate::reach::Reach;
 use crate::thrown::{key_of, obj, str_of, time_of};
 
@@ -67,19 +60,6 @@ pub struct Tally {
     /// Every event captured before this has been read; `None` until a read
     /// has reached the newest.
     events_to: Option<DateTime<Utc>>,
-}
-
-/// Where a table's next read starts: the ids read within the late-commit
-/// window of the last read, and the newest from before it, each with when
-/// it was captured.
-#[derive(Debug, Default)]
-struct Cursor {
-    recent: BTreeMap<Uuid, DateTime<Utc>>,
-    /// The rows read whose id is no UUID. The kernel mints a UUIDv7 for
-    /// every row, so these are rows something else wrote: they have no
-    /// place in the order of ids, and are met only while no UUID is held,
-    /// when a read starts at the table's first row.
-    other: HashSet<String>,
 }
 
 #[derive(Debug, Default)]
@@ -144,20 +124,22 @@ impl Tally {
             key = crate::stats::REPLY_KEY_SQL,
         );
         let (figures, history) = (&mut self.figures, &mut self.history);
-        read(kernel, "message", &fields, &mut self.messages, |o| {
-            figures.message(o);
-            history.message(o);
-        })
-        .await?;
-        let began = Utc::now();
-        read(kernel, "telemetry_stream", EVENT_FIELDS, &mut self.events, |o| {
-            let key = (record_key(o.get("agent")), record_key(o.get("subject")), str_of(o, "src").map(str::to_string));
-            figures.emitted.entry(key).or_default().add(time_of(o, "valid_from"));
-            history.event(o);
-        })
-        .await?;
-        // A row stamped before the read may commit after it (#183).
-        self.events_to = Some(began - TimeDelta::seconds(crate::activity::LATE_COMMIT_SECS));
+        let mut pass = self.messages.pass("sessions tally", "message", &fields, PAGE);
+        while let Some(rows) = pass.page(kernel).await? {
+            for o in &rows {
+                figures.message(o);
+                history.message(o);
+            }
+        }
+        let mut pass = self.events.pass("sessions tally", "telemetry_stream", EVENT_FIELDS, PAGE);
+        while let Some(rows) = pass.page(kernel).await? {
+            for o in &rows {
+                let key = (record_key(o.get("agent")), record_key(o.get("subject")), str_of(o, "src").map(str::to_string));
+                figures.emitted.entry(key).or_default().add(time_of(o, "valid_from"));
+                history.event(o);
+            }
+        }
+        self.events_to = Some(pass.settled());
         self.whole = true;
         Ok(())
     }
@@ -285,108 +267,7 @@ impl Figures {
     }
 }
 
-impl Cursor {
-    /// Keep what the next read needs. A row this read did not find commits
-    /// later, so it is stamped no earlier than the late-commit window before
-    /// the read `began`: the next read starts at the newest id stamped
-    /// before then, which a row read inside the window alone could pass
-    /// over, and skips the ids held after it.
-    fn prune(&mut self, began: DateTime<Utc>) {
-        let edge = began - TimeDelta::seconds(crate::activity::LATE_COMMIT_SECS);
-        let start = self.recent.iter().filter(|(_, at)| **at < edge).max_by_key(|(_, at)| **at).map(|(id, _)| *id);
-        self.recent.retain(|id, at| *at >= edge || Some(*id) == start);
-    }
-}
-
-/// Every row of `table` from where `cursor` says, a page at a time in id
-/// order, each one not read before given to `take`.
-async fn read<F: FnMut(&Object)>(kernel: &Kernel, table: &str, fields: &str, cursor: &mut Cursor, mut take: F) -> Result<()> {
-    // The first page starts at the oldest id held, again; the rest after
-    // the page before.
-    let began = Utc::now();
-    let mut from = cursor.recent.keys().next().copied();
-    let mut again = true;
-    loop {
-        let rows = page(kernel, table, fields, from, again).await?;
-        again = false;
-        for o in rows.iter().filter_map(obj) {
-            let Some(id) = uuid_of(o.get("id")) else {
-                if record_key(o.get("id")).is_some_and(|id| cursor.other.insert(id)) {
-                    take(o);
-                }
-                continue;
-            };
-            if cursor.recent.contains_key(&id) {
-                continue;
-            }
-            take(o);
-            cursor.recent.insert(id, time_of(o, "valid_from").unwrap_or_else(Utc::now));
-        }
-        cursor.prune(began);
-        // A page that ends on an id that is no UUID cannot say where the
-        // next starts: the read stops there rather than read it again.
-        let last = rows.last().and_then(obj).and_then(|o| uuid_of(o.get("id")));
-        match last {
-            Some(last) if i64::try_from(rows.len()).unwrap_or(i64::MAX) >= PAGE => from = Some(last),
-            _ => return Ok(()),
-        }
-    }
-}
-
-/// Up to [`PAGE`] rows of `table` from `from` (`again`: that id too), in id
-/// order; with no `from`, from the table's first row, whatever its id is.
-async fn page(kernel: &Kernel, table: &str, fields: &str, from: Option<Uuid>, again: bool) -> Result<Vec<Value>> {
-    let rows = match (from, again) {
-        (None, _) => table.to_string(),
-        (Some(_), true) => format!("type::record('{table}', $from..)"),
-        (Some(_), false) => format!("type::record('{table}', $from>..)"),
-    };
-    let sql = format!("SELECT {fields} FROM {rows} LIMIT $limit");
-    let from = from.unwrap_or_else(Uuid::nil);
-    crate::answered("sessions tally", || async {
-        Ok(kernel.db().query(sql.as_str()).bind(("from", from)).bind(("limit", PAGE)).await?.take(0)?)
-    })
-    .await
-}
-
 /// Not a marker the runtime writes for itself, `<synthetic>`, nor empty.
 fn real(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('<')
-}
-
-fn uuid_of(v: Option<&Value>) -> Option<Uuid> {
-    match v {
-        Some(Value::RecordId(RecordId { key: RecordIdKey::Uuid(u), .. })) => Some(*u),
-        _ => None,
-    }
-}
-
-fn record_key(v: Option<&Value>) -> Option<String> {
-    match v {
-        Some(Value::RecordId(id)) => Some(superx_ops::record_uuid(id)),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The next read starts at the newest id from before the late-commit
-    /// window and holds the ones inside it; once capture is quiet past the
-    /// window, it holds the newest alone (#576 review).
-    #[test]
-    fn a_cursor_holds_the_window_and_the_newest_row_before_it() {
-        let began = Utc::now();
-        let ago = |secs| began - TimeDelta::seconds(secs);
-        let mut ids = [Uuid::new_v7(), Uuid::new_v7(), Uuid::new_v7(), Uuid::new_v7()];
-        ids.sort();
-        let [oldest, before, inside, newest] = ids;
-        let recent = BTreeMap::from([(oldest, ago(90)), (before, ago(30)), (inside, ago(5)), (newest, ago(1))]);
-        let mut cursor = Cursor { recent, ..Cursor::default() };
-        cursor.prune(began);
-        assert_eq!(cursor.recent.keys().copied().collect::<Vec<_>>(), [before, inside, newest]);
-        cursor.prune(began + TimeDelta::seconds(60));
-        assert_eq!(cursor.recent.keys().copied().collect::<Vec<_>>(), [newest], "quiet: the newest alone");
-    }
 }

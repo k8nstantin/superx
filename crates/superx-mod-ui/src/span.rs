@@ -19,11 +19,11 @@ use superx_kernel::Result;
 
 /// How far a row's id may lie from its `valid_from`: the id carries whole
 /// milliseconds and is minted first, a few instructions before.
-const SLACK_SECS: i64 = 2; // skill-allow: §9-const — read-path bound, not a policy tunable
+pub(crate) const SLACK_SECS: i64 = 2; // skill-allow: §9-const — read-path bound, not a policy tunable
 
 /// How far back the newest rows are looked for, each stretch wider than the
 /// one before; then all of the table.
-const BACK_SECS: [i64; 3] = [3600, 86_400, 30 * 86_400]; // skill-allow: §9-const — read-path bound, not a policy tunable
+pub(crate) const BACK_SECS: [i64; 3] = [3600, 86_400, 30 * 86_400]; // skill-allow: §9-const — read-path bound, not a policy tunable
 
 /// The rows of `message` captured after one instant and up to another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -49,6 +49,9 @@ struct AppState {
     /// while the newest failed, the list says so, and why, rather than show
     /// figures that stopped moving.
     tally_read: std::sync::Arc<std::sync::Mutex<TallyRead>>,
+    /// Where each word can be, for the keyword search, kept by its own task
+    /// over the tally's socket (#606).
+    words: std::sync::Arc<crate::words::Words>,
     events: broadcast::Sender<String>,
     answers: Answers,
     /// What the completeness check has counted of each watched transcript,
@@ -115,7 +118,7 @@ pub struct Sockets {
     pub live: Kernel,
     /// The live events' poller.
     pub events: Kernel,
-    /// The sessions tally's keeper.
+    /// The sessions tally's keeper, then the search words' (#606).
     pub tally: Kernel,
 }
 
@@ -342,6 +345,7 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
         live: live.clone(),
         tally: std::sync::Arc::default(),
         tally_read: std::sync::Arc::default(),
+        words: std::sync::Arc::default(),
         events: events.clone(),
         answers: Answers::default(),
         capture_watch: std::sync::Arc::default(),
@@ -352,7 +356,7 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
     let budget = (secs > 0).then(|| Duration::from_secs(secs));
     // Each substrate query gets a quarter of it, and one retry (#415 QA).
     crate::set_query_timeout(budget);
-    let (tally, tally_read) = (state.tally.clone(), state.tally_read.clone());
+    let (tally, tally_read, words) = (state.tally.clone(), state.tally_read.clone(), state.words.clone());
     let app = Router::new()
         .route("/api/status", get(api_status))
         .route("/api/capture", get(api_capture))
@@ -384,8 +388,9 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
     // `modules disable`/`restart`, axum closes the listener and the
     // port is free for the next start.
     let stop = page.module_token(MODULE_NAME);
-    let (poller_stop, keeper_stop) = (stop.clone(), stop.clone());
-    tokio::spawn(async move {
+    let (poller_stop, keeper_stop, words_stop) = (stop.clone(), stop.clone(), stop.clone());
+    let mut parts = crate::parts::Parts::default();
+    parts.run("the server", async move {
         let served = axum::serve(listener, app)
             .with_graceful_shutdown(stop.cancelled())
             .await;
@@ -395,9 +400,19 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
             tracing::info!(target: "ui", "ui server closed");
         }
     });
-    tokio::spawn(sse_poller(poller, events, poller_stop));
+    parts.run("the live events' poller", sse_poller(poller, events, poller_stop));
+    // Begun when the tally's own first read is done, over its socket.
+    let read = tally_read.clone();
+    let ready = move || read.lock().is_ok_and(|went| matches!(*went, TallyRead::Read));
+    let words_kernel = keeper.clone();
+    parts.run("the search words' keeper", async move {
+        let pace = crate::keeper::Pace::every_poll(crate::resolved_search_pause(&words_kernel).await);
+        crate::keeper::keep(words_kernel, words, pace, ready, words_stop).await;
+    });
     // Started with every query bounded: its first read is all of history.
-    tokio::spawn(tally_keeper(keeper, tally, tally_read, keeper_stop));
+    parts.run("the sessions tally's keeper", tally_keeper(keeper, tally, tally_read, keeper_stop));
+    // It waits for the parts, and ends when they do: on the module's stop.
+    tokio::spawn(parts.watched());
     Ok(())
 }
 
@@ -888,12 +903,18 @@ async fn api_session_export(
         Err(e) => return err_response(&e).into_response(),
     };
     let media_type = options.format.media_type();
-    let file = crate::export::session_export(
+    let until = chrono::Utc::now();
+    let known = match crate::export::Known::from_tally(&state.kernel, &state.tally, &session).await {
+        Ok(known) => known,
+        Err(e) => return err_response(&e.to_string()).into_response(),
+    };
+    let file = crate::export::known_session_export(
         state.kernel.clone(),
         session,
         options,
-        chrono::Utc::now(),
+        until,
         crate::export::Pages::default(),
+        known,
     );
     (
         [
@@ -1103,7 +1124,11 @@ async fn api_activity(
         Ok(b) => b,
         Err(e) => return Response::err(e),
     };
-    match crate::activity::global_activity(kernel, limit, before, keyword(q.q.as_ref())).await {
+    let read = match keyword(q.q.as_ref()) {
+        Some(word) => crate::search::searched_activity(kernel, &state.words, limit, before, word).await,
+        None => crate::activity::global_activity(kernel, limit, before, None).await,
+    };
+    match read {
         Ok(events) => Response::ok(events),
         Err(e) => Response::err(e.to_string()),
     }
@@ -1464,6 +1489,7 @@ mod tests {
             live: kernel.clone(),
             tally: std::sync::Arc::default(),
             tally_read: std::sync::Arc::default(),
+            words: std::sync::Arc::default(),
             events: broadcast::channel(1).0,
             answers: Answers::default(),
             capture_watch: std::sync::Arc::default(),

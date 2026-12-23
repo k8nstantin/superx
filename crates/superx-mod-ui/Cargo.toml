@@ -28,6 +28,6 @@ chrono-tz = "0.10"
 
 [dev-dependencies]
 surrealdb.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 # `ServiceExt::oneshot` drives the router in tests, as axum documents.
 tower = { version = "0.5", features = ["util"] }
