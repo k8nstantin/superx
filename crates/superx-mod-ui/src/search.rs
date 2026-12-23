@@ -432,6 +432,7 @@ mod tests {
             assert_eq!(reads.calls(), [Read::Page, Read::Page, Read::LongTexts], "{broken:?}");
             words.read_on(&reads, Duration::ZERO).await.expect("nothing new");
             assert_eq!(reads.calls(), [Read::Page, Read::Page], "{broken:?}: idle");
+            assert_eq!(words.events.may_hold("zebra").map(|(runs, _)| runs), Some(Vec::new()), "{broken:?}: no run waits");
             assert_eq!(found(&reads, &words, "needle").await.expect("found").len(), 2, "{broken:?}");
         }
     }

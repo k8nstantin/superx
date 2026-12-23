@@ -19,7 +19,7 @@ use crate::grams::{Noted, Pieces, Runs, Stretch};
 use crate::newrows::{record_key, uuid_of, Cursor};
 use crate::reads::{answered, Read, Reads};
 use crate::span::Span;
-use crate::thrown::{obj, str_of};
+use crate::thrown::obj;
 
 /// Rows whose text is read at once. With [`SHORT_CHARS`] it keeps a page
 /// under 32 MiB, whatever the rows hold: an answer past 64 MiB drops the
@@ -214,7 +214,7 @@ impl Noter {
             let prepare = move || {
                 let noted = |o: &Object| {
                     let run = uuid_of(o.get("id")).and_then(|id| runs.get(&id).copied())?;
-                    Some((run, Pieces::of(str_of(o, "text")?)))
+                    Some((run, Pieces::of(text_of(o)?)))
                 };
                 rows.iter().filter_map(obj).filter_map(noted).collect::<Vec<_>>()
             };
@@ -237,6 +237,15 @@ struct Row {
     chars: i64,
 }
 
+/// A row's text as it came, an empty one too: a message that only calls a
+/// tool has none, and nothing more is to come for it.
+fn text_of(o: &Object) -> Option<&str> {
+    match o.get("text") {
+        Some(Value::String(text)) => Some(text),
+        _ => None,
+    }
+}
+
 /// A page's rows, each text taken apart.
 fn pieces_of(rows: Vec<Object>) -> Vec<Row> {
     rows.iter()
@@ -250,7 +259,7 @@ fn pieces_of(rows: Vec<Object>) -> Vec<Row> {
                 _ => i64::MAX,
             };
             let odd = if id.is_none() { record_key(o.get("id")) } else { None };
-            Row { id, odd, pieces: str_of(o, "text").map(Pieces::of), chars }
+            Row { id, odd, pieces: text_of(o).map(Pieces::of), chars }
         })
         .collect()
 }
@@ -299,6 +308,25 @@ mod tests {
         assert!(cut.is_err());
         assert!(words.messages.may_hold("needle").is_none(), "the whole table");
         assert!(words.events.may_hold("needle").is_some(), "the other table's stand");
+    }
+
+    /// An empty text is a text: its row waits for nothing, and its run is
+    /// not read for a word it lacks. A text left out of its page is waited
+    /// for.
+    #[test]
+    fn a_row_with_an_empty_text_waits_for_nothing() {
+        let row = |text: Option<&str>| {
+            let mut o = Object::new();
+            o.insert("id".to_string(), Value::RecordId(RecordId::new("message", Uuid::new_v7())));
+            o.insert("chars".to_string(), Value::Number(0.into()));
+            o.insert("text".to_string(), text.map_or(Value::None, |t| Value::String(t.to_string())));
+            o
+        };
+        let mut held = Held::default();
+        assert!(held.note(pieces_of(vec![row(Some("")), row(Some("hay"))]), Uuid::nil()).long.is_empty());
+        assert_eq!(held.runs.may_hold("needle"), Some(Vec::new()));
+        assert_eq!(held.note(pieces_of(vec![row(None)]), Uuid::nil()).long.len(), 1);
+        assert_eq!(held.runs.may_hold("needle").map(|runs| runs.len()), Some(1));
     }
 
     /// The first row whose id is no UUID is named, once.
