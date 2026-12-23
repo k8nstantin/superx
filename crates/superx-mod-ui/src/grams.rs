@@ -12,16 +12,16 @@
 
 use superx_kernel::types::Uuid;
 
-/// The bits of one run: a piece's place among them is its hash.
-const BITS: usize = 1 << 16; // skill-allow: §9-const — the size the hash below yields
+/// The bits of one run: a piece's place among them is its hash, 16 bits.
+const BITS: usize = u16::MAX as usize + 1;
 
 /// A run is closed once this many of its bits are set, four in ten: a word
 /// of six bytes then passes by chance one time in forty, one of ten bytes
 /// one in fifteen hundred.
-const FULL_BITS: u32 = 26_000; // skill-allow: §9-const — read-path bound, not a policy tunable
+const FULL_BITS: usize = BITS / 10 * 4;
 
 /// And at this many rows, so that reading one stays one small read.
-const RUN_ROWS: u32 = 1_000; // skill-allow: §9-const — read-path bound, not a policy tunable
+pub(crate) const RUN_ROWS: u32 = 1_000; // skill-allow: §9-const — read-path bound, not a policy tunable
 
 /// Rows whose ids lie from `first` to `last`, both held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,35 +47,62 @@ pub(crate) struct Noted(usize);
 #[derive(Debug)]
 struct Run {
     span: Stretch,
-    bits: Box<[u64]>,
-    set: u32,
+    bits: Pieces,
+    set: usize,
     /// Its rows whose text has not been noted yet: until then it may hold
     /// any word.
     awaited: u32,
 }
 
-impl Run {
-    fn new(id: Uuid) -> Self {
-        Self {
-            span: Stretch { first: id, last: id, rows: 0 },
-            bits: vec![0; BITS / 64].into_boxed_slice(),
-            set: 0,
-            awaited: 0,
-        }
+/// The pieces of a text, or of all the texts of a run: a bit for each.
+#[derive(Debug)]
+pub(crate) struct Pieces(Box<[u64]>);
+
+impl Pieces {
+    fn none() -> Self {
+        Self(vec![0; BITS / 64].into_boxed_slice())
     }
 
-    fn note(&mut self, text: &str) {
+    /// Those of `text`, in the case a word is looked for in. It reads the
+    /// text byte by byte: not for an async thread.
+    pub(crate) fn of(text: &str) -> Self {
+        let mut pieces = Self::none();
         for bit in places(text) {
-            if let Some(word) = self.bits.get_mut(bit / 64) {
-                let mask = 1 << (bit % 64);
-                self.set += u32::from(*word & mask == 0);
-                *word |= mask;
+            if let Some(word) = pieces.0.get_mut(bit / 64) {
+                *word |= 1 << (bit % 64);
             }
         }
+        pieces
+    }
+
+    /// Those of `other` too; how many there are then.
+    fn add(&mut self, other: &Self) -> usize {
+        self.0
+            .iter_mut()
+            .zip(&other.0)
+            .map(|(word, more)| {
+                *word |= more;
+                word.count_ones() as usize
+            })
+            .sum()
+    }
+
+    fn holds(&self, places: &[usize]) -> bool {
+        places.iter().all(|bit| self.0.get(bit / 64).is_none_or(|word| word & (1 << (bit % 64)) != 0))
+    }
+}
+
+impl Run {
+    fn new(id: Uuid) -> Self {
+        Self { span: Stretch { first: id, last: id, rows: 0 }, bits: Pieces::none(), set: 0, awaited: 0 }
+    }
+
+    fn note(&mut self, pieces: &Pieces) {
+        self.set = self.bits.add(pieces);
     }
 
     fn may_hold(&self, places: &[usize]) -> bool {
-        self.awaited > 0 || places.iter().all(|bit| self.bits.get(bit / 64).is_none_or(|w| w & (1 << (bit % 64)) != 0))
+        self.awaited > 0 || self.bits.holds(places)
     }
 }
 
@@ -98,9 +125,9 @@ fn places(text: &str) -> impl Iterator<Item = usize> + '_ {
 }
 
 impl Runs {
-    /// Note the row `id`: its text, or `None` for one that comes later by
-    /// [`Runs::follow`].
-    pub(crate) fn note(&mut self, id: Uuid, text: Option<&str>) -> Noted {
+    /// Note the row `id`: the pieces of its text, or `None` for one that
+    /// comes later by [`Runs::follow`].
+    pub(crate) fn note(&mut self, id: Uuid, pieces: Option<&Pieces>) -> Noted {
         // A row can commit after one with a later id (#183). One before the
         // run's first starts a run: it never stretches this one over rows
         // that lie in others.
@@ -111,8 +138,8 @@ impl Runs {
         if let Some(run) = self.runs.last_mut() {
             run.span.last = run.span.last.max(id);
             run.span.rows += 1;
-            match text {
-                Some(text) => run.note(text),
+            match pieces {
+                Some(pieces) => run.note(pieces),
                 None => run.awaited += 1,
             }
         }
@@ -120,16 +147,17 @@ impl Runs {
     }
 
     /// The text of a row noted without it.
-    pub(crate) fn follow(&mut self, noted: Noted, text: &str) {
+    pub(crate) fn follow(&mut self, noted: Noted, pieces: &Pieces) {
         if let Some(run) = self.runs.get_mut(noted.0) {
-            run.note(text);
+            run.note(pieces);
             run.awaited = run.awaited.saturating_sub(1);
         }
     }
 
-    /// Something was met that these runs cannot account for.
-    pub(crate) fn doubt(&mut self) {
-        self.unsure = true;
+    /// Something was met that these runs cannot account for: from now on a
+    /// search reads the whole table. Whether that is new.
+    pub(crate) fn doubt(&mut self) -> bool {
+        !std::mem::replace(&mut self.unsure, true)
     }
 
     /// The runs that may hold `word`, by their last id, newest first; `None`
@@ -166,7 +194,7 @@ mod tests {
         let mut runs = Runs::default();
         let text = |n: u128| format!("row {n} says {} and ends", n * 7919 % 10_007);
         for n in 0..5_000 {
-            runs.note(id(n), Some(&text(n)));
+            runs.note(id(n), Some(&Pieces::of(&text(n))));
         }
         for n in [0, 999, 1_000, 2_500, 4_999] {
             let row = text(n);
@@ -178,7 +206,7 @@ mod tests {
         for nowhere in ["zebra-kumquat", "zk", "q"] {
             assert_eq!(runs.may_hold(nowhere).expect("sure"), [], "{nowhere}");
         }
-        runs.note(id(5_000), Some(&"naïve ΣΊΣΥΦΟΣ 漢字".to_lowercase()));
+        runs.note(id(5_000), Some(&Pieces::of(&"naïve ΣΊΣΥΦΟΣ 漢字".to_lowercase())));
         assert_eq!(runs.may_hold("漢字").expect("sure").len(), 1);
         assert_eq!(runs.may_hold("ïve").expect("sure").len(), 1);
     }
@@ -189,25 +217,26 @@ mod tests {
     fn a_run_that_waits_for_a_text_may_hold_any_word() {
         let mut runs = Runs::default();
         for n in 0..1_500 {
-            runs.note(id(n), Some("hay"));
+            runs.note(id(n), Some(&Pieces::of("hay")));
         }
         let all = runs.may_hold("hay").expect("sure");
         assert_eq!(all.iter().map(|s| (s.first, s.last, s.rows)).collect::<Vec<_>>(), [(id(1_000), id(1_499), 500), (id(0), id(999), 1_000)]);
         let noted = runs.note(id(1_500), None);
         assert_eq!(runs.may_hold("needle").expect("sure").len(), 1);
-        runs.follow(noted, "a needle");
+        runs.follow(noted, &Pieces::of("a needle"));
         assert_eq!(runs.may_hold("needle").expect("sure").len(), 1);
         assert_eq!(runs.may_hold("thread").expect("sure").len(), 0);
         // A row with a lot of its own closes the run.
         let rich: String = (0..60_000_u32).map(|n| char::from_u32(0x4E00 + n % 20_000).expect("a letter")).collect();
-        runs.note(id(1_501), Some(&rich));
-        runs.note(id(1_502), Some("next"));
+        runs.note(id(1_501), Some(&Pieces::of(&rich)));
+        runs.note(id(1_502), Some(&Pieces::of("next")));
         assert_eq!(runs.may_hold("next").expect("sure")[0].first, id(1_502));
         // A row far older than the rest is a run of its own.
-        runs.note(id(5), Some("late"));
+        runs.note(id(5), Some(&Pieces::of("late")));
         let late = runs.may_hold("late").expect("sure");
         assert_eq!(late.iter().map(|s| (s.first, s.last)).collect::<Vec<_>>(), [(id(5), id(5))]);
-        runs.doubt();
+        assert!(runs.doubt());
+        assert!(!runs.doubt(), "said once");
         assert_eq!(runs.may_hold("hay"), None, "a row no run can hold: the whole table");
     }
 }

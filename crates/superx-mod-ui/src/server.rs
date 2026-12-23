@@ -51,7 +51,7 @@ struct AppState {
     tally_read: std::sync::Arc<std::sync::Mutex<TallyRead>>,
     /// Where each word can be, for the keyword search, kept by its own task
     /// over the tally's socket (#606).
-    words: std::sync::Arc<crate::search::Words>,
+    words: std::sync::Arc<crate::words::Words>,
     events: broadcast::Sender<String>,
     answers: Answers,
     /// What the completeness check has counted of each watched transcript,
@@ -389,7 +389,8 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
     // port is free for the next start.
     let stop = page.module_token(MODULE_NAME);
     let (poller_stop, keeper_stop, words_stop) = (stop.clone(), stop.clone(), stop.clone());
-    tokio::spawn(async move {
+    let mut parts = crate::parts::Parts::default();
+    parts.run("the server", async move {
         let served = axum::serve(listener, app)
             .with_graceful_shutdown(stop.cancelled())
             .await;
@@ -399,10 +400,19 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
             tracing::info!(target: "ui", "ui server closed");
         }
     });
-    tokio::spawn(sse_poller(poller, events, poller_stop));
+    parts.run("the live events' poller", sse_poller(poller, events, poller_stop));
+    // Begun when the tally's own first read is done, over its socket.
+    let read = tally_read.clone();
+    let ready = move || read.lock().is_ok_and(|went| matches!(*went, TallyRead::Read));
+    let words_kernel = keeper.clone();
+    parts.run("the search words' keeper", async move {
+        let pace = crate::keeper::Pace::every_poll(crate::resolved_search_pause(&words_kernel).await);
+        crate::keeper::keep(words_kernel, words, pace, ready, words_stop).await;
+    });
     // Started with every query bounded: its first read is all of history.
-    tokio::spawn(words_keeper(keeper.clone(), words, tally_read.clone(), words_stop));
-    tokio::spawn(tally_keeper(keeper, tally, tally_read, keeper_stop));
+    parts.run("the sessions tally's keeper", tally_keeper(keeper, tally, tally_read, keeper_stop));
+    // It waits for the parts, and ends when they do: on the module's stop.
+    tokio::spawn(parts.watched());
     Ok(())
 }
 
@@ -432,57 +442,6 @@ async fn tally_keeper(
         }
         let poll = superx_ops::live_poll_secs(&kernel).await;
         tokio::time::sleep(Duration::from_secs(poll)).await;
-    }
-}
-
-/// How often new rows are noted for the search. A row not noted yet is read
-/// by every search, so this moves its cost, never what it finds.
-const WORDS_POLL_SECS: u64 = 5; // skill-allow: §9-const — read-path bound, not a policy tunable
-
-/// The longest wait after noting has failed again and again.
-const WORDS_POLL_MOST_SECS: u64 = 300; // skill-allow: §9-const — read-path bound, not a policy tunable
-
-/// How long until new rows are noted again, after `failures` in a row.
-fn words_wait(failures: u32) -> Duration {
-    Duration::from_secs(WORDS_POLL_SECS.saturating_mul(2_u64.saturating_pow(failures)).min(WORDS_POLL_MOST_SECS))
-}
-
-/// The search words, kept (#606): everything captured noted once, begun when
-/// the tally's own first read is done so that the pages answered from it do
-/// not wait, then the newest rows, until the module stops (M0).
-async fn words_keeper(
-    kernel: Kernel,
-    words: std::sync::Arc<crate::search::Words>,
-    tally_read: std::sync::Arc<std::sync::Mutex<TallyRead>>,
-    stop: superx_kernel::supervise::CancelToken,
-) {
-    let keep = async {
-        let mut failures = 0;
-        let mut noted = false;
-        // bounded-by: the module's stop, below; every turn waits.
-        loop {
-            tokio::time::sleep(words_wait(failures)).await;
-            if !tally_read.lock().is_ok_and(|went| matches!(*went, TallyRead::Read)) {
-                continue;
-            }
-            let started = std::time::Instant::now();
-            match words.refresh(&kernel).await {
-                Ok(()) if noted => failures = 0,
-                Ok(()) => {
-                    (noted, failures) = (true, 0);
-                    let size = words.size();
-                    tracing::info!(target: "ui", runs = size.runs, bytes = size.bytes, elapsed = ?started.elapsed(), "search words noted");
-                }
-                Err(e) => {
-                    failures += 1;
-                    tracing::warn!(target: "ui", error = %e, retry_in = ?words_wait(failures), "the search words could not be read on; a search reads the rows they lack");
-                }
-            }
-        }
-    };
-    tokio::select! {
-        () = stop.cancelled() => tracing::info!(target: "ui", "search words stopped"),
-        () = keep => {}
     }
 }
 
@@ -1551,14 +1510,6 @@ mod tests {
         state.tally.lock().await.refresh(&kernel).await.expect("read");
         *state.tally_read.lock().expect("state") = TallyRead::Read;
         assert_eq!(list().await, (StatusCode::OK, "[]".to_string()));
-    }
-
-    /// Noting that keeps failing is tried ever more rarely, up to a limit;
-    /// the first success brings it back.
-    #[test]
-    fn noting_the_words_backs_off() {
-        let waits: Vec<u64> = [0, 1, 2, 5, 6, 40].map(|failures| words_wait(failures).as_secs()).to_vec();
-        assert_eq!(waits, [5, 10, 20, 160, 300, 300]);
     }
 
     async fn get(path: &str) -> axum::response::Response {

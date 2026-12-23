@@ -26,12 +26,15 @@ pub mod completeness;
 pub mod export;
 pub mod api;
 mod grams;
+mod keeper;
 pub mod history;
 pub mod insights;
 pub mod landed;
 pub mod models;
 mod newrows;
 mod parsed;
+mod parts;
+mod reads;
 pub mod search;
 mod server;
 pub mod reach;
@@ -40,6 +43,7 @@ pub mod stats;
 pub mod tally;
 pub mod tasks;
 pub mod thrown;
+pub mod words;
 
 pub const MODULE_NAME: &str = "ui";
 
@@ -142,6 +146,38 @@ pub const READ_TIMEOUT_SECS_PARAM: &str = "attr_ui_read_timeout_secs";
 /// Fallback when the parameter is unset.
 pub const DEFAULT_READ_TIMEOUT_SECS: u64 = 120; // skill-allow: §9-const — bootstrap fallback, param-overridable
 
+/// How long the search words rest between two pages while everything
+/// captured is noted after a start (#606): capture writes to the same
+/// database. Milliseconds, read when the module starts; `0` is no rest.
+pub const SEARCH_PAUSE_MS_PARAM: &str = "attr_ui_search_pause_ms";
+
+/// Fallback when the parameter is unset or is no whole number.
+pub const DEFAULT_SEARCH_PAUSE_MS: u64 = 50; // skill-allow: §9-const — bootstrap fallback, param-overridable
+
+/// Resolve the search words' rest. A value of the wrong shape is named in
+/// the log, and the fallback runs.
+pub(crate) async fn resolved_search_pause(kernel: &Kernel) -> std::time::Duration {
+    let set = module_parameter(kernel, SEARCH_PAUSE_MS_PARAM).await;
+    let ms = pause_ms(set.as_ref()).unwrap_or_else(|| {
+        tracing::warn!(
+            target: "ui", parameter = SEARCH_PAUSE_MS_PARAM, runs_on = DEFAULT_SEARCH_PAUSE_MS,
+            "a parameter was refused: it is no whole number of milliseconds"
+        );
+        DEFAULT_SEARCH_PAUSE_MS
+    });
+    std::time::Duration::from_millis(ms)
+}
+
+/// The rest a parameter's value asks for, the fallback when it is unset;
+/// `None` when the value is of the wrong shape.
+fn pause_ms(set: Option<&Value>) -> Option<u64> {
+    match set {
+        None => Some(DEFAULT_SEARCH_PAUSE_MS),
+        Some(Value::Number(n)) => n.to_int().and_then(|ms| u64::try_from(ms).ok()),
+        Some(_) => None,
+    }
+}
+
 /// Fallback when the parameter is unset or names no known range.
 pub const DEFAULT_RANGE: &str = "24h";
 
@@ -196,11 +232,17 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<T>>,
 {
-    let ms = QUERY_TIMEOUT_MS.load(std::sync::atomic::Ordering::Relaxed);
-    answered_within((ms > 0).then(|| std::time::Duration::from_millis(ms)), what, ask).await
+    answered_within(query_timeout(), what, ask).await
 }
 
-async fn answered_within<T, F, Fut>(limit: Option<std::time::Duration>, what: &str, ask: F) -> Result<T>
+/// How long one substrate query may go unanswered; `None` is no bound.
+pub(crate) fn query_timeout() -> Option<std::time::Duration> {
+    let ms = QUERY_TIMEOUT_MS.load(std::sync::atomic::Ordering::Relaxed);
+    (ms > 0).then(|| std::time::Duration::from_millis(ms))
+}
+
+/// [`answered`], with a limit of its own.
+pub(crate) async fn answered_within<T, F, Fut>(limit: Option<std::time::Duration>, what: &str, ask: F) -> Result<T>
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Result<T>>,
@@ -395,3 +437,20 @@ impl KernelModule for UiModule {
 
 #[distributed_slice(KERNEL_MODULES)]
 static UI_REGISTRATION: &'static (dyn KernelModule + Sync) = &UiModule;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The search words' rest is what the parameter says, the fallback when
+    /// it is unset, and a value of the wrong shape is refused.
+    #[test]
+    fn the_search_pause_is_a_whole_number_or_refused() {
+        assert_eq!(pause_ms(None), Some(DEFAULT_SEARCH_PAUSE_MS));
+        assert_eq!(pause_ms(Some(&Value::Number(0.into()))), Some(0));
+        assert_eq!(pause_ms(Some(&Value::Number(200.into()))), Some(200));
+        for wrong in [Value::Number((-1).into()), Value::String("50".to_string()), Value::Bool(true)] {
+            assert_eq!(pause_ms(Some(&wrong)), None, "{wrong:?}");
+        }
+    }
+}

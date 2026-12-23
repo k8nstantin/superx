@@ -2,257 +2,107 @@
 //! [`crate::activity::global_activity`] finds, read only where the word can
 //! be.
 //!
-//! [`Words`] notes the text of every message and every event once, by
-//! [`crate::grams`], and then only the new ones. A search reads the runs of
-//! rows that may hold its word and the rows not noted yet, newest first,
-//! until nothing left to read can be on the page. The engine matches every
-//! row with the clause it always did; the notes only spare it rows. While
-//! the first noting is under way, what it has not reached is read, so a
-//! search is right from the start and grows faster.
+//! A search reads the runs of rows that [`Words`] says may hold its word and
+//! the rows not noted yet, newest first, until nothing left to read can be
+//! on the page. The engine matches every row with the clause it always did;
+//! the notes only spare it rows. While the first noting is under way, what
+//! it has not reached is read, so a search is right from the start and grows
+//! faster.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use superx_kernel::types::{Object, RecordId, Uuid, Value};
+use superx_kernel::types::{RecordId, SurrealValue, Uuid};
 use superx_kernel::{Kernel, KernelError, MessageRecord, Result, TelemetryRecord};
 
-use crate::activity::{act_match, merge_newest, projection, Before, MSG_MATCH, SEARCHED_PAYLOAD_FIELDS};
+use crate::activity::{merge_newest, projection, Before};
 use crate::api::SseEvent;
-use crate::grams::{Noted, Runs, Stretch};
-use crate::newrows::{uuid_of, Cursor};
-use crate::span::Span;
-use crate::thrown::{obj, str_of, time_of};
-
-/// Rows whose text is read at once. With [`SHORT_CHARS`] it keeps a page
-/// under 32 MiB, whatever the rows hold: an answer past 64 MiB drops the
-/// socket.
-const PAGE: i64 = 500; // skill-allow: §9-const — read-path bound, not a policy tunable
-
-/// A longer text is not sent with its page; it is read after it.
-const SHORT_CHARS: i64 = 16_000; // skill-allow: §9-const — read-path bound, not a policy tunable
-
-/// The longer texts read at once, in characters. A row longer than this is
-/// never noted, and its run is read by every search.
-const LONG_CHARS: i64 = 4_000_000; // skill-allow: §9-const — read-path bound, not a policy tunable
+use crate::grams::{Stretch, RUN_ROWS};
+use crate::newrows::uuid_of;
+use crate::reads::{answered, Asked, Read, Reads};
+use crate::span::{Span, BACK_SECS};
+use crate::thrown::{obj, time_of};
+use crate::words::{Noter, Words};
 
 /// About how many rows one read of a search looks through.
-const SCAN_ROWS: u32 = 2_000; // skill-allow: §9-const — read-path bound, not a policy tunable
+const SCAN_ROWS: u32 = RUN_ROWS * 2;
 
-/// Where the rows not noted yet are cut, back from now: a word common in
-/// the newest does not read the rest.
-const TAIL_SECS: [i64; 3] = [3_600, 86_400, 30 * 86_400]; // skill-allow: §9-const — read-path bound, not a policy tunable
+/// A row found: when it was captured, and its id.
+type Hit = (DateTime<Utc>, Uuid);
 
-/// The words of everything captured, as far as they have been noted.
-pub struct Words {
-    messages: Noter,
-    events: Noter,
-}
-
-/// One table's notes, and what reads it on.
-struct Noter {
-    table: &'static str,
-    /// The text of a row its search looks in.
-    text: String,
-    /// The clause that search matches rows by.
-    matches: String,
-    reading: tokio::sync::Mutex<Reading>,
-    held: Arc<Mutex<Held>>,
-}
-
-/// Where the next read of a table starts.
-#[derive(Default)]
-struct Reading {
-    cursor: Cursor,
-    /// Rows noted whose text is still to be read: their ids, lengths and
-    /// runs.
-    long: Vec<(RecordId, i64, Noted)>,
-}
-
-#[derive(Default)]
-struct Held {
-    runs: Runs,
-    /// Every row with a lower id is noted; `None` before the first page.
-    noted_to: Option<Uuid>,
-}
-
-/// How much [`Words`] holds: runs of rows, and the memory they take.
+/// How much a search read of one table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Size {
-    pub runs: usize,
-    pub bytes: usize,
+struct Looked {
+    reads: usize,
+    /// About how many rows lie in what was read: a stretch not noted yet
+    /// counts as [`SCAN_ROWS`].
+    rows: u64,
 }
 
-impl Default for Words {
-    fn default() -> Self {
-        // An event is searched by its name and by the fields of its payload
-        // that are strings, as `act_match` searches it.
-        let fields: Vec<String> = SEARCHED_PAYLOAD_FIELDS
-            .iter()
-            .map(|f| format!("(IF type::is_string(payload.{f}) THEN payload.{f} ELSE '' END)"))
-            .collect();
-        Self {
-            messages: Noter::new("message", "content".to_string(), MSG_MATCH.to_string()),
-            events: Noter::new(
-                "telemetry_stream",
-                format!("array::join([lifecycle_event, {}], '\\n')", fields.join(", ")),
-                act_match(),
-            ),
-        }
-    }
-}
-
-impl Words {
-    /// Note every row added since the last time: all of them the first. Reads
-    /// [`PAGE`] rows a call, one call at a time; with nothing new, one row of
-    /// each table.
-    ///
-    /// # Errors
-    ///
-    /// The engine's, or a read that got no answer, twice. What was noted
-    /// before it is kept, and the next read goes on from there.
-    pub async fn refresh(&self, kernel: &Kernel) -> Result<()> {
-        self.messages.refresh(kernel).await?;
-        self.events.refresh(kernel).await
-    }
-
-    /// How much is held.
-    #[must_use]
-    pub fn size(&self) -> Size {
-        [&self.messages, &self.events].into_iter().fold(Size::default(), |sum, noter| {
-            let (runs, bytes) = noter.held.lock().map_or((0, 0), |held| held.runs.size());
-            Size { runs: sum.runs + runs, bytes: sum.bytes + bytes }
-        })
-    }
+/// What a search of one table found.
+struct Found {
+    /// The newest, newest first.
+    hits: Vec<Hit>,
+    looked: Looked,
 }
 
 impl Noter {
-    fn new(table: &'static str, text: String, matches: String) -> Self {
-        Self { table, text, matches, reading: tokio::sync::Mutex::default(), held: Arc::default() }
-    }
-
-    async fn refresh(&self, kernel: &Kernel) -> Result<()> {
-        let text = &self.text;
-        let fields = format!(
-            "id, valid_from, string::len({text}) AS chars, \
-             (IF string::len({text}) <= {SHORT_CHARS} THEN string::lowercase({text}) END) AS text"
-        );
-        let mut reading = self.reading.lock().await;
-        let Reading { cursor, long } = &mut *reading;
-        let mut pass = cursor.pass("search words", self.table, &fields, PAGE);
-        while let Some(rows) = pass.page(kernel).await? {
-            // A row stamped before the read began may commit after it (#183):
-            // the rows are all there up to its late-commit window alone.
-            let settled = Span::after(pass.settled()).floor();
-            let to = pass.reached().map_or(settled, |id| id.min(settled));
-            long.extend(self.changed(move |held| held.note(&rows, to)).await?);
-        }
-        self.read_long(kernel, long).await
-    }
-
-    /// Change what is held, off the async threads: a page's text is read
-    /// byte by byte. If that is cut short, no run is trusted again.
-    async fn changed<T: Send + 'static>(&self, change: impl FnOnce(&mut Held) -> T + Send + 'static) -> Result<T> {
-        let held = self.held.clone();
-        let failed = |e: String| KernelError::Module(format!("noting the words of {}: {e}", self.table));
-        tokio::task::spawn_blocking(move || held.lock().map(|mut held| change(&mut held)).map_err(|e| e.to_string()))
-            .await
-            .map_err(|e| failed(e.to_string()))?
-            .map_err(failed)
-    }
-
-    /// The texts too long to come with their page, a bounded number of
-    /// characters at a time.
-    async fn read_long(&self, kernel: &Kernel, long: &mut Vec<(RecordId, i64, Noted)>) -> Result<()> {
-        long.retain(|(_, chars, _)| *chars <= LONG_CHARS);
-        let sql = format!("SELECT id, string::lowercase({}) AS text FROM $ids", self.text);
-        while !long.is_empty() {
-            let mut chars = 0;
-            let batch = long
-                .iter()
-                .take_while(|(_, n, _)| {
-                    chars += n;
-                    chars <= LONG_CHARS
-                })
-                .count();
-            let ids: Vec<RecordId> = long.iter().take(batch).map(|(id, _, _)| id.clone()).collect();
-            let rows: Vec<Value> = crate::answered("search words, long texts", || async {
-                Ok(kernel.db().query(sql.as_str()).bind(("ids", ids.clone())).await?.take(0)?)
-            })
-            .await?;
-            let runs: HashMap<Uuid, Noted> =
-                long.drain(..batch).filter_map(|(id, _, noted)| Some((uuid_of(Some(&Value::RecordId(id)))?, noted))).collect();
-            self.changed(move |held| {
-                for o in rows.iter().filter_map(obj) {
-                    let noted = uuid_of(o.get("id")).and_then(|id| runs.get(&id));
-                    if let (Some(noted), Some(text)) = (noted, str_of(o, "text")) {
-                        held.runs.follow(*noted, text);
-                    }
-                }
-            })
-            .await?;
-        }
-        Ok(())
-    }
-
     /// The stretches of the table that may hold `word`, newest first, up to
     /// the id `until`; `None` when it has to be read whole.
     fn stretches(&self, word: &str, until: Uuid) -> Option<Vec<Stretch>> {
-        let (noted, noted_to) = {
-            let held = self.held.lock().ok()?;
-            (held.runs.may_hold(word)?, held.noted_to)
-        };
-        let mut all = tail(noted_to.unwrap_or_else(Uuid::nil), Utc::now());
-        all.extend(noted);
+        let (mut all, noted_to) = self.may_hold(word)?;
+        all.extend(tail(noted_to, Utc::now()));
         all.retain(|s| s.first <= until);
         Some(joined(all))
     }
 
-    /// The newest `limit` rows that hold `word`, older than `before`: when
-    /// each was captured, and its id. With `since`, those captured before it
-    /// may be missing. Reads about [`SCAN_ROWS`] rows a call, one call at a
-    /// time, until a page is full of rows newer than any left. `None` when the table has to be read whole.
-    async fn newest(
+    /// The newest `limit` rows that hold `word`, older than `before`. With
+    /// `since`, those captured before it may be missing. Reads about
+    /// [`SCAN_ROWS`] rows a call, one call at a time, until a page is full of
+    /// rows newer than any left. `None` when the table has to be read whole.
+    async fn newest<R: Reads>(
         &self,
-        kernel: &Kernel,
+        reads: &R,
         word: &str,
         limit: usize,
         since: Option<DateTime<Utc>>,
         before: Before,
-    ) -> Result<Option<Vec<Hit>>> {
+    ) -> Result<Option<Found>> {
         let until = Span::between(None, before.map(|(cut, _)| cut)).ceil();
         let Some(mut stretches) = self.stretches(word, until) else { return Ok(None) };
         if let Some(since) = since {
             let from = Span::after(since).floor();
             stretches.retain(|s| s.last >= from);
         }
-        let mut hits: Vec<Hit> = Vec::new();
+        let mut found = Found { hits: Vec::new(), looked: Looked::default() };
+        let Found { hits, looked } = &mut found;
         for batch in batches(&stretches) {
             // `limit` rows are held and every row left is older than each.
             let left = batch.first().map_or_else(Uuid::nil, |s| s.last);
             if hits.get(limit.saturating_sub(1)).is_some_and(|(at, _)| left < Span::after(*at).floor()) {
                 break;
             }
-            let rows = self.matching(kernel, word, batch, limit, before).await?;
-            hits.extend(rows.iter().filter_map(obj).filter_map(|o| time_of(o, "valid_from").zip(uuid_of(o.get("id")))));
+            hits.extend(self.matching(reads, word, batch, limit, before).await?);
             hits.sort_unstable_by(|a, b| b.cmp(a));
             hits.truncate(limit);
+            looked.reads += 1;
+            looked.rows += batch.iter().map(|s| u64::from(s.rows)).sum::<u64>();
         }
-        Ok(Some(hits))
+        Ok(Some(found))
     }
 
     /// The newest `limit` rows of `stretches` that hold `word`, older than
     /// `before`: their ids and times alone. A range of ids is read, and no
     /// index on the time, so the engine compares and orders the times of one
     /// second rightly here (#487).
-    async fn matching(
+    async fn matching<R: Reads>(
         &self,
-        kernel: &Kernel,
+        reads: &R,
         word: &str,
         stretches: &[Stretch],
         limit: usize,
         before: Before,
-    ) -> Result<Vec<Value>> {
+    ) -> Result<Vec<Hit>> {
         // Only the places of the bound ids are spliced in, never a value.
         let ranges: Vec<String> =
             (0..stretches.len()).map(|n| format!("type::record('{}', $first{n}..=$last{n})", self.table)).collect();
@@ -267,95 +117,62 @@ impl Noter {
             self.matches
         );
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        crate::answered("activity search", || async {
-            let mut ask = kernel.db().query(sql.as_str()).bind(("q", word.to_string())).bind(("limit", limit));
-            for (n, s) in stretches.iter().enumerate() {
-                ask = ask.bind((format!("first{n}"), s.first)).bind((format!("last{n}"), s.last));
-            }
-            if let Some((cut, id)) = before {
-                ask = ask.bind(("cut", cut));
-                if let Some(id) = id {
-                    ask = ask.bind(("cut_id", RecordId::new(self.table, id)));
-                }
-            }
-            Ok(ask.await?.take(0)?)
-        })
-        .await
+        let asked = Asked { sql: &sql, table: self.table, word, limit, stretches, before };
+        let rows = answered(reads, Read::Matching, || reads.matching(&asked)).await?;
+        Ok(rows.iter().filter_map(obj).filter_map(|o| time_of(o, "valid_from").zip(uuid_of(o.get("id")))).collect())
     }
 
     /// The rows themselves, as the feed reads them.
-    async fn rows<T: superx_kernel::types::SurrealValue>(&self, kernel: &Kernel, hits: &[Hit]) -> Result<Vec<T>> {
+    async fn rows<R: Reads, T: SurrealValue>(&self, reads: &R, hits: &[Hit]) -> Result<Vec<T>> {
         if hits.is_empty() {
             return Ok(Vec::new());
         }
         let ids: Vec<RecordId> = hits.iter().map(|(_, id)| RecordId::new(self.table, *id)).collect();
+        // bounded-by: the ids, at most one page of them.
         let sql = format!("SELECT {} FROM $ids", projection(self.table));
-        crate::answered("activity search, its rows", || async {
-            Ok(kernel.db().query(sql.as_str()).bind(("ids", ids.clone())).await?.take(0)?)
-        })
-        .await
+        let rows = answered(reads, Read::Found, || reads.found(&sql, &ids)).await?;
+        rows.into_iter()
+            .map(|row| T::from_value(row).map_err(|e| KernelError::Module(format!("a row of {} could not be read: {e}", self.table))))
+            .collect()
     }
 }
 
-/// A row found: when it was captured, and its id.
-type Hit = (DateTime<Utc>, Uuid);
-
-impl Held {
-    /// Note a page's rows; every row with an id below `to` is then noted.
-    /// The rows whose text was too long to come with it.
-    fn note(&mut self, rows: &[Object], to: Uuid) -> Vec<(RecordId, i64, Noted)> {
-        let mut long = Vec::new();
-        for o in rows {
-            let (Some(id), Some(Value::RecordId(record))) = (uuid_of(o.get("id")), o.get("id")) else {
-                // Not a row the kernel wrote: it has no place in the order.
-                self.runs.doubt();
-                continue;
-            };
-            match (o.get("text"), o.get("chars")) {
-                (Some(Value::String(text)), _) => {
-                    self.runs.note(id, Some(text));
-                }
-                (_, Some(Value::Number(n))) => {
-                    let noted = self.runs.note(id, None);
-                    long.push((record.clone(), n.to_int().unwrap_or(i64::MAX), noted));
-                }
-                _ => {
-                    self.runs.note(id, None);
-                }
-            }
-        }
-        self.noted_to = self.noted_to.max(Some(to));
-        long
-    }
-}
-
-/// The rows from `noted_to` on, whatever they hold, newest first, cut at
-/// [`TAIL_SECS`] before `now`.
+/// The rows from `noted_to` on, whatever they hold, newest first, cut where
+/// [`BACK_SECS`] before `now` lie: a word common in the newest does not read
+/// the rest. No id lies in two of them.
 fn tail(noted_to: Uuid, now: DateTime<Utc>) -> Vec<Stretch> {
     let mut last = Uuid::max();
     let mut all = Vec::new();
-    for secs in TAIL_SECS {
+    for secs in BACK_SECS {
         let cut = Span::after(now - TimeDelta::seconds(secs)).floor();
         if cut <= noted_to {
             break;
         }
         all.push(Stretch { first: cut, last, rows: SCAN_ROWS });
-        last = cut;
+        last = below(cut);
     }
     all.push(Stretch { first: noted_to, last, rows: SCAN_ROWS });
     all
 }
 
-/// `stretches` by their last id, newest first, those that overlap made one:
-/// a row read twice would take two places of a read's limit, and push a row
-/// that belongs on the page off it. Runs overlap by a row that committed
-/// late, and by the newest rows, which are noted and read all the same.
+/// The id just below `id`.
+fn below(id: Uuid) -> Uuid {
+    // Always 32 hex digits. `id` itself would be read twice, and is no
+    // row's: it is made here, for a moment in time.
+    format!("{:032x}", id.as_u128().saturating_sub(1)).parse().unwrap_or(id)
+}
+
+/// `stretches` by their last id, newest first, those that share an id made
+/// one: a row read twice would be shown twice, and push a row that belongs
+/// on the page off it. Runs overlap by a row that committed late, and by the
+/// newest rows, which are noted and read all the same; while the first
+/// noting is under way, the last row noted is where the rest begin.
 fn joined(mut stretches: Vec<Stretch>) -> Vec<Stretch> {
     stretches.sort_by_key(|s| std::cmp::Reverse(s.last));
     let mut all: Vec<Stretch> = Vec::with_capacity(stretches.len());
     for s in stretches {
         match all.last_mut() {
-            Some(newer) if s.last > newer.first => {
+            Some(newer) if s.last >= newer.first => {
                 newer.first = newer.first.min(s.first);
                 newer.rows = newer.rows.saturating_add(s.rows);
             }
@@ -388,45 +205,259 @@ fn batches(mut stretches: &[Stretch]) -> Vec<&[Stretch]> {
 /// # Errors
 ///
 /// The engine's, or a read that got no answer, twice.
-pub async fn searched_activity(
-    kernel: &Kernel,
-    words: &Words,
-    limit: u32,
-    before: Before,
-    word: &str,
-) -> Result<Vec<SseEvent>> {
+pub async fn searched_activity(kernel: &Kernel, words: &Words, limit: u32, before: Before, word: &str) -> Result<Vec<SseEvent>> {
+    searched(kernel, words, limit, before, word).await
+}
+
+/// [`searched_activity`], over any [`Reads`].
+async fn searched<R: Reads>(reads: &R, words: &Words, limit: u32, before: Before, word: &str) -> Result<Vec<SseEvent>> {
+    let started = Instant::now();
     let lower = word.to_lowercase();
     let most = usize::try_from(limit).unwrap_or(usize::MAX);
     if most == 0 {
         return Ok(Vec::new());
     }
-    let messages = words.messages.newest(kernel, &lower, most, None, before).await?;
+    let messages = words.messages.newest(reads, &lower, most, None, before).await?;
     // Messages that fill the page leave no room for an event older than all
     // of them.
-    let since = messages.as_ref().and_then(|hits| hits.get(most - 1)).map(|(at, _)| *at);
-    let events = words.events.newest(kernel, &lower, most, since, before).await?;
-    let (Some(mut messages), Some(mut events)) = (messages, events) else {
-        return crate::activity::global_activity(kernel, limit, before, Some(word)).await;
+    let since = messages.as_ref().and_then(|found| found.hits.get(most - 1)).map(|(at, _)| *at);
+    let events = words.events.newest(reads, &lower, most, since, before).await?;
+    let (page, looked) = match (messages, events) {
+        (Some(messages), Some(events)) => {
+            let looked = Some((messages.looked, events.looked));
+            (page(reads, words, limit, messages.hits, events.hits).await?, looked)
+        }
+        _ => (reads.everything(limit, before, word).await?, None),
     };
-    // Only the rows on the page are read whole.
+    let (of_messages, of_events) = looked.unwrap_or_default();
+    // Never the word: it is what the operator looks for.
+    tracing::info!(
+        target: "ui", rows = page.len(), whole_tables = looked.is_none(), message_reads = of_messages.reads,
+        message_rows_read = of_messages.rows, event_reads = of_events.reads, event_rows_read = of_events.rows,
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "activity searched"
+    );
+    Ok(page)
+}
+
+/// The newest `limit` of the rows found, read whole, oldest first.
+async fn page<R: Reads>(
+    reads: &R,
+    words: &Words,
+    limit: u32,
+    mut messages: Vec<Hit>,
+    mut events: Vec<Hit>,
+) -> Result<Vec<SseEvent>> {
+    let most = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut page: Vec<Hit> = messages.iter().chain(&events).copied().collect();
     page.sort_unstable_by(|a, b| b.cmp(a));
-    if let Some(oldest) = page.get(most - 1) {
+    if let Some(oldest) = most.checked_sub(1).and_then(|last| page.get(last)) {
         messages.retain(|hit| hit >= oldest);
         events.retain(|hit| hit >= oldest);
     }
-    let messages: Vec<MessageRecord> = words.messages.rows(kernel, &messages).await?;
-    let messages = crate::parsed::messages(kernel, messages).await?;
-    let events: Vec<TelemetryRecord> = words.events.rows(kernel, &events).await?;
+    let messages: Vec<MessageRecord> = words.messages.rows(reads, &messages).await?;
+    let messages = reads.parsed(messages).await?;
+    let events: Vec<TelemetryRecord> = words.events.rows(reads, &events).await?;
     Ok(merge_newest(&messages, &events, limit))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use superx_kernel::types::Value;
+
     use super::*;
 
+    /// How long a read that never answers is waited for.
+    const NO_ANSWER: Duration = Duration::new(0, 5_000_000);
+
+    /// What a test makes of one kind of read.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Broken {
+        Fails,
+        NeverAnswers,
+    }
+
+    /// A kernel whose reads are counted, and one kind of them broken once as
+    /// many of it as are spared have been made.
+    struct Watched {
+        kernel: Kernel,
+        calls: Mutex<Vec<Read>>,
+        broken: Mutex<Option<(Read, Broken)>>,
+        spared: Mutex<usize>,
+    }
+
+    impl Watched {
+        fn new(kernel: Kernel) -> Self {
+            Self { kernel, calls: Mutex::default(), broken: Mutex::default(), spared: Mutex::default() }
+        }
+
+        fn how(&self, read: Read) -> Option<Broken> {
+            if *self.spared.lock().expect("spared") > 0 {
+                return None;
+            }
+            self.broken.lock().expect("broken").filter(|(broken, _)| *broken == read).map(|(_, how)| how)
+        }
+
+        fn breaks(&self, broken: Option<(Read, Broken)>) {
+            *self.broken.lock().expect("broken") = broken;
+            self.calls.lock().expect("calls").clear();
+        }
+
+        fn calls(&self) -> Vec<Read> {
+            std::mem::take(&mut *self.calls.lock().expect("calls"))
+        }
+
+        async fn met(&self, read: Read) -> Result<()> {
+            self.calls.lock().expect("calls").push(read);
+            let how = self.how(read);
+            let left = self.spared.lock().expect("spared").saturating_sub(1);
+            *self.spared.lock().expect("spared") = left;
+            match how {
+                None => Ok(()),
+                Some(Broken::Fails) => Err(KernelError::Module("broken for the test".to_string())),
+                Some(Broken::NeverAnswers) => std::future::pending().await,
+            }
+        }
+    }
+
+    impl Reads for Watched {
+        /// Only a read that never answers has one, so that no other is cut
+        /// however slow the machine is.
+        fn limit(&self, read: Read) -> Option<Duration> {
+            (self.how(read) == Some(Broken::NeverAnswers)).then_some(NO_ANSWER)
+        }
+
+        async fn page(&self, sql: &str, from: Uuid, limit: i64) -> Result<Vec<Value>> {
+            self.met(Read::Page).await?;
+            Reads::page(&self.kernel, sql, from, limit).await
+        }
+
+        async fn long_texts(&self, sql: &str, ids: &[RecordId]) -> Result<Vec<Value>> {
+            self.met(Read::LongTexts).await?;
+            self.kernel.long_texts(sql, ids).await
+        }
+
+        async fn matching(&self, asked: &Asked<'_>) -> Result<Vec<Value>> {
+            self.met(Read::Matching).await?;
+            self.kernel.matching(asked).await
+        }
+
+        async fn found(&self, sql: &str, ids: &[RecordId]) -> Result<Vec<Value>> {
+            self.met(Read::Found).await?;
+            self.kernel.found(sql, ids).await
+        }
+
+        async fn parsed(&self, rows: Vec<MessageRecord>) -> Result<Vec<MessageRecord>> {
+            self.kernel.parsed(rows).await
+        }
+
+        async fn everything(&self, limit: u32, before: Before, word: &str) -> Result<Vec<SseEvent>> {
+            self.kernel.everything(limit, before, word).await
+        }
+    }
+
+    async fn fresh() -> Watched {
+        let db = surrealdb::engine::any::connect("mem://").await.expect("mem");
+        db.use_ns("superx").use_db("kernel").await.expect("nsdb");
+        let ddl = superx_kernel::SCHEMA_DDL.replace("$SUPERX_KERNEL_PASSWORD", "test-kernel-password-for-mem-engine");
+        db.query(ddl).await.expect("ddl").check().expect("ddl ok");
+        Watched::new(Kernel::from_db(db))
+    }
+
+    /// `n` events captured a second apart, two days ago, each naming
+    /// `detail`.
+    async fn events(kernel: &Kernel, n: i64, detail: &str) {
+        let rows: Vec<Value> = (0..n)
+            .map(|n| {
+                let at = Utc::now() - TimeDelta::days(2) + TimeDelta::seconds(n);
+                let mut row = superx_kernel::types::Object::new();
+                row.insert("id".to_string(), Value::Uuid(Uuid::new_v7_from_datetime(at.into())));
+                row.insert("at".to_string(), Value::Datetime(at.into()));
+                Value::Object(row)
+            })
+            .collect();
+        let sql = "FOR $r IN $rows { CREATE type::record('telemetry_stream', $r.id) CONTENT \
+                   { lifecycle_event: 'event', payload: { detail: $detail }, valid_from: $r.at } }";
+        let written = kernel.db().query(sql).bind(("rows", rows)).bind(("detail", detail.to_string())).await;
+        written.expect("rows").check().expect("rows written");
+    }
+
+    async fn found(reads: &Watched, words: &Words, word: &str) -> Result<Vec<String>> {
+        Ok(searched(reads, words, 1_000, None, word).await?.into_iter().map(|row| row.id).collect())
+    }
+
+    /// While the first noting is under way a search finds every row once,
+    /// the last one noted too; and a read that fails or never answers ends
+    /// the noting with an error, keeps what was noted, loses no row, and the
+    /// next goes on from there.
+    #[tokio::test]
+    async fn noting_that_stops_midway_loses_no_row_and_shows_none_twice() {
+        let reads = fresh().await;
+        events(&reads.kernel, 1_100, "a needle").await;
+        for broken in [Broken::Fails, Broken::NeverAnswers] {
+            let words = Words::default();
+            // One page of the events is noted, then the second does not come.
+            words.messages.read_on(&reads, Duration::ZERO).await.expect("no messages");
+            reads.breaks(Some((Read::Page, broken)));
+            *reads.spared.lock().expect("spared") = 1;
+            assert!(words.events.read_on(&reads, Duration::ZERO).await.is_err(), "{broken:?}");
+            reads.breaks(None);
+            assert_eq!(words.size().runs, 1, "{broken:?}: the first page is noted");
+            let whole = found(&reads, &words, "needle").await.expect("found");
+            assert_eq!(whole.len(), 1_000, "{broken:?}");
+            assert_eq!(whole.iter().collect::<std::collections::BTreeSet<_>>().len(), 1_000, "{broken:?}: each once");
+            reads.calls();
+            words.read_on(&reads, Duration::ZERO).await.expect("read on");
+            assert_eq!(reads.calls(), [Read::Page; 3], "{broken:?}: the messages, then the two pages left");
+            assert_eq!(found(&reads, &words, "needle").await.expect("found"), whole, "{broken:?}");
+        }
+    }
+
+    /// A long text that cannot be read leaves its row found all the same,
+    /// and is read again the next time; with nothing new, a reading is one
+    /// read of each table.
+    #[tokio::test]
+    async fn a_long_text_that_does_not_come_is_asked_for_again() {
+        let reads = fresh().await;
+        events(&reads.kernel, 2, &format!("{} the needle", "hay ".repeat(6_000))).await;
+        for broken in [Broken::Fails, Broken::NeverAnswers] {
+            let words = Words::default();
+            reads.breaks(Some((Read::LongTexts, broken)));
+            assert!(words.read_on(&reads, Duration::ZERO).await.is_err(), "{broken:?}");
+            assert_eq!(found(&reads, &words, "needle").await.expect("found").len(), 2, "{broken:?}");
+            reads.breaks(None);
+            words.read_on(&reads, Duration::ZERO).await.expect("read on");
+            assert_eq!(reads.calls(), [Read::Page, Read::Page, Read::LongTexts], "{broken:?}");
+            words.read_on(&reads, Duration::ZERO).await.expect("nothing new");
+            assert_eq!(reads.calls(), [Read::Page, Read::Page], "{broken:?}: idle");
+            assert_eq!(found(&reads, &words, "needle").await.expect("found").len(), 2, "{broken:?}");
+        }
+    }
+
+    /// A search whose read fails or never answers says so: never an empty
+    /// page.
+    #[tokio::test]
+    async fn a_search_that_cannot_read_is_an_error() {
+        let reads = fresh().await;
+        events(&reads.kernel, 2, "a needle").await;
+        let words = Words::default();
+        words.read_on(&reads, Duration::ZERO).await.expect("noted");
+        for read in [Read::Matching, Read::Found] {
+            for (broken, tries) in [(Broken::Fails, 1), (Broken::NeverAnswers, 2)] {
+                reads.breaks(Some((read, broken)));
+                assert!(found(&reads, &words, "needle").await.is_err(), "{read:?} {broken:?}");
+                assert_eq!(reads.calls().iter().filter(|r| **r == read).count(), tries, "{read:?} {broken:?}");
+            }
+        }
+        reads.breaks(None);
+        assert_eq!(found(&reads, &words, "needle").await.expect("found").len(), 2);
+        assert_eq!(found(&reads, &words, "nowhere").await.expect("found"), Vec::<String>::new());
+    }
+
     /// What is not noted yet is read newest first, in stretches that leave
-    /// no id between them: a few when it is all of history, one when the
+    /// no id between them and share none: a few when it is all of history, one when the
     /// notes are up to date.
     #[test]
     fn the_rows_not_noted_yet_are_read_newest_first_with_no_gap() {
@@ -434,20 +465,21 @@ mod tests {
         let all = tail(Uuid::nil(), now);
         assert_eq!(all.len(), 4);
         assert_eq!((all[0].last, all[3].first), (Uuid::max(), Uuid::nil()));
-        assert!(all.windows(2).all(|w| w[0].first == w[1].last && w[0].last > w[1].last));
+        assert!(all.windows(2).all(|w| below(w[0].first) == w[1].last && w[1].last < w[0].first));
         let noted_to = Span::after(now - TimeDelta::seconds(10)).floor();
         assert_eq!(tail(noted_to, now), [Stretch { first: noted_to, last: Uuid::max(), rows: SCAN_ROWS }]);
     }
 
-    /// Stretches that overlap are read as one, so that no row is read twice;
-    /// those that only touch stay apart.
+    /// Stretches that share an id, one alone too, are read as one, so that no
+    /// row is read twice; the rest stay apart.
     #[test]
-    fn stretches_that_overlap_are_read_as_one() {
+    fn stretches_that_share_an_id_are_read_as_one() {
         let id = |n: i64| Span::after(DateTime::from_timestamp(1_800_000_000 + n, 0).expect("a time")).floor();
         let of = |first: Uuid, last: Uuid| Stretch { first, last, rows: 1 };
         let ids: Vec<Uuid> = (0..8).map(id).collect();
         let all = joined(vec![of(ids[0], ids[1]), of(ids[2], ids[4]), of(ids[3], ids[5]), of(ids[5], ids[6]), of(ids[2], ids[3])]);
-        assert_eq!(all, [of(ids[5], ids[6]), Stretch { first: ids[2], last: ids[5], rows: 3 }, of(ids[0], ids[1])]);
+        assert_eq!(all, [Stretch { first: ids[2], last: ids[6], rows: 4 }, of(ids[0], ids[1])]);
+        assert_eq!(joined(vec![of(ids[0], ids[1]), of(ids[2], ids[3])]).len(), 2);
     }
 
     /// A read looks through a bounded number of rows and none is left out,

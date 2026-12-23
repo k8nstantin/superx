@@ -13,8 +13,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use superx_kernel::types::{Object, RecordId, RecordIdKey, Uuid, Value};
-use superx_kernel::{Kernel, Result};
+use superx_kernel::Result;
 
+use crate::reads::{Read, Reads};
 use crate::span::SLACK_SECS;
 use crate::thrown::time_of;
 
@@ -81,11 +82,11 @@ impl Pass<'_> {
     /// # Errors
     ///
     /// [`superx_kernel::KernelError::Db`] when the substrate does not answer.
-    pub(crate) async fn page(&mut self, kernel: &Kernel) -> Result<Option<Vec<Object>>> {
+    pub(crate) async fn page<R: Reads>(&mut self, reads: &R) -> Result<Option<Vec<Object>>> {
         if self.done {
             return Ok(None);
         }
-        let rows = page(kernel, self).await?;
+        let rows = page(reads, self).await?;
         self.again = false;
         let full = i64::try_from(rows.len()).unwrap_or(i64::MAX) >= self.limit;
         let last = rows.last().and_then(crate::thrown::obj).and_then(|o| uuid_of(o.get("id")));
@@ -132,7 +133,7 @@ fn settled(began: DateTime<Utc>) -> DateTime<Utc> {
 
 /// Up to `limit` rows from `from` (`again`: that id too), in id order; with
 /// no `from`, from the table's first row, whatever its id is.
-async fn page(kernel: &Kernel, pass: &Pass<'_>) -> Result<Vec<Value>> {
+async fn page<R: Reads>(reads: &R, pass: &Pass<'_>) -> Result<Vec<Value>> {
     let table = pass.table;
     let rows = match (pass.from, pass.again) {
         (None, _) => table.to_string(),
@@ -141,10 +142,7 @@ async fn page(kernel: &Kernel, pass: &Pass<'_>) -> Result<Vec<Value>> {
     };
     let sql = format!("SELECT {} FROM {rows} LIMIT $limit", pass.fields);
     let (from, limit) = (pass.from.unwrap_or_else(Uuid::nil), pass.limit);
-    crate::answered(pass.what, || async {
-        Ok(kernel.db().query(sql.as_str()).bind(("from", from)).bind(("limit", limit)).await?.take(0)?)
-    })
-    .await
+    crate::answered_within(reads.limit(Read::Page), pass.what, || reads.page(&sql, from, limit)).await
 }
 
 /// A row id's UUID; `None` for a row the kernel did not write.

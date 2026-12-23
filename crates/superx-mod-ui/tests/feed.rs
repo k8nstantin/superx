@@ -11,8 +11,9 @@ use superx_kernel::{Kernel, SCHEMA_DDL};
 use superx_mod_ui::activity::{global_activity, session_activity, tallied_session_activity, Before, Query};
 use superx_mod_ui::api::SseEvent;
 use superx_mod_ui::export::{known_session_export, session_export, ExportOptions, Known, Pages};
-use superx_mod_ui::search::{searched_activity, Words};
+use superx_mod_ui::search::searched_activity;
 use superx_mod_ui::tally::Tally;
+use superx_mod_ui::words::Words;
 use tokio::sync::Mutex;
 
 /// A kernel on the in-memory engine, its schema applied and its types
@@ -232,7 +233,7 @@ async fn a_search_finds_what_a_read_of_every_row_finds() {
     for (word, n) in found {
         assert_eq!(same_found(&kernel, &words, 4, word).await, n, "{word}: before anything is noted");
     }
-    words.refresh(&kernel).await.expect("noted");
+    words.refresh(&kernel, std::time::Duration::ZERO).await.expect("noted");
     assert!(words.size().runs > 0);
     for limit in [1, 100] {
         for (word, n) in found {
@@ -241,8 +242,8 @@ async fn a_search_finds_what_a_read_of_every_row_finds() {
     }
     captured(&kernel, &s, Utc::now(), "a new needle").await;
     assert_eq!(same_found(&kernel, &words, 3, "new needle").await, 2, "rows not noted yet");
-    words.refresh(&kernel).await.expect("noted");
-    words.refresh(&kernel).await.expect("noted");
+    words.refresh(&kernel, std::time::Duration::ZERO).await.expect("noted");
+    words.refresh(&kernel, std::time::Duration::ZERO).await.expect("noted");
     // Just noted, and still inside the time a late row may commit in: the
     // same rows lie in a run and in what every search reads.
     for limit in [1, 2, 3, 100] {
@@ -272,7 +273,7 @@ async fn a_search_finds_a_row_whose_id_is_no_uuid() {
         .check()
         .expect("row written");
     let words = Words::default();
-    words.refresh(&kernel).await.expect("noted");
+    words.refresh(&kernel, std::time::Duration::ZERO).await.expect("noted");
     let rows = searched_activity(&kernel, &words, 10, None, "needle").await.expect("found");
     assert_eq!(rows.len(), 3);
 }
