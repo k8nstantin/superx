@@ -4,9 +4,9 @@
 //! A row's id is minted before it is written, so a row can commit after a
 //! newer one was read. It commits within the late-commit window
 //! ([`crate::activity::LATE_COMMIT_SECS`]) of its stamp, as the live feed
-//! takes it (#183), so each read starts again at the newest id stamped
-//! before that window of when the read before it began, and skips the ids it
-//! holds after it. When capture is quiet, that is the newest row alone: the
+//! takes it (#183), so each read starts again at the newest id from before
+//! that window of when the read before it began, and skips every id it holds
+//! from there on. When capture is quiet, that is the newest row alone: the
 //! read costs one row, not the window again at every poll.
 
 use std::collections::{BTreeMap, HashSet};
@@ -15,6 +15,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use superx_kernel::types::{Object, RecordId, RecordIdKey, Uuid, Value};
 use superx_kernel::{Kernel, Result};
 
+use crate::span::SLACK_SECS;
 use crate::thrown::time_of;
 
 /// Where a table's next read starts: the ids read within the late-commit
@@ -43,13 +44,19 @@ impl Cursor {
 
     /// Keep what the next read needs. A row this read did not find commits
     /// later, so it is stamped no earlier than the late-commit window before
-    /// the read `began`: the next read starts at the newest id stamped
-    /// before then, which a row read inside the window alone could pass
-    /// over, and skips the ids held after it.
+    /// the read `began`, and its id was minted at most [`SLACK_SECS`] before
+    /// its stamp. The newest id stamped before both is below every such row:
+    /// the next read starts there, or at a lower id stamped since, and every
+    /// id held from there on is kept. Two writers can stamp two rows in the
+    /// other order than their ids, so an id dropped for its stamp alone
+    /// would be read, and counted, again at every read.
     fn prune(&mut self, began: DateTime<Utc>) {
-        let edge = settled(began);
-        let start = self.recent.iter().filter(|(_, at)| **at < edge).max_by_key(|(_, at)| **at).map(|(id, _)| *id);
-        self.recent.retain(|id, at| *at >= edge || Some(*id) == start);
+        let edge = settled(began) - TimeDelta::seconds(SLACK_SECS);
+        let newest_before = self.recent.iter().rev().find(|(_, at)| **at < edge).map(|(id, _)| *id);
+        let first_since = self.recent.iter().find(|(_, at)| **at >= edge).map(|(id, _)| *id);
+        if let Some(start) = newest_before.into_iter().chain(first_since).min() {
+            self.recent = self.recent.split_off(&start);
+        }
     }
 }
 
@@ -176,5 +183,23 @@ mod tests {
         assert_eq!(cursor.recent.keys().copied().collect::<Vec<_>>(), [before, inside, newest]);
         cursor.prune(began + TimeDelta::seconds(60));
         assert_eq!(cursor.recent.keys().copied().collect::<Vec<_>>(), [newest], "quiet: the newest alone");
+    }
+
+    /// Two writers mint their ids in one order and stamp their rows in the
+    /// other: every id from where the next read starts is still held.
+    #[test]
+    fn a_cursor_holds_every_id_the_next_read_meets_again() {
+        let began = Utc::now();
+        let ago = |micros| began - TimeDelta::microseconds(micros);
+        let mut ids = [Uuid::new_v7(), Uuid::new_v7(), Uuid::new_v7()];
+        ids.sort();
+        let [low, high, late] = ids;
+        let kept = |rows: &[(Uuid, DateTime<Utc>)]| {
+            let mut cursor = Cursor { recent: rows.iter().copied().collect(), ..Cursor::default() };
+            cursor.prune(began);
+            cursor.recent.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(kept(&[(low, ago(60_000_000)), (high, ago(60_000_005))]), [high], "both long read: the higher id");
+        assert_eq!(kept(&[(low, ago(5_000_000)), (high, ago(60_000_000)), (late, ago(1))]), [low, high, late], "none between is dropped");
     }
 }

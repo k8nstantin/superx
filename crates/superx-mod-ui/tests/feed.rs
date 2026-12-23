@@ -343,3 +343,33 @@ async fn an_export_is_the_same_file_read_where_the_tally_saw_it() {
         }
     }
 }
+
+/// Two writers can stamp two rows in the other order than their ids. Once
+/// capture is quiet the tally counts each of them once, however often it
+/// reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_stamped_out_of_order_is_counted_once() {
+    let kernel = fresh_kernel().await;
+    let s = seeded(&kernel, "claude_code", "src-order").await;
+    let at = Utc::now() - TimeDelta::seconds(60);
+    let mut ids = [minted(at), minted(at)];
+    ids.sort();
+    for (id, stamped) in ids.into_iter().zip([at + TimeDelta::microseconds(5), at]) {
+        kernel
+            .db()
+            .query("CREATE $m CONTENT { session: $s, agent: $a, role: 'user', content: 'x', valid_from: $at }")
+            .bind(("m", RecordId::new("message", id)))
+            .bind(("s", s.session.clone()))
+            .bind(("a", s.agent.clone()))
+            .bind(("at", stamped))
+            .await
+            .expect("row")
+            .check()
+            .expect("row written");
+    }
+    let mut tally = Tally::default();
+    for read in 1..=4 {
+        tally.refresh(&kernel).await.expect("read");
+        assert_eq!(tally.lines(&superx_ops::record_uuid(&s.session)), 2, "read {read}");
+    }
+}
