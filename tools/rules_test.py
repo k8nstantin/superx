@@ -28,7 +28,7 @@ SAMPLES = {
     "every-read-is-bounded": [('query("SELECT a\n FROM t")', 'query("SELECT a\n FROM t LIMIT $1")')],
     "no-scan-in-a-loop": [("kernel.find_module_by_name(kind, name).await?", "kernel.current_state(id, attr).await?")],
     "append-only": [('query("DELETE FROM t WHERE id = $id")', 'query("SELECT a FROM t LIMIT 1")')],
-    "the-schema-is-the-operators": [('query("DEFINE TABLE t")', 'query("SELECT 1 LIMIT 1")')],
+    "the-schema-is-the-operators": [('query("ALTER TABLE t DROP a")', 'query("SELECT 1 LIMIT 1")')],
     "queries-bind-and-stay-typed": [('format!("DELETE FROM {t} WHERE a")', 'format!("hello {t}")')],
     "memory-is-bounded": [("f.read_to_string(&mut s)?;", "f.read(&mut piece)?;")],
     "channels-and-queues-are-bounded": [("mpsc::channel::<Row>()", "mpsc::channel::<Row>(capacity)")],
