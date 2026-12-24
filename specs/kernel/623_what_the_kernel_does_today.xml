@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   SuperX, kernel spec: what superx-kernel does today. The base of the new kernel.
-  File version 1 (2026-12-24). One file, whole. Its GitHub issue is #623; the plan it belongs to is #616 (its step 0).
+  File version 2 (2026-12-24). One file, whole. Its GitHub issue is #623; the plan it belongs to is #616 (its step 0).
   Files of this folder are named by their issue and their purpose: specs/kernel/<issue>_<purpose>.xml.
 
   It orders no code. It records what the kernel does, so that a new kernel built beside it writes the same rows, keeps
@@ -16,7 +16,7 @@
     earlier  measured on an earlier day by the source named
   File names without a folder are under crates/superx-kernel/src/.
 -->
-<kernel-spec product="SuperX" name="what the kernel does today" issue="623" plan="616" version="1" date="2026-12-24"
+<kernel-spec product="SuperX" name="what the kernel does today" issue="623" plan="616" version="2" date="2026-12-24"
              of="origin/main d84b37511366b2d8082679e620eab208d4f0bdb5">
 
   <start>This file is a record, not an order to build. The build specs of the new kernel are files of their own in this folder, each with its issue; each names this file and says which verbs, rows and faults it takes up. A builder who finds the code and this file in disagreement stops and says so. No file under crates/superx-kernel/, schema/ and SUPERX_SCHEMA.md is changed on the strength of this file.</start>
@@ -38,6 +38,7 @@
     <item id="d3">The kernel comes first, then the Claude Code adapter; superx-mod-ui is already built as its own executable in pull request 622 and moves to the new kernel afterwards.</item>
     <item id="d4">The specs live under specs/, by issue and purpose, on a branch.</item>
     <item id="d5">"go" to the plan as proposed: a new crate built beside the old one, its users moving over one at a time, the old one deleted when the last has moved.</item>
+    <item id="d6">The old capture is taken out, not run beside the new one and not compared with it.</item>
   </decided>
 
   <size proof="read">
@@ -287,8 +288,8 @@
   <faults order="what can stop or load the live instance first">
     <f id="f1" sev="block" rule="every-wait-has-a-limit" at="every call; substrate.rs:115" proof="run read">No call has a time limit. Connecting to a port that accepts and never answers had not returned after 8 seconds, when the check gave up. A closed port answers in 25 ms.</f>
     <f id="f2" sev="block" rule="no-scan-in-a-loop" at="substrate.rs:453; capture.rs:436; supervise.rs:244, 265, 513" proof="plan log">Lookup by name reads state_ledger whole, and an idle daemon does it on every pass. In the live log the UI's lookup of its own entry, which is this scan, went unanswered 18 times on 2026-12-22 and 21 times on 2026-12-23; the module list, which makes 4 calls for each module, 33 and 9 times.</f>
-    <f id="f3" sev="block" rule="one-failure-stays-one-failure" at="capture.rs:144; registry.rs:220" proof="run read">Finding and then making is not one step. Eight tasks that ensured the same session at once made eight entities, with no error (run). register_module is built the same way (read). While one daemon did all capture this could not show; with each adapter in its own process it can. A process that dies between the two writes leaves an entity with no name, for ever.</f>
-    <f id="f4" sev="block" rule="a-failure-is-never-an-empty-answer" at="substrate.rs:453-476" proof="run">A name can be lost. Entity A holds the name x; B takes x and is renamed y. The lookup of x finds B's older row, sees that B is now y, and answers None though A still holds x. An ensure_ verb then makes a second x.</f>
+    <f id="f3" sev="block" rule="one-failure-stays-one-failure" at="capture.rs:144; registry.rs:220" proof="run read">Finding and then making is not one step. Eight tasks that ensured the same session at once made eight entities, with no error (run). register_module is built the same way (read). While one daemon did all capture this could not show; names begin with the agent's name, so two different adapters never ask for the same one. It can show when one adapter reads several files of one session at once, as Claude Code's subagent files are, or when two copies of one adapter run. It was not looked for in the live data. A process that dies between the two writes leaves an entity with no name, for ever.</f>
+    <f id="f4" sev="block" rule="a-failure-is-never-an-empty-answer" at="substrate.rs:453-476" proof="run">A name can be lost. Entity A holds the name x; B takes x and is renamed y. The lookup of x finds B's older row, sees that B is now y, and answers None though A still holds x. An ensure_ verb then makes a second x. No code found renames a session, an agent or a module today, so this waits for the first that does.</f>
     <f id="f5" sev="block" rule="every-read-is-bounded" at="message.rs:90, 114; substrate.rs:500; registry.rs:327" proof="read">Reads are bounded in rows by the caller and in bytes by nothing; the two listings by neither. superx-ops asks for 10,000 whole messages, each with its line twice over (raw and raw_text). Past 64 MiB the answer closes the socket.</f>
     <f id="f6" sev="block" rule="every-read-is-bounded" at="message.rs:123; telemetry.rs:144" proof="run">Reading on from a time loses rows. Five messages of one instant, read by a page of 2 and then "since" its last: 2, then 0. Three never appear.</f>
     <f id="f7" sev="block" rule="no-turn-without-progress-or-a-wait" at="capture.rs:464, 416" proof="run read">The interval parameter set to 0 is accepted (run), and the loop then turns with no wait (read), a scan each turn.</f>
@@ -356,7 +357,7 @@
     <item id="m1">The rows of the element rows, the same from both kernels. A test writes each row with both and compares them field by field.</item>
     <item id="m2">Every call under a time limit. One trait holds every call, so a test can count, fail and hold each. (f1)</item>
     <item id="m3">Type ids and named entities are looked up once and held. No verb called by id makes a lookup by name. (f2, f9)</item>
-    <item id="m4">Two processes that ensure the same name at once end with one entity. (f3, f18)</item>
+    <item id="m4">One name ends with one entity, with no schema change. An adapter owns the names of its agent. One copy of it runs at a time, held by a lock file as superx-adapter-antigravity does. Inside it, making a session or an agent goes through one place that does one name at a time and remembers the id, so files read together cannot race. Entity and first descriptor are written in one transaction, so a process that dies between them leaves nothing. A test asks for one new name from many tasks at once and finds one entity. (f3, f18)</item>
     <item id="m5">A name resolves to the entity that holds it now. (f4)</item>
     <item id="m6">Every read has a bound in rows and in bytes and goes on from an id. No row is lost between pages. (f5, f6)</item>
     <item id="m7">A listing is one query for the set. (f8)</item>
@@ -364,12 +365,12 @@
     <item id="m9">No loop, no task and no global list in the kernel. (f7, f10, f11, f13, f14)</item>
     <item id="m10">A reader can get the line as written. (rows, missing-field)</item>
     <item id="m11">Tests run on the engine version the live instance runs, or the difference is named and the queries the kernel relies on are checked on both.</item>
-    <item id="m12">Capture loses nothing in the change: before an adapter moves, the rows it writes through the new kernel are compared with what the live one wrote for the same sessions, line by line.</item>
+    <item id="m12">Capture loses nothing in the change. The proof is the transcript itself, not the old capture: every line of a file is matched, line by line, with the row the new kernel wrote for it, on a scratch database. The old capture is stopped before the new one writes to the live database; the transcripts stay on disk in between, and the adapter's own spec says from which position it goes on, so that no line is missed and none is written twice.</item>
   </must-hold>
 
-  <moving order="one at a time; each can go back to the old kernel">
+  <moving order="one at a time">
     <step n="1">The new kernel, with its tests. No program uses it.</step>
-    <step n="2">The Claude Code adapter, its first user, compared with the live capture before it takes over.</step>
+    <step n="2">The Claude Code adapter, its first user, proved against the transcripts (m12). The old capture is taken out; then the adapter starts.</step>
     <step n="3">superx-adapter-antigravity.</step>
     <step n="4">superx-mod-ui, with the raw connection's uses.</step>
     <step n="5">superx and superx-ops: what is left of them starts, stops and lists the executables. Today "superx modules" sees linked modules only (crates/superx-ops/src/lib.rs:78, 126, 196), so it cannot show or switch an adapter that is its own program.</step>
@@ -379,7 +380,6 @@
   </moving>
 
   <open for="the operator">
-    <question id="o1" blocks="the build spec">How two processes are kept from making the same entity twice (m4). (a) A unique index, a schema change: the engine refuses the second. (b) An entity's id worked out from its type and name, no schema change: the second CREATE hits the same id, but such an id is not a UUIDv7, which contract s2 requires. (c) One owner for each name, by rule alone: nothing enforces it. Proposed: (a), because the engine then holds the rule. state_ledger keeps names inside its payload and holds many rows for one name, so (a) needs its own small design first.</question>
     <question id="o2" blocks="the build spec">The name and folder of the new crate.</question>
     <question id="o3" blocks="nothing yet">The raw connection (db): a read handle with the limits built in, or a verb for each of the UI's queries. Proposed: the handle.</question>
     <question id="o4" blocks="nothing yet">Indexes on entity.type and on message.valid_from. With ids held in memory and reads by id range neither is needed to start. Proposed: none now.</question>
