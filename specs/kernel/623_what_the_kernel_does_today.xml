@@ -1,0 +1,411 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, kernel spec: what superx-kernel does today. The base of the new kernel.
+  File version 1 (2026-12-24). One file, whole. Its GitHub issue is #623; the plan it belongs to is #616 (its step 0).
+  Files of this folder are named by their issue and their purpose: specs/kernel/<issue>_<purpose>.xml.
+
+  It orders no code. It records what the kernel does, so that a new kernel built beside it writes the same rows, keeps
+  what is right and does not bring over what is wrong.
+
+  How each claim was checked is said by the attribute "proof":
+    read     read in the code at origin/main d84b3751, at the file and line given
+    plan     the query's plan, asked of the schema with about 2,000 made-up rows a table, on an in-memory SurrealDB 3.1.4
+    run      run on 2026-12-24 in a scratch copy of the repository, on an in-memory database
+    source   read in the source of the library, at the version in Cargo.lock
+    log      counted in the live daemon's own log files
+    earlier  measured on an earlier day by the source named
+  File names without a folder are under crates/superx-kernel/src/.
+-->
+<kernel-spec product="SuperX" name="what the kernel does today" issue="623" plan="616" version="1" date="2026-12-24"
+             of="origin/main d84b37511366b2d8082679e620eab208d4f0bdb5">
+
+  <start>This file is a record, not an order to build. The build specs of the new kernel are files of their own in this folder, each with its issue; each names this file and says which verbs, rows and faults it takes up. A builder who finds the code and this file in disagreement stops and says so. No file under crates/superx-kernel/, schema/ and SUPERX_SCHEMA.md is changed on the strength of this file.</start>
+
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">Both files bind this file and every build made from it. superx-kernel is a crate of the parameter crates-on-order: reviewed and reported here, changed only when the operator orders it.</code-rules>
+
+  <apply>Whoever builds from this file reads the three files below, by path, whole, in the run that builds, before the first change.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code.xml" url="https://github.com/k8nstantin/superx/blob/main/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code_skill.xml" url="https://github.com/k8nstantin/superx/blob/main/specs/rules/code_skill.xml">How the code rules are applied.</file>
+    <file path=".claude/skills/zero-trust-execution/SKILL.md" full="/Users/calexander/gryphon/SuperX/.claude/skills/zero-trust-execution/SKILL.md" url="https://github.com/k8nstantin/superx/blob/main/.claude/skills/zero-trust-execution/SKILL.md">The mandates of this repository, by section number.</file>
+    <verify>From the root of the checkout; it prints "loaded" only when the three files are there and are the ones this file was written against:
+      <cmd>test -s specs/rules/code.xml &amp;&amp; test -s specs/rules/code_skill.xml &amp;&amp; test -s .claude/skills/zero-trust-execution/SKILL.md &amp;&amp; grep -q '&lt;rules product="SuperX" name="code" version="2"' specs/rules/code.xml &amp;&amp; test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;skill product="SuperX" name="code" rules="specs/rules/code.xml" version="1"' specs/rules/code_skill.xml &amp;&amp; test "$(grep -c '^### §' .claude/skills/zero-trust-execution/SKILL.md)" = 14 &amp;&amp; echo loaded</cmd>
+      When it does not print "loaded": stop, say which file and what was seen, build nothing.</verify>
+  </apply>
+
+  <decided by="the operator" date="2026-12-24">
+    <item id="d1">The kernel's code is redone.</item>
+    <item id="d2">Every module and every adapter is its own executable with its own process and uses the kernel as a library of database verbs. Nothing is linked into superx.</item>
+    <item id="d3">The kernel comes first, then the Claude Code adapter; superx-mod-ui is already built as its own executable in pull request 622 and moves to the new kernel afterwards.</item>
+    <item id="d4">The specs live under specs/, by issue and purpose, on a branch.</item>
+    <item id="d5">"go" to the plan as proposed: a new crate built beside the old one, its users moving over one at a time, the old one deleted when the last has moved.</item>
+  </decided>
+
+  <size proof="read">
+    <item name="source">16 files, 4,372 lines, 57 of them the unit tests of supervise.rs. 91 public functions.</item>
+    <item name="tests">57: 53 in tests/, 4 in supervise.rs.</item>
+    <item name="raw connection">Kernel::db() is called outside the kernel by superx-mod-ui alone: 33 times, in 9 of its source files.</item>
+    <part name="the database library" files="substrate message telemetry cursor parameters" lines="1420">What the new kernel is.</part>
+    <part name="the module system in the daemon" files="registry boot supervise lifecycle" lines="1913">Leaves when nothing is linked into superx. The verbs that record what is registered and whether it runs stay: every executable writes its own.</part>
+    <part name="the capture engine" files="capture" lines="470">Leaves. ensure_agent and ensure_session stay as verbs.</part>
+    <part name="the rest" files="lib error schema metamodel provision logging" lines="569">Stays, each part with its faults mended.</part>
+  </size>
+
+  <volume>
+    <item proof="earlier" source="the core UI's row counts, 2026-12-20">message 277,613 rows; telemetry_stream 759,129 rows.</item>
+    <item proof="read" source="du, 2026-12-24">The database folder is 5.1 GB on disk, the log folder 1.2 GB.</item>
+    <item proof="earlier" source="capture of 2026-10-26 and 2026-12-20">One transcript line has been 72,727 bytes and nested 21 deep, another 23 deep. Each stopped capture.</item>
+    <missing>The row counts of state_ledger, entity and cursor. The live database was not queried for this file. The cost of every scan named below grows with state_ledger, so its count is taken, with the operator's yes, before the build spec sets a time limit.</missing>
+  </volume>
+
+  <engine>
+    <version proof="read">The live server is SurrealDB 3.1.4. Cargo.lock holds the client, and the in-memory engine of the tests, at 3.2.4. So no test of the kernel runs on the engine the live instance runs on.</version>
+    <known-fault proof="earlier" source="issues 486, 488; measured 2026-10-24 on 108,034 messages">On 3.1.4 a datetime index gives rows out of order inside one second, and paging on (agent, valid_from) returned 10,855 of 104,290 rows without an error. The walk that was complete reads the record id range: SELECT ... FROM type::record('message', $from>..) LIMIT n, 1.4 s for the whole table in pages of 500, the slowest page 21 ms.</known-fault>
+    <known-fault proof="earlier" source="recon's tests, 2026-11-02">On 3.1.4 a condition "= NONE" joined by AND to one "!= NONE" drops the second.</known-fault>
+    <known-fault proof="earlier" source="issues 368, 568">One answer of more than 64 MiB closes the socket, and every request in flight on it fails.</known-fault>
+    <known-fault proof="earlier" source="issue 583">A stored object nested 21 deep stopped the engine answering. Such a line is kept as its text alone.</known-fault>
+  </engine>
+
+  <client library="surrealdb 3.2.4" proof="source" file="src/engine/remote/ws/native.rs, mod.rs">
+    <fact id="c1">It reconnects by itself when the socket closes: it tries again every second, for ever, sends each session's stored commands again (sign-in, namespace) and does not read whether they were accepted.</fact>
+    <fact id="c2">Requests in flight when the socket closes are ended. A request made while it is reconnecting waits, with no limit, until the server is back.</fact>
+    <fact id="c3">It sends a ping every 5 seconds and does not check that anything comes back. A server that holds the socket open and stays silent is never found out: the request waits for ever.</fact>
+    <fact id="c4">Its query_timeout setting reaches the embedded engine only. For a server it does nothing, so the limit has to be the kernel's own.</fact>
+    <fact id="c5">Cloning a Surreal makes a new session on the same socket. The kernel's comment (substrate.rs:35) says clones share the connection; they share the socket and not the session.</fact>
+    <meaning>c2 and c3 fit issue 452, where every read of the daemon went unanswered for hours while a new connection read normally. That they are its cause is likely and not proven.</meaning>
+  </client>
+
+  <schema files="schema/kernel.surql SUPERX_SCHEMA.md" version="2.3" stays="byte for byte">
+    <contract id="s1">SELECT and CREATE only. The present state is the newest row, worked out when read.</contract>
+    <contract id="s2">Every row id is a UUIDv7 made by the kernel (substrate.rs:564), stored as a uuid and not as text.</contract>
+    <contract id="s3">valid_from is the kernel's clock at the write, taken after the id is made.</contract>
+    <contract id="s4">Record ids, times and uuids keep their types from the database to the last use.</contract>
+    <index table="type_definition" fields="uid" unique="yes"/>
+    <index table="cursor_type" fields="uid" unique="yes"/>
+    <index table="state_ledger" fields="target, type, valid_from"/>
+    <index table="cursor" fields="subject, cursor_type, valid_from"/>
+    <index table="telemetry_stream" fields="valid_from"/>
+    <index table="telemetry_stream" fields="agent, valid_from"/>
+    <index table="message" fields="session, valid_from"/>
+    <index table="message" fields="agent, valid_from"/>
+    <index table="module" fields="uid, valid_from"/>
+    <no-index>entity.type; state_ledger by type or by payload.name; message by valid_from alone.</no-index>
+    <types seeded="metamodel.rs:41" by="boot">Nodes, tier core: node_agent, node_source, node_session, node_kernel_module, node_adapter. Attributes, tier working: attr_module_descriptor, attr_module_status, attr_lifecycle_state, attr_agent_descriptor, attr_source_descriptor, attr_session_descriptor. An executable that starts before the first boot finds none of them.</types>
+  </schema>
+
+  <!-- ============================================================ the queries -->
+  <queries proof="plan">
+    <q id="q1" at="substrate.rs:335" served="index uid">SELECT id FROM type_definition WHERE uid = $uid LIMIT 1</q>
+    <q id="q2" at="substrate.rs:453" served="SCAN of state_ledger, then a sort">SELECT target, valid_from FROM state_ledger WHERE type = $attr_type AND target.type = $entity_type AND payload.name = $name ORDER BY valid_from DESC LIMIT 1</q>
+    <q id="q3" at="substrate.rs:500 registry.rs:327" served="SCAN of entity, no limit">SELECT id FROM entity WHERE type = $type</q>
+    <q id="q4" at="substrate.rs:545" served="index target, type, valid_from, backward">SELECT payload, valid_from FROM state_ledger WHERE target = $target AND type = $type ORDER BY valid_from DESC LIMIT 1</q>
+    <q id="q5" at="message.rs:98" served="index session, valid_from">SELECT * FROM message WHERE session = $sess ORDER BY valid_from ASC LIMIT $limit</q>
+    <q id="q6" at="message.rs:123" served="index session, valid_from">SELECT * FROM message WHERE session = $sess AND valid_from > $after ORDER BY valid_from ASC LIMIT $limit</q>
+    <q id="q7" at="message.rs:150" served="index agent, valid_from, backward">SELECT * FROM message WHERE agent = $agent ORDER BY valid_from DESC LIMIT $limit</q>
+    <q id="q8" at="message.rs:175" served="SCAN of message, then a sort">SELECT * FROM message WHERE valid_from > $after ORDER BY valid_from ASC LIMIT $limit</q>
+    <q id="q9" at="message.rs:202" served="index session, valid_from, backward">SELECT valid_from FROM message WHERE session = $sess ORDER BY valid_from DESC LIMIT 1</q>
+    <q id="q10" at="message.rs:224" served="count on the index session">SELECT count() AS c FROM message WHERE session = $sess GROUP ALL</q>
+    <q id="q11" at="telemetry.rs:97" served="index agent, valid_from, backward">SELECT * FROM telemetry_stream WHERE agent = $agent ORDER BY valid_from DESC LIMIT $limit</q>
+    <q id="q12" at="telemetry.rs:117" served="index valid_from, backward">SELECT * FROM telemetry_stream ORDER BY valid_from DESC LIMIT $limit</q>
+    <q id="q13" at="telemetry.rs:144" served="index valid_from">SELECT * FROM telemetry_stream WHERE valid_from > $after ORDER BY valid_from ASC LIMIT $limit</q>
+    <q id="q14" at="cursor.rs:176" served="index uid">SELECT id FROM cursor_type WHERE uid = $uid LIMIT 1</q>
+    <q id="q15" at="cursor.rs:145" served="index subject, cursor_type, valid_from, backward">SELECT id, subject, cursor_type, last_processed, metadata, valid_from FROM cursor WHERE subject = $subject AND cursor_type = $cursor_type ORDER BY valid_from DESC LIMIT 1</q>
+    <q id="q16" at="registry.rs:289" served="index uid, valid_from, backward">SELECT * FROM module WHERE uid = $uid ORDER BY valid_from DESC LIMIT 1</q>
+    <q id="q17" at="registry.rs:307" served="index uid, valid_from">SELECT * FROM module WHERE uid = $uid ORDER BY valid_from ASC LIMIT $limit</q>
+    <write>Every write is one CREATE of one row under the id the kernel made: type_definition, entity, relation, state_ledger, message, telemetry_stream, cursor_type, cursor, module. No verb writes two rows in one call or in one transaction.</write>
+  </queries>
+
+  <!-- ============================================================ the verbs -->
+  <verbs>
+    <note>calls = round trips to the database. "used" = call sites in the source of the other crates, tests left out; "nobody" = none outside the kernel. next = what is proposed for the new kernel: keep (same meaning, mended inside), form (kept, its form changes), leaves. Every next is a proposal until the operator approves this file. With pull request 622 superx-mod-ui also calls register_module and the mark_ verbs, for its own entry. Left out below: six small methods that make no call (active_count, short_tag, total, type_uid, cancelled, is_cancelled).</note>
+
+    <group name="connect" file="substrate.rs">
+      <verb name="connect_service" at="85" calls="connect, use, sign-in" used="nobody" next="leaves">Reads the password from SUPERX_KERNEL_PASSWORD, then as the next one.</verb>
+      <verb name="connect_service_with_password" at="107" calls="connect, use, sign-in" used="superx 3, superx-adapter-antigravity 1" next="form: a time limit">Signs in as superx_kernel on the database. Writes nothing. Fails as Db.</verb>
+      <verb name="fork" at="234" calls="connect, use, sign-in" used="superx-mod-ui 1" next="keep">A second socket with the same credentials, home and running-module table. Refused as Config on a handle with no endpoint.</verb>
+      <verb name="module_db" at="200" calls="connect, use, sign-in" used="superx-mod-ui 1" next="form: the namespace of the instance">A module's own database superx/NAME as superx_mod_NAME, with the same password. The namespace is written in the code (208).</verb>
+      <verb name="from_db" at="151" calls="0" used="tests" next="keep">Wraps a connection the caller made.</verb>
+      <verb name="with_home" at="166" calls="0" used="superx 1, superx-adapter-antigravity 1" next="keep">Holds the instance's home folder.</verb>
+      <verb name="module_dir" at="178" calls="0" used="nobody: the Antigravity adapter has its own" next="keep">HOME/modules/NAME, made when asked for.</verb>
+      <verb name="endpoint" at="248" calls="0" used="boot" next="keep">The address signed in to.</verb>
+      <verb name="db" at="256" calls="0" used="superx-mod-ui 33, in 9 files" next="form: a read handle that carries the time limit and the row bound">The raw connection. Its comment says read-only; nothing enforces it.</verb>
+    </group>
+
+    <group name="types, entities, state" file="substrate.rs">
+      <verb name="ensure_type_definition" at="277" calls="1 when it exists, 2 when made, 3 when another made it first" q="q1" used="nobody" next="keep">is_acyclic is always true, sch_json always absent. Losing the race returns the winner's id.</verb>
+      <verb name="find_type" at="316" calls="1" q="q1" used="nobody" next="keep, answered from memory">NotFound when absent.</verb>
+      <verb name="find_type_opt" at="328" calls="1" q="q1" used="nobody" next="keep, answered from memory">None when absent.</verb>
+      <verb name="create_entity" at="350" calls="2" q="q1" used="nobody" next="keep, 1 call">Refused by the engine when the type is not a node.</verb>
+      <verb name="create_relation" at="369" calls="2" q="q1" used="nobody, tests alone" next="keep, 1 call">Refused by the engine when the type is not an edge.</verb>
+      <verb name="supersede_state" at="402" calls="2" q="q1" used="nobody" next="keep, 1 call">Adds a state_ledger row. Changes none.</verb>
+      <verb name="current_state" at="529" calls="2" q="q1 q4" used="superx-mod-ui 2, superx-adapter-antigravity 1" next="keep, 1 call">The payload of the newest row, or None.</verb>
+      <verb name="find_entity_by_name" at="436" calls="5 when found, 3 when not" q="q1 q1 q2 q1 q4" used="superx 1, superx-ops 1, superx-mod-ui 2, superx-adapter-antigravity 1" next="form: once, then by id">Takes the newest row that holds the name, then checks that the entity still holds it.</verb>
+      <verb name="list_named_entities" at="487" calls="2 + 2 for each entity" q="q1 q3 (q1 q4)" used="superx-ops 5, superx-mod-ui 13" next="form: pages, one query for the set">Entities with no descriptor are left out, without a word.</verb>
+    </group>
+
+    <group name="messages" file="message.rs">
+      <verb name="log_message" at="56" calls="1" used="nobody, tests alone" next="form: joined to the next">Without the line's text.</verb>
+      <verb name="log_message_line" at="67" calls="1" used="superx-adapter-antigravity 1" next="keep, and one that writes many">With raw_text, the line as the agent wrote it.</verb>
+      <verb name="session_messages" at="90" calls="1" q="q5" used="superx-ops 1, asking for 10,000 rows" next="form: pages by id, a bound in bytes">Oldest first.</verb>
+      <verb name="session_messages_since" at="114" calls="1" q="q6" used="superx-ops 1" next="form: after an id, not after a time">Strictly later than a time.</verb>
+      <verb name="agent_messages" at="142" calls="1" q="q7" used="nobody" next="leaves"/>
+      <verb name="messages_since" at="167" calls="1" q="q8" used="nobody" next="leaves"/>
+      <verb name="session_last_activity" at="191" calls="1" q="q9" used="nobody" next="leaves"/>
+      <verb name="session_message_count" at="217" calls="1" q="q10" used="superx-ops 1, once for each session listed" next="form: one query for the set"/>
+      <verb name="json_to_object" at="250" calls="0" used="tests" next="leaves">A null loses its key.</verb>
+      <verb name="line_to_object" at="258" calls="0" used="superx-mod-ui 1" next="keep">Nulls kept; an integer beyond i64 kept exact as a decimal.</verb>
+      <verb name="parsed_copy" at="266" calls="0" used="superx-adapter-antigravity 1" next="keep">None when the line nests deeper than the caller's limit.</verb>
+      <verb name="nesting_depth" at="273" calls="0" used="superx-adapter-antigravity 1" next="form: stops at the limit"/>
+      <verb name="line_value_from_json" at="297" calls="0" used="nobody" next="keep, private"/>
+      <verb name="value_from_json" at="328" calls="0" used="superx 1" next="keep">A null becomes NONE, so its key is not stored; an integer beyond i64 is rounded to a float.</verb>
+    </group>
+
+    <group name="telemetry" file="telemetry.rs">
+      <verb name="log_telemetry" at="45" calls="1" used="superx 1, superx-mod-ui 1" next="keep"/>
+      <verb name="log_telemetry_for_agent" at="64" calls="1" used="superx-adapter-antigravity 1" next="keep, and one that writes many"/>
+      <verb name="agent_telemetry" at="89" calls="1" q="q11" used="superx-ops 1" next="form: pages by id"/>
+      <verb name="recent_telemetry" at="113" calls="1" q="q12" used="superx-ops 1, superx-mod-ui 2" next="keep, a bound in bytes"/>
+      <verb name="telemetry_since" at="136" calls="1" q="q13" used="superx 1, superx-ops 1" next="form: after an id, not after a time"/>
+    </group>
+
+    <group name="cursors" file="cursor.rs">
+      <verb name="ensure_cursor_type" at="75" calls="1 when it exists, 2 when made" q="q14" used="superx-adapter-antigravity 1" next="keep, its race mended"/>
+      <verb name="write_cursor" at="104" calls="2" q="q14" used="superx-adapter-antigravity 1" next="keep, 1 call"/>
+      <verb name="latest_cursor" at="132" calls="2, or 1 when the type is absent" q="q14 q15" used="superx-adapter-antigravity 1, superx-mod-ui 1" next="keep, 1 call"/>
+    </group>
+
+    <group name="parameters" file="parameters.rs">
+      <verb name="set_parameter" at="54" calls="3, or 4 the first time" q="q1 q1" used="superx 3, superx-mod-ui 1" next="keep, 1 call">Stores {value: V} and makes the type when it is new.</verb>
+      <verb name="get_parameter" at="80" calls="3, or 1 when nobody ever set it" q="q1 q1 q4" used="superx 2, superx-ops 2, superx-mod-ui 2, superx-adapter-antigravity 1" next="keep, 1 call">None when never set. Corrupt when the row has no value key.</verb>
+    </group>
+
+    <group name="the registry" file="registry.rs">
+      <verb name="find_module_by_name" at="418" calls="5 when found, 3 when not" q="as find_entity_by_name" used="superx 5, superx-ops 2, superx-mod-ui 2, superx-adapter-antigravity 1" next="form: once, then by id"/>
+      <verb name="register_module" at="216" calls="13 the first time, 9 after" used="superx-adapter-antigravity 1, boot" next="keep: every executable writes its own entry">Makes the entity, status enabled and lifecycle enabled the first time; writes the descriptor every time; then a row of the module ledger, whose failure is logged and does not stop it.</verb>
+      <verb name="append_module_record" at="261" calls="1" used="superx 1" next="keep"/>
+      <verb name="latest_module_record" at="285" calls="1" q="q16" used="superx-ops 1, superx-mod-ui 1" next="keep"/>
+      <verb name="module_history" at="303" calls="1" q="q17" used="nobody" next="leaves"/>
+      <verb name="list_with_status" at="319" calls="2 + 4 for each entity" q="q1 q3 (q1 q4 q1 q4)" used="superx-ops 2, superx-mod-ui 2" next="form: one query for the set"/>
+      <verb name="detailed_status" at="343" calls="9" used="superx-ops 2" next="keep, by id"/>
+      <verb name="module_status" at="362" calls="7" used="superx-ops 1" next="keep, by id">None means enabled. Corrupt when the value is neither enabled nor disabled.</verb>
+      <verb name="set_module_status" at="396" calls="7" used="superx-ops 1" next="keep, by id"/>
+      <verb name="KERNEL_MODULES, KernelModule" at="156, 79" calls="0" used="superx, superx-ops, superx-mod-ui" next="leaves">The list filled when the binary is linked. needs_dir (112) promises a folder made at boot; nothing calls it.</verb>
+    </group>
+
+    <group name="lifecycle" file="lifecycle.rs">
+      <verb name="mark_starting" at="179" calls="8" used="superx-adapter-antigravity 1" next="keep, 2 calls, by id"/>
+      <verb name="mark_active" at="188" calls="8" used="superx-adapter-antigravity 1" next="keep, 2 calls, by id"/>
+      <verb name="mark_failed" at="212" calls="8" used="superx-adapter-antigravity 1" next="keep, 2 calls, by id"/>
+      <verb name="mark_disabled" at="240" calls="8" used="superx-adapter-antigravity 1" next="keep, 2 calls, by id"/>
+      <verb name="mark_skipped" at="250" calls="8" used="nobody" next="leaves"/>
+    </group>
+
+    <group name="the capture engine" file="capture.rs">
+      <verb name="ensure_agent" at="164" calls="5 when it exists, 8 when made" used="superx-adapter-antigravity 1" next="form: takes the two names">Takes an AgentAdapter for its two names, so the Antigravity adapter carries a discover and a poll that do nothing.</verb>
+      <verb name="ensure_session" at="194" calls="5 when it exists, 8 when made" used="superx-adapter-antigravity 1" next="keep"/>
+      <verb name="run_loop" at="389" used="superx 1" next="leaves"/>
+      <verb name="run_discovery, capture_tick, module_enabled, discover_paired, poll_interval_secs" at="237, 307, 360, 370, 456" used="nobody; run_discovery not even by a test" next="leaves"/>
+      <verb name="AgentAdapter, ADAPTERS, SourceRef, DiscoveredSource, TickReport" at="68, 90, 42, 56, 94" used="superx-adapter-antigravity, for ensure_agent alone" next="leaves"/>
+    </group>
+
+    <group name="boot and supervision" file="boot.rs supervise.rs">
+      <verb name="boot" at="boot.rs:119" used="superx 1" next="leaves; seeding the types stays as a verb of its own"/>
+      <verb name="spawn_reconciler, shutdown_all" at="supervise.rs:237, 295" used="superx 1 each" next="leaves"/>
+      <verb name="request_restart" at="supervise.rs:570" calls="8" used="superx-ops 1" next="leaves"/>
+      <verb name="module_token, CancelToken" at="supervise.rs:141, 64" used="superx-mod-ui; not after pull request 622" next="leaves"/>
+      <verb name="reconcile_once, module_is_running, module_started_at, running_modules, module_gave_up, module_failure_count" at="supervise.rs:262, 155, 161, 167, 175, 184" used="nobody, tests alone" next="leaves"/>
+    </group>
+
+    <group name="provisioning, by the operator with the root password" file="provision.rs">
+      <verb name="server_reachable" at="19" used="superx 3" next="form: a time limit"/>
+      <verb name="escape_surql" at="26" used="tests" next="keep, private"/>
+      <verb name="apply_schema_as_root" at="39" used="superx 1" next="keep"/>
+      <verb name="provision_module_schema" at="72" used="superx 1" next="form: the namespace of the instance"/>
+      <verb name="is_already_exists" at="97" used="nobody" next="leaves">Knows an error by its wording.</verb>
+      <verb name="upgrade_kernel_schema" at="111" used="superx 1" next="keep, the error known by its kind if the client gives one"/>
+    </group>
+
+    <group name="the log" file="logging.rs">
+      <verb name="init_instance" at="187" used="superx 1" next="form: no list of linked modules">The daily file superx.log.DATE and one file for each linked module.</verb>
+      <verb name="init_with_filter" at="78" used="superx-adapter-antigravity 1" next="keep"/>
+      <verb name="init, init_default" at="67, 50" used="nobody" next="leaves"/>
+    </group>
+  </verbs>
+
+  <!-- ============================================================ the rows: what the new kernel must write the same -->
+  <rows binding="the new kernel writes these exactly, while the old one is in use and after">
+    <state attr="attr_module_descriptor" on="node_kernel_module, node_adapter">{name, version, kind: "kernel_module" or "adapter", depends_on: [names]}</state>
+    <state attr="attr_module_status">{value: "enabled" or "disabled"}</state>
+    <state attr="attr_lifecycle_state">{tag: enabled, starting, active, failed, skipped or disabled; error and failed_during when failed; reason when skipped; startup_duration_ms when active}. An unknown tag is an error when read, never a default.</state>
+    <state attr="attr_agent_descriptor" on="node_agent">{name, adapter}. The comment at metamodel.rs:38 also names a locator; none is written.</state>
+    <state attr="attr_source_descriptor" on="node_source">{name: "AGENT/SOURCE", locator, adapter}</state>
+    <state attr="attr_session_descriptor" on="node_session">{name: "AGENT/KEY", session: "KEY", locator}</state>
+    <state attr="any parameter">{value: V}, on the entity of the module that owns it; the kernel's own on the entity named "kernel".</state>
+    <event name="agent_discovered" subject="the agent" agent="the agent">{agent}</event>
+    <event name="session_discovered" subject="the session" agent="the agent">{session: "KEY", name: "AGENT/KEY"}</event>
+    <event name="module_starting, module_active, module_failed, module_disabled, module_skipped" subject="the module">{name}, with startup_duration_ms, or error and failed_during, or reason</event>
+    <leaving name="with the module system">system_boot {service_account, endpoint}; boot_complete {active, total, duration_ms}; module_started, module_start_failed, module_start_abandoned and module_stopped {module, version}. These four say "module" where the five above say "name".</leaving>
+    <leaving name="with the capture engine">source_discovered {source, locator}; discovery_error {adapter, error}; capture_error {source, error}.</leaving>
+    <message>session, agent, role, content (empty when the event has none), raw (the parsed copy, absent when nested too deep), raw_text (the line exactly as written), seq, emitted_at, valid_from.</message>
+    <missing-field>MessageRecord (message.rs:18) has no raw_text, though the query reads it. No verb gives a reader the line as written; superx-mod-ui asks for it over the raw connection.</missing-field>
+  </rows>
+
+  <!-- ============================================================ what runs by itself -->
+  <running proof="read">
+    <loop name="capture" at="capture.rs:389" wait="attr_capture_interval_secs, 2 s when unset, read once when the loop starts">
+      <pass state="on main, no adapter linked" calls="7" scans="1">Is capture enabled, asked by name. It finds nothing to capture.</pass>
+      <after-failure>Logged as a warning, tried again after the same wait. The wait does not grow.</after-failure>
+      <after-stop>Seen between sources and during the wait. A call in flight is waited for, without a limit.</after-stop>
+    </loop>
+    <loop name="reconciler" at="supervise.rs:241" wait="attr_kernel_reconcile_secs, 5 s when unset, never under 1, read every pass">
+      <pass calls="6, and 13 for each running module; 2 more for each parameter that is set" scans="1, and 2 for each running module">For each linked module: is it enabled, does it run, was a restart asked for. All asked by name.</pass>
+      <after-failure>A module that fails to start waits 1 s, doubled each time up to 60 s, and is given up after 5 failures in 300 s until the operator restarts it. No random spread. The five values are parameters on the kernel's entity.</after-failure>
+    </loop>
+    <idle-cost how="worked out from the passes above, at the longest rate, the time of the passes themselves left out">
+      <case name="main today, 3 linked modules" calls-a-minute="750" scans-a-minute="114"/>
+      <case name="after pull request 622, 2 linked modules" calls-a-minute="594" scans-a-minute="90"/>
+      <case name="the new kernel with nothing linked" calls-a-minute="0" scans-a-minute="0">It has no loop. What an executable costs when idle is its own spec's to state.</case>
+      <not-the-live-one>The live daemon is an older build with the old adapters linked. Its idle cost is higher and was not counted.</not-the-live-one>
+    </idle-cost>
+    <boot proof="run" on="the kernel's own two modules">The first boot writes 11 types, 2 entities, 10 states, 6 events and 2 ledger rows; each later boot 6 states, 6 events and 2 ledger rows. Three idle passes of the reconciler write nothing.</boot>
+    <stop at="crates/superx/src/lib.rs:292">On a signal: the loops are told, every module's shutdown is awaited with no limit, then the capture loop is awaited with no limit. This is where a restart hung on 2026-10-12 (issue 452).</stop>
+    <load-at-most>The daemon's two loops make one call at a time each. A module makes as many as it likes. Nothing bounds the bytes of one call.</load-at-most>
+  </running>
+
+  <parameters>
+    <param name="attr_capture_interval_secs" on="capture" fallback="2" shape="whole number" wrong-shape="the fallback, unsaid" zero="accepted: see f7" next="leaves"/>
+    <param name="attr_kernel_reconcile_secs" on="kernel" fallback="5" next="leaves"/>
+    <param name="attr_kernel_module_backoff_base_ms" on="kernel" fallback="1000" next="leaves"/>
+    <param name="attr_kernel_module_backoff_max_ms" on="kernel" fallback="60000" next="leaves"/>
+    <param name="attr_kernel_module_restart_ceiling" on="kernel" fallback="5" next="leaves"/>
+    <param name="attr_kernel_module_restart_window_secs" on="kernel" fallback="300" next="leaves"/>
+    <param name="attr_module_restart_at" on="the module" fallback="none" shape="RFC 3339 time" next="leaves"/>
+    <environment>SUPERX_KERNEL_PASSWORD, SUPERX_LOG_DIR (logs), SUPERX_LOG (info).</environment>
+    <missing>No parameter for the time limit of a call, the rows or bytes of a read, the rows of a batch. The new kernel needs all four; the first cannot live in the database it limits, so the caller gives it when it connects.</missing>
+  </parameters>
+
+  <!-- ============================================================ what is wrong -->
+  <faults order="what can stop or load the live instance first">
+    <f id="f1" sev="block" rule="every-wait-has-a-limit" at="every call; substrate.rs:115" proof="run read">No call has a time limit. Connecting to a port that accepts and never answers had not returned after 8 seconds, when the check gave up. A closed port answers in 25 ms.</f>
+    <f id="f2" sev="block" rule="no-scan-in-a-loop" at="substrate.rs:453; capture.rs:436; supervise.rs:244, 265, 513" proof="plan log">Lookup by name reads state_ledger whole, and an idle daemon does it on every pass. In the live log the UI's lookup of its own entry, which is this scan, went unanswered 18 times on 2026-12-22 and 21 times on 2026-12-23; the module list, which makes 4 calls for each module, 33 and 9 times.</f>
+    <f id="f3" sev="block" rule="one-failure-stays-one-failure" at="capture.rs:144; registry.rs:220" proof="run read">Finding and then making is not one step. Eight tasks that ensured the same session at once made eight entities, with no error (run). register_module is built the same way (read). While one daemon did all capture this could not show; with each adapter in its own process it can. A process that dies between the two writes leaves an entity with no name, for ever.</f>
+    <f id="f4" sev="block" rule="a-failure-is-never-an-empty-answer" at="substrate.rs:453-476" proof="run">A name can be lost. Entity A holds the name x; B takes x and is renamed y. The lookup of x finds B's older row, sees that B is now y, and answers None though A still holds x. An ensure_ verb then makes a second x.</f>
+    <f id="f5" sev="block" rule="every-read-is-bounded" at="message.rs:90, 114; substrate.rs:500; registry.rs:327" proof="read">Reads are bounded in rows by the caller and in bytes by nothing; the two listings by neither. superx-ops asks for 10,000 whole messages, each with its line twice over (raw and raw_text). Past 64 MiB the answer closes the socket.</f>
+    <f id="f6" sev="block" rule="every-read-is-bounded" at="message.rs:123; telemetry.rs:144" proof="run">Reading on from a time loses rows. Five messages of one instant, read by a page of 2 and then "since" its last: 2, then 0. Three never appear.</f>
+    <f id="f7" sev="block" rule="no-turn-without-progress-or-a-wait" at="capture.rs:464, 416" proof="run read">The interval parameter set to 0 is accepted (run), and the loop then turns with no wait (read), a scan each turn.</f>
+    <f id="f8" sev="block" rule="one-question-not-one-per-item" at="substrate.rs:506; registry.rs:333" proof="read">The listings ask two and four questions for each entity. At 100 sessions one list is 202 calls.</f>
+    <f id="f9" sev="block" rule="no-scan-in-a-loop" at="substrate.rs:351, 376, 408, 442, 443, 534; cursor.rs:111, 139" proof="read">Each verb looks its type up again, though a type never changes. It doubles the calls of nearly every verb.</f>
+    <f id="f10" sev="block" rule="every-task-is-owned" at="supervise.rs:238, 366" proof="read">The reconciler is started and its handle dropped. It awaits a module's startup in its own task, so a startup that hangs or panics ends all supervision, in silence. Boot guards against the panic (boot.rs:394); the reconciler does not.</f>
+    <f id="f11" sev="block" rule="stop-is-bounded" at="supervise.rs:474; crates/superx/src/lib.rs:302" proof="read">A stop waits on each module and on the capture loop with no limit.</f>
+    <f id="f12" sev="block" rule="batches-not-rows-not-everything" at="message.rs:80; telemetry.rs:79" proof="read">One round trip for each captured line. No verb writes many rows.</f>
+    <f id="f13" sev="block" rule="no-error-is-swallowed" at="capture.rs:376" proof="read">An adapter whose discovery fails is skipped with no log line and no event.</f>
+    <f id="f14" sev="block" rule="failure-backs-off" at="capture.rs:411" proof="read">A failing capture pass is tried at the same rate for as long as it fails, one warning each time.</f>
+    <f id="f15" sev="block" rule="no-recursion-on-data" at="message.rs:273, 297, 328" proof="read">The three walks of a line call themselves as deep as the line goes. serde_json stops at 128 by default, so the depth is bounded by the library and not by the kernel.</f>
+    <f id="f16" sev="block" rule="a-parameter-is-checked" at="capture.rs:463; supervise.rs:554" proof="read">A parameter of the wrong shape runs on its fallback, and nobody is told.</f>
+    <f id="f17" sev="block" rule="no-scan-in-a-loop" at="message.rs:175" proof="plan">messages_since reads the whole message table. Nobody calls it.</f>
+    <f id="f18" sev="fix" rule="types-say-what-it-is" at="cursor.rs:92" proof="run">ensure_cursor_type loses its race: of eight at once, one succeeded and seven were refused by the engine. ensure_type_definition handles the same case; all eight succeeded. SUPERX_SCHEMA.md section 4 says both do.</f>
+    <f id="f19" sev="block" rule="policy-is-a-parameter" at="substrate.rs:208, 210; provision.rs:86" proof="read">The namespace "superx" is written in the code for module databases, though the instance's namespace is a setting.</f>
+    <f id="f20" sev="fix" rule="errors-are-typed" at="error.rs:22-42; provision.rs:97" proof="read">Four of the five error cases hold a plain string, and "already exists" is known by its wording.</f>
+    <f id="f21" sev="block" rule="queries-bind-and-stay-typed" at="substrate.rs:200, 256; crates/superx-mod-ui/src/server.rs:1198" proof="read">The raw connections, to the kernel's database (db) and to a module's own (module_db), go round every rule of the kernel. The UI's console writes its history row over the second, with an id the engine makes.</f>
+    <f id="f22" sev="block" rule="nothing-is-dropped-in-silence" at="logging.rs:165, 87" proof="read source">A linked module's log file is opened once and never changed at midnight, so later days go into the first day's file. The main log drops lines without a count when 128,000 are waiting. The kernel deletes no log: 1.2 GB today.</f>
+    <f id="f23" sev="fix" rule="one-job-per-file" at="substrate.rs 618, supervise.rs 602, registry.rs 514 lines; boot.rs:119, 267 lines in one function" proof="read">Over the limits of 500 lines a file and 60 a function.</f>
+    <f id="f24" sev="fix" rule="nothing-dead" at="registry.rs:112; capture.rs:237; message.rs:142, 167, 191; registry.rs:303; logging.rs:50" proof="read">Public, and called by no program.</f>
+  </faults>
+
+  <count of="superx-kernel/src" how="every pattern check of code.xml run with its marker, and every lint check through cargo clippy with the values of the parameters element, 2026-12-24">
+    <pattern rule="decisions-are-pure" n="2">supervise.rs:353, 503</pattern>
+    <pattern rule="every-loop-has-a-bound" n="3">capture.rs:396; supervise.rs:72, 243</pattern>
+    <pattern rule="no-scan-in-a-loop" n="22">the definitions of the four verbs and every call of them; none carries the marker</pattern>
+    <pattern rule="every-read-is-bounded" n="3">message.rs:224 (one row, a count); registry.rs:327; substrate.rs:500</pattern>
+    <pattern rule="every-task-is-owned" n="1">supervise.rs:238</pattern>
+    <pattern rule="no-panic" n="1">boot.rs:248</pattern>
+    <pattern rule="no-error-is-swallowed" n="4">lifecycle.rs:133, 134, 137, 299</pattern>
+    <pattern rule="no-sleep-no-clock-in-a-test" n="8">tests/capture_loop.rs 2, tests/supervise_failure.rs 6</pattern>
+    <lint name="missing_docs" n="36"/>
+    <lint name="clippy::missing_errors_doc" n="18"/>
+    <lint name="clippy::indexing_slicing" n="6">boot.rs 5; capture.rs:324</lint>
+    <lint name="clippy::cast_possible_wrap" n="4">boot.rs:370, 374; lifecycle.rs:93, 205</lint>
+    <lint name="clippy::cognitive_complexity" n="2">boot.rs:119; supervise.rs:357</lint>
+    <lint name="clippy::wildcard_enum_match_arm" n="2">message.rs:277, 284</lint>
+    <lint name="unsafe_code" n="2">registry.rs:155, both from the linkme macro</lint>
+    <lint name="clippy::cast_sign_loss" n="1">lifecycle.rs:130</lint>
+    <lint name="clippy::expect_used" n="1">boot.rs:246</lint>
+    <lint name="clippy::print_stderr" n="1">logging.rs:174</lint>
+    <lint name="clippy::too_many_lines" n="1">boot.rs:119</lint>
+    <zero>Every other pattern and lint check of code.xml: no hit. No unwrap, no panic!, no unbounded channel, no query built from text, no write other than CREATE.</zero>
+    <review>The checks of kind review are answered by the faults above where the answer is a breach. They were not answered one by one for the parts that leave.</review>
+  </count>
+
+  <!-- ============================================================ the tests -->
+  <tests of="crates/superx-kernel/tests" total="57">
+    <keep file="substrate.rs" n="14">Sign-in; types made once and refused twice; entity, relation and state each refuse a type of the wrong category; state: none before a write, newest wins, history kept; a fork needs credentials; the wording of "already exists".</keep>
+    <keep file="telemetry.rs" n="4">Newest first and limited; "since" leaves out the boundary; the subject comes back typed; a subject that is not an entity is refused.</keep>
+    <keep file="parameters.rs" n="4">Set and get; newest wins, history kept; never set is None; a row of the wrong shape is Corrupt.</keep>
+    <keep file="registry.rs" n="8">Registered once by name; the version follows; listing; None for the unknown; adapters and modules apart; status set and read; the ledger's rows; a broken ledger does not stop a registration.</keep>
+    <keep file="lifecycle.rs" n="4">Each mark is read back; each writes its event with the module as subject; the unknown is NotFound; an unknown tag is Corrupt.</keep>
+    <keep file="logging.rs" n="1">The folder is made, a line written, the file flushed, a second start refused.</keep>
+    <leaves file="boot.rs" n="3"/>
+    <leaves file="supervise.rs" n="9"/>
+    <leaves file="supervise_failure.rs" n="5"/>
+    <leaves file="capture_loop.rs" n="1"/>
+    <leaves file="src/supervise.rs" n="4"/>
+    <untested>In the kernel's own tests: every message verb, every cursor verb, the conversions from JSON, agent_telemetry, connecting, provisioning, any call that fails in flight, any call that never answers. What message.rs and cursor.rs have of tests is in other crates; agent_messages, messages_since and session_last_activity have none anywhere.</untested>
+  </tests>
+
+  <!-- ============================================================ what the new kernel must hold -->
+  <must-hold>
+    <item id="m1">The rows of the element rows, the same from both kernels. A test writes each row with both and compares them field by field.</item>
+    <item id="m2">Every call under a time limit. One trait holds every call, so a test can count, fail and hold each. (f1)</item>
+    <item id="m3">Type ids and named entities are looked up once and held. No verb called by id makes a lookup by name. (f2, f9)</item>
+    <item id="m4">Two processes that ensure the same name at once end with one entity. (f3, f18)</item>
+    <item id="m5">A name resolves to the entity that holds it now. (f4)</item>
+    <item id="m6">Every read has a bound in rows and in bytes and goes on from an id. No row is lost between pages. (f5, f6)</item>
+    <item id="m7">A listing is one query for the set. (f8)</item>
+    <item id="m8">Many messages or events in one call, whole or not at all, the count a parameter. (f12)</item>
+    <item id="m9">No loop, no task and no global list in the kernel. (f7, f10, f11, f13, f14)</item>
+    <item id="m10">A reader can get the line as written. (rows, missing-field)</item>
+    <item id="m11">Tests run on the engine version the live instance runs, or the difference is named and the queries the kernel relies on are checked on both.</item>
+    <item id="m12">Capture loses nothing in the change: before an adapter moves, the rows it writes through the new kernel are compared with what the live one wrote for the same sessions, line by line.</item>
+  </must-hold>
+
+  <moving order="one at a time; each can go back to the old kernel">
+    <step n="1">The new kernel, with its tests. No program uses it.</step>
+    <step n="2">The Claude Code adapter, its first user, compared with the live capture before it takes over.</step>
+    <step n="3">superx-adapter-antigravity.</step>
+    <step n="4">superx-mod-ui, with the raw connection's uses.</step>
+    <step n="5">superx and superx-ops: what is left of them starts, stops and lists the executables. Today "superx modules" sees linked modules only (crates/superx-ops/src/lib.rs:78, 126, 196), so it cannot show or switch an adapter that is its own program.</step>
+    <step n="6">The old crate is deleted. The job is not done before this step.</step>
+    <freeze>Until then the old crate gets no new feature.</freeze>
+    <guard>CI and the hook on this machine protect crates/superx-kernel/ by its path. A new crate is not covered until its path is added to both.</guard>
+  </moving>
+
+  <open for="the operator">
+    <question id="o1" blocks="the build spec">How two processes are kept from making the same entity twice (m4). (a) A unique index, a schema change: the engine refuses the second. (b) An entity's id worked out from its type and name, no schema change: the second CREATE hits the same id, but such an id is not a UUIDv7, which contract s2 requires. (c) One owner for each name, by rule alone: nothing enforces it. Proposed: (a), because the engine then holds the rule. state_ledger keeps names inside its payload and holds many rows for one name, so (a) needs its own small design first.</question>
+    <question id="o2" blocks="the build spec">The name and folder of the new crate.</question>
+    <question id="o3" blocks="nothing yet">The raw connection (db): a read handle with the limits built in, or a verb for each of the UI's queries. Proposed: the handle.</question>
+    <question id="o4" blocks="nothing yet">Indexes on entity.type and on message.valid_from. With ids held in memory and reads by id range neither is needed to start. Proposed: none now.</question>
+    <question id="o5" blocks="step 2">Reading the live row counts of state_ledger, entity and cursor, once.</question>
+  </open>
+
+  <spec-checks of="code.xml, every check of kind spec">
+    <check rule="policy-is-a-parameter">The element parameters.</check>
+    <check rule="a-parameter-is-live-and-cheap">The wait attributes of the element running: the capture interval once, the reconcile interval every pass, the four retry values on a failure.</check>
+    <check rule="no-turn-without-progress-or-a-wait">The element running, and f7 for the combination that breaks it.</check>
+    <check rule="failure-backs-off">The after-failure lines of running, and f14.</check>
+    <check rule="every-call-is-named-and-costed">The elements queries and verbs.</check>
+    <check rule="the-database-is-shared">load-at-most, and f5.</check>
+    <check rule="batches-not-rows-not-everything">f12 and m8. The size and cost of a batch are the build spec's.</check>
+    <check rule="backfill-is-the-same-path">Not the kernel's: an adapter feeds its own backfill.</check>
+    <check rule="independent-work-runs-together-under-a-limit">Today nothing in the kernel runs together. What may is each executable's spec's.</check>
+    <check rule="a-test-for-every-behaviour">The element tests, and the numbered list of must-hold.</check>
+    <check rule="a-spec-is-walked-as-running-code">The element running, and the faults it led to.</check>
+    <check rule="a-spec-states-volume">The element volume, with what is missing named.</check>
+  </spec-checks>
+
+  <not-checked>
+    <item>The live database: not queried, so no time given here was measured on it.</item>
+    <item>The cause of issue 452: c2 and c3 fit it and were not reproduced.</item>
+    <item>The plans were asked on small tables (2,000 rows). The engine could choose otherwise on large ones.</item>
+    <item>The 33 uses of the raw connection in superx-mod-ui: counted, their queries not costed here.</item>
+    <item>The provisioning verbs were read and not run.</item>
+  </not-checked>
+</kernel-spec>
