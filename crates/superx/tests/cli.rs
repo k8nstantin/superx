@@ -211,11 +211,12 @@ async fn module_cli_routing() -> Result<(), Box<dyn Error>> {
         .expect_err("unknown module");
     assert!(err.contains("modules list"), "{err}");
 
-    // Known module (hello is compiled into this binary) routes to its
-    // own CLI — usage error proves the hook fired.
-    let err = superx::run_module_cli(&kernel, &["hello".to_string()])
+    // Known module (ui is compiled into this binary) routes to its
+    // own CLI — its usage error for an argument it does not know
+    // proves the hook fired.
+    let err = superx::run_module_cli(&kernel, &["ui".to_string(), "no-such-command".to_string()])
         .await
-        .expect_err("hello usage");
-    assert!(err.contains("usage: superx hello greet"), "{err}");
+        .expect_err("ui usage");
+    assert!(err.contains("usage: superx ui"), "{err}");
     Ok(())
 }

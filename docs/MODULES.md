@@ -1,5 +1,14 @@
 # Contributing a SuperX Module
 
+> **2026-12-24: the contract below is retired.** It describes a module
+> linked into the `superx` daemon. By the operator's order a module is
+> now **its own executable**, with its own process, using the kernel as
+> a library of database verbs; nothing new is linked into the daemon.
+> Copy [`crates/superx-adapter-antigravity`](../crates/superx-adapter-antigravity):
+> start, stop, status, run. This guide is written anew when
+> `superx-mod-ui` has moved out and the module system has left the
+> kernel (issue #616). The rule on the kernel below still holds.
+
 > ## ⛔ THE KERNEL IS OFF LIMITS
 >
 > **A module writes code in `crates/superx-mod-<name>/` and NOWHERE
@@ -24,9 +33,7 @@ through the substrate and the telemetry firehose. **Modules consume
 the kernel; they never modify it** (see the banner above — it is the
 first and last rule of this contract).
 
-The reference implementation is
-[`crates/superx-mod-hello`](../crates/superx-mod-hello) — copy it.
-The full-scale example is the UI module
+The one module still built this way is the UI module
 ([`crates/superx-mod-ui`](../crates/superx-mod-ui)).
 
 ## The contract, step by step
@@ -79,8 +86,8 @@ The full-scale example is the UI module
    substrate parameters on YOUR registry entity
    (`kernel.get_parameter`); bootstrap fallbacks carry `skill-allow`
    markers and must be overridable.
-9. **Tests + gates**: contract tests on the `mem://` engine (see
-   hello's tests); the repo gates are `cargo test --workspace`,
+9. **Tests + gates**: contract tests on the `mem://` engine; the
+   repo gates are `cargo test --workspace`,
    `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
    `python3 tools/skill_audit.py` — all green before any PR.
 10. **Process**: GitHub issue → branch `feat/<issue>-…` → PR
