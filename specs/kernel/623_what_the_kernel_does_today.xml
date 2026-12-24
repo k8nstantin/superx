@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   SuperX, kernel spec: what superx-kernel does today. The base of the new kernel.
-  File version 2 (2026-12-24). One file, whole. Its GitHub issue is #623; the plan it belongs to is #616 (its step 0).
+  File version 3 (2026-12-24): what the build spec of issue 624 found by running it. One file, whole. Its GitHub issue is #623; the plan it belongs to is #616 (its step 0).
   Files of this folder are named by their issue and their purpose: specs/kernel/<issue>_<purpose>.xml.
 
   It orders no code. It records what the kernel does, so that a new kernel built beside it writes the same rows, keeps
@@ -16,7 +16,7 @@
     earlier  measured on an earlier day by the source named
   File names without a folder are under crates/superx-kernel/src/.
 -->
-<kernel-spec product="SuperX" name="what the kernel does today" issue="623" plan="616" version="2" date="2026-12-24"
+<kernel-spec product="SuperX" name="what the kernel does today" issue="623" plan="616" version="3" date="2026-12-24"
              of="origin/main d84b37511366b2d8082679e620eab208d4f0bdb5">
 
   <start>This file is a record, not an order to build. The build specs of the new kernel are files of their own in this folder, each with its issue; each names this file and says which verbs, rows and faults it takes up. A builder who finds the code and this file in disagreement stops and says so. No file under crates/superx-kernel/, schema/ and SUPERX_SCHEMA.md is changed on the strength of this file.</start>
@@ -38,6 +38,7 @@
     <item id="d3">The kernel comes first, then the Claude Code adapter; superx-mod-ui is already built as its own executable in pull request 622 and moves to the new kernel afterwards.</item>
     <item id="d4">The specs live under specs/, by issue and purpose, on a branch.</item>
     <item id="d5">"go" to the plan as proposed: a new crate built beside the old one, its users moving over one at a time, the old one deleted when the last has moved.</item>
+    <item id="d7">The new crate is superx-jeffe, in crates/superx-jeffe/.</item>
     <item id="d6">The old capture is taken out, not run beside the new one and not compared with it.</item>
   </decided>
 
@@ -60,10 +61,10 @@
 
   <engine>
     <version proof="read">The live server is SurrealDB 3.1.4. Cargo.lock holds the client, and the in-memory engine of the tests, at 3.2.4. So no test of the kernel runs on the engine the live instance runs on.</version>
-    <known-fault proof="earlier" source="issues 486, 488; measured 2026-10-24 on 108,034 messages">On 3.1.4 a datetime index gives rows out of order inside one second, and paging on (agent, valid_from) returned 10,855 of 104,290 rows without an error. The walk that was complete reads the record id range: SELECT ... FROM type::record('message', $from>..) LIMIT n, 1.4 s for the whole table in pages of 500, the slowest page 21 ms.</known-fault>
+    <known-fault proof="earlier" source="issues 486, 488; measured 2026-10-24 on 108,034 messages">On 3.1.4 a datetime index gives rows out of order inside one second (run 2026-12-24: only a time of a whole millisecond is misplaced, and 3.2.4 does the same), and paging on (agent, valid_from) returned 10,855 of 104,290 rows without an error. The walk that was complete reads the record id range: SELECT ... FROM type::record('message', $from>..) LIMIT n, 1.4 s for the whole table in pages of 500, the slowest page 21 ms.</known-fault>
     <known-fault proof="earlier" source="recon's tests, 2026-11-02">On 3.1.4 a condition "= NONE" joined by AND to one "!= NONE" drops the second.</known-fault>
     <known-fault proof="earlier" source="issues 368, 568">One answer of more than 64 MiB closes the socket, and every request in flight on it fails.</known-fault>
-    <known-fault proof="earlier" source="issue 583">A stored object nested 21 deep stopped the engine answering. Such a line is kept as its text alone.</known-fault>
+    <known-fault proof="run" source="issue 583; run 2026-12-24 on a scratch 3.1.4">A message nested too deep, or of too many parts, is dropped by the server without an answer; the socket stays good and later calls are answered. By the old kernel's one-row call 17 levels of objects are written and 18 get no answer. Of numbers in one line, 499,900 are written and 500,000 get no answer. With no time limit (f1) the caller waits for ever: that is how a line nested 21 deep stopped capture. The numbers are in 624_superx_jeffe.xml, e1 to e3.</known-fault>
   </engine>
 
   <client library="surrealdb 3.2.4" proof="source" file="src/engine/remote/ws/native.rs, mod.rs">
@@ -380,7 +381,6 @@
   </moving>
 
   <open for="the operator">
-    <question id="o2" blocks="the build spec">The name and folder of the new crate.</question>
     <question id="o3" blocks="nothing yet">The raw connection (db): a read handle with the limits built in, or a verb for each of the UI's queries. Proposed: the handle.</question>
     <question id="o4" blocks="nothing yet">Indexes on entity.type and on message.valid_from. With ids held in memory and reads by id range neither is needed to start. Proposed: none now.</question>
     <question id="o5" blocks="step 2">Reading the live row counts of state_ledger, entity and cursor, once.</question>

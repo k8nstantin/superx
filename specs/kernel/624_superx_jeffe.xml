@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, build spec: superx-jeffe, the new kernel. File version 1 (2026-12-24). One file, whole. Its GitHub issue is #624.
+  It is step 1 of the element moving of specs/kernel/623_what_the_kernel_does_today.xml, the record it is built from.
+  How a claim was checked is said by "proof", as in that file: read (the code at origin/main d84b3751), source (the library
+  at the version in Cargo.lock), run (2026-12-24, made-up rows, a scratch SurrealDB 3.1.4, the live version, in memory and on
+  disk, and the in-memory engine 3.2.4 of the tests; the client unoptimised, so a time is an upper figure).
+-->
+<task id="k01" name="superx-jeffe" issue="624" plan="616" record="specs/kernel/623_what_the_kernel_does_today.xml" version="1" date="2026-12-24"
+      builds="crates/superx-jeffe/ Cargo.toml Cargo.lock BLUEPRINT.md .github/workflows/skill-audit.yml">
+
+  <start>Nothing is built before the operator approves this file. Then: one branch, feat/624-superx-jeffe, cut from origin/main once this file is on main, and one pull request into main. The builder does not merge, deploy, or touch the live instance, its databases or ~/.local/bin. When something this file needs is missing, or two of its lines disagree, the builder stops and says what; it builds nothing around it.</start>
+
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">Both bind this file and the code. superx-jeffe is new code: every group but "existing". The crate switches on every lint those rules name, for itself.</code-rules>
+
+  <apply>The builder reads these files itself, by path, whole, in the run that builds, before the first change.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code_skill.xml">How the code rules are applied.</file>
+    <file path=".claude/skills/zero-trust-execution/SKILL.md" full="/Users/calexander/gryphon/SuperX/.claude/skills/zero-trust-execution/SKILL.md">The mandates of this repository.</file>
+    <file path="specs/kernel/623_what_the_kernel_does_today.xml" full="/Users/calexander/gryphon/SuperX/specs/kernel/623_what_the_kernel_does_today.xml">The record: the rows, the faults (f), what must hold (m).</file>
+    <verify>From the root of the checkout; it prints "loaded" only when the four are there and are the ones this file was written against:
+      <cmd>test -s .claude/skills/zero-trust-execution/SKILL.md &amp;&amp; grep -q '&lt;rules product="SuperX" name="code" version="2"' specs/rules/code.xml &amp;&amp; test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;skill product="SuperX" name="code" rules="specs/rules/code.xml" version="1"' specs/rules/code_skill.xml &amp;&amp; grep -q '&lt;kernel-spec product="SuperX" name="what the kernel does today" issue="623" plan="616" version="3"' specs/kernel/623_what_the_kernel_does_today.xml &amp;&amp; echo loaded</cmd>
+      When it does not print "loaded": stop, say which file and what was seen.</verify>
+  </apply>
+
+  <what>A library of database verbs, and nothing that runs by itself: no loop, no task, no global list, no command, no module system (m9). It has what an adapter in its own process needs, because the Claude Code adapter is its first user. What the UI, superx and superx-ops need besides is added when each moves (the element later), so that nothing is built that nobody calls.</what>
+
+  <!-- ============================================================ what the design rests on -->
+  <facts>
+    <fact id="e1" proof="run source">The live server drops, without an answer, a message it takes as too nested or as holding too many parts: its message format's reader stops at 64 tables deep and 1,000,000 tables. The socket stays good and later calls on it are answered; the dropped call is never answered, so a caller with no time limit waits for ever. Surrealdb-types 3.2.4 lifted both limits for what it reads; whether a server of that version does was not run.</fact>
+    <fact id="e2" proof="run">Nesting, for a value held in a field of a row: 16 levels of objects are written and 17 get no answer; arrays, 23 and 24. With the old kernel's one-row call it is one level more. So a line nested 21 deep was dropped, not slow (issue 583).</fact>
+    <fact id="e3" proof="run">Parts: a number is 2, an object 2 and 1 more for each key, besides its values. 499,900 numbers in one line are written in 0.6 s, 500,000 get no answer; that is a line of 1 MB.</fact>
+    <fact id="e4" proof="run source">A message over 64 MiB is refused by the client before it is sent, with an error, and the socket stays good.</fact>
+    <fact id="e5" proof="run">A call given up at its limit can still be done later. With the server frozen, writes given up on were there once it went on; with the server killed, the first was written after its restart. The client's queue holds what it is given without a bound unless a capacity is set; with a capacity of 1, the second and third writes given up on never landed.</fact>
+    <fact id="e6" proof="run">Several INSERTs between BEGIN and COMMIT are written whole or not at all, a new entity and the rows that point at it together, with the schema's own checks. An empty list is allowed.</fact>
+    <fact id="e7" proof="run">A row whose id exists is refused as AlreadyExists, a kind and not a wording, and everything beside it is refused with it. Of 50 writes, each sent twice at once and once more, 50 landed, once each; the others were refused as AlreadyExists or as a conflict. Both engines.</fact>
+    <fact id="e8" proof="run">The time index sorts a time of a whole millisecond wrongly inside its second: .178000 came after .178999. Times that are never a whole millisecond sorted right. Both engines, so an upgrade does not mend it.</fact>
+    <fact id="e9" proof="run">One row a call: 0.55 ms. 100 rows of 2 KB a call: 15 ms; 500: 71 ms; 1,000: 154 ms; 100 rows of 50 KB: 155 ms. So about 0.15 ms a row from 100 rows on.</fact>
+    <fact id="e10" proof="run">The newest row of one (target, type) or one (subject, cursor type) is one index entry: 0.23 ms, the same with 5,000 older rows. Written inside a closure or a subquery over a list it is not: it reads the whole history (28 ms at 5,000) or the whole table (40 ms an item at 100,000 rows). The same statement many times in one request keeps the index: 100 in 7 ms, 500 in 38 ms.</fact>
+    <fact id="e11" proof="run">state_ledger walked by id, 1,000 rows a page: 17 ms the slowest page, 110 ms for 6,318 rows; every row once.</fact>
+    <fact id="e12" proof="read" at="crates/superx-mod-ui/src/activity.rs:168, span.rs:22, newrows.rs">The UI finds new messages and events by id and by time, and counts on two things: a row is there within 10 s of its valid_from, and its id was made at most 2 s before it. A row that breaks either is not seen until the UI starts again.</fact>
+  </facts>
+
+  <volume>
+    <item proof="earlier" source="2026-12-20">277,613 messages and 759,129 events. At e9's rate, a million rows are written in about 150 s.</item>
+    <missing>The rows of state_ledger, which one start reads whole (the call "names"). At e11's rate 100,000 rows take about 2 s and a million about 18 s. Counted with the operator's yes (o5 of the record) before the Claude Code adapter is started on the live instance; it does not hold up this build.</missing>
+  </volume>
+
+  <!-- ============================================================ the rules of the design -->
+  <design>
+    <rule id="one-seam" holds="m2">Every call is a method of one trait, Substrate: the calls of the element calls and no other. The Kernel holds one and puts every call under its limit in one place. A test puts its own in front of the real one to count, fail or hold a call.</rule>
+    <rule id="keyed-write" holds="m4 m8 m12">Everything is written by one call: one fixed text, BEGIN, one INSERT for each of type_definition, cursor_type, entity, cursor, state_ledger, message, telemetry_stream, module in that order, COMMIT, the rows bound. INSERT makes rows and changes none; no ON DUPLICATE clause.
+      A write has a key: the one row whose id is made once and kept until the write is known to be done. For lines it is their position (the cursor row); for a new agent, session or module, its entity. Every other id, and every time, is made new at each try (e12). A try refused because the key exists was done before: that is success (e7). So a write whose answer never came is sent again as it is and lands once.</rule>
+    <rule id="times" holds="m1">Ids and times are made together, just before a write is sent. Inside a process each time is later than the one before, by at least a microsecond, also when the clock steps back, and none is a whole millisecond (e8). Ids rise in the same order. The clock is given to it.</rule>
+    <rule id="weighed-first">Before a write is sent it is weighed by e2 and e3: no value in a field over 16 levels, no write over 1,000,000 parts, counted never too low (a record id, a time or a uuid as 8, a row as 64 more). What is over is refused as an error naming the row, and is not sent. These two and the 64 MiB are constants with the audit's marker: they are the live engine's.</rule>
+    <rule id="held" holds="m3 m5">Type ids are read once and held. Names are read once, at the start, into a Directory that one owner holds: name to entity, the entity that holds the name now, the newest descriptor winning. After that no verb looks a name up. Making an agent or a session needs the Directory by &amp;mut, so two tasks of one process cannot make one name at once; that no second copy of the adapter runs is its lock file's.</rule>
+    <rule id="says-what-is-known">An error says which call, on what, and one of: not done (refused, too large, no connection, a conflict: may be sent again), or not known (no answer in time, the connection lost while waiting: the same write is sent again, never a new one made from the same lines). The kernel itself never tries again: when, is its caller's.</rule>
+    <rule id="queue-of-one">The client is opened with a capacity of 1, so calls given up on do not pile up (e5). fork() opens a second socket to the same place, sharing what is held; a caller whose calls go unanswered goes on with a fork and drops the old one.</rule>
+  </design>
+
+  <!-- ============================================================ every call -->
+  <calls limit="call_secs each, connect_secs for the first" retried="never by the kernel">
+    <call name="connect" when="once for each process, and for each fork" cost="open, sign in as superx_kernel, choose the database: three round trips under one limit"/>
+    <call name="types" when="at connect" cost="type_definition by id, page_rows a page. It holds one row for each type and parameter name">SELECT id, uid, category FROM type::record('type_definition', $from>..) LIMIT $limit</call>
+    <call name="types_named" when="seeding types; reading a value whose type is not held yet" cost="index uid">SELECT id, uid, category FROM type_definition WHERE uid IN $uids LIMIT $limit</call>
+    <call name="cursor_type" when="once for each cursor type a process uses" cost="index uid">SELECT id FROM cursor_type WHERE uid = $uid LIMIT 1</call>
+    <call name="names" when="once for each process, at its start; once for a status command" cost="state_ledger whole, page_rows a page (e11). The one read no index serves. A payload is not fetched: its name and kind are">SELECT id, target, type, payload.name AS name, payload.kind AS kind, valid_from FROM type::record('state_ledger', $from>..) LIMIT $limit</call>
+    <call name="values" when="as often as its caller asks: an adapter, once a pass" cost="one request, one index entry for each value (e10)">SELECT payload, valid_from FROM state_ledger WHERE target = $target AND type = $t0 ORDER BY valid_from DESC LIMIT 1</call>
+    <call name="positions" when="once for each transcript, asked for many at a time" cost="one request for each read_items sessions, one index entry for each">SELECT id, subject, last_processed, metadata, valid_from FROM cursor WHERE subject = $s0 AND cursor_type = $type ORDER BY valid_from DESC LIMIT 1</call>
+    <call name="module_record" when="once, at registration" cost="index uid, valid_from">SELECT * FROM module WHERE uid = $uid ORDER BY valid_from DESC LIMIT 1</call>
+    <call name="write" when="as often as there is something to write" cost="e9"/>
+    <many>values and positions send their one statement once for each item, $t0, $t1 and so on, every value bound; the text is made from the count alone. It is the only text not written out in full.</many>
+    <idle>The kernel makes no call of its own. An adapter's idle pass is one call, values, for its switch and all its parameters; a second, types_named, for as long as one of them has a type nobody made. The old kernel's was 22 for the Antigravity adapter.</idle>
+    <load-at-most>One call at a time for each task that asks; at most batch_bytes, or one row larger than that and under 64 MiB. Answers are bounded in rows; the only parts of them not of a fixed size are a parameter's value and a position's metadata, both small and written by the operator and the adapter.</load-at-most>
+  </calls>
+
+  <limits what="given by the executable when it connects: they cannot live in the database they limit. Checked when made: zero, or more than the engine takes, is an error naming the limit.">
+    <limit name="connect_secs" fallback="10"/>
+    <limit name="call_secs" fallback="10">Not more than the UI's 10 s (e12).</limit>
+    <limit name="batch_rows" fallback="500">71 ms at 2 KB a line.</limit>
+    <limit name="batch_bytes" fallback="16777216">The text of the rows and 48 bytes a part: an estimate that shapes a batch; e4 is the hard stop.</limit>
+    <limit name="batch_parts" fallback="250000">A quarter of what the engine takes.</limit>
+    <limit name="page_rows" fallback="1000"/>
+    <limit name="read_items" fallback="500"/>
+  </limits>
+
+  <!-- ============================================================ the verbs -->
+  <verbs>
+    <verb name="Kernel::connect, fork, from_db">f1. from_db wraps a connection made by a test.</verb>
+    <verb name="seed_types">The record's 11 types and the caller's, those missing written in one call. Refused because another process was first: read again; still missing is an error. (f18)</verb>
+    <verb name="cursor_type">Found, or made the same way.</verb>
+    <verb name="values(entity, names)">What each holds now; a name never set is absent. A payload without its value key is an error naming it. The on/off switch, attr_module_status, is read as one of them.</verb>
+    <verb name="set_value(entity, name, value)">Makes the type when it is new. One call, or two the first time.</verb>
+    <verb name="Directory::load(kernel, module, agent)">The names of one module, one agent and that agent's sessions; the rest is not held, about 150 bytes a session. Two entities that hold one name: the newest descriptor's is used, and how many such names is logged once, as a warning.</verb>
+    <verb name="Directory::register(module)">The entity, status enabled and lifecycle enabled when new, and the descriptor every time, in one write. Then the module ledger's row: its failure is logged and does not stop the registration, as today.</verb>
+    <verb name="Directory::agent, sessions(set)">Those not held are made, each with its descriptor and its _discovered event, in one write for the set; the ids come back in the order asked. A write whose answer never came is kept and sent again by the next ask for that name.</verb>
+    <verb name="mark(module, state)">starting, active with its time, failed with its error, or disabled: the state and its event in one write, by id. It has no key: marked again after no answer, the history may hold it twice, and what is current is right.</verb>
+    <verb name="positions(cursor type, sessions)">The newest position of each; one never written is absent.</verb>
+    <verb name="Batch">The lines of one transcript and the position after them. push takes a message or an event and answers taken, or full and gives it back; the first is always taken. It holds rows, not ids or times.</verb>
+    <verb name="write(batch)">The rows and their position, whole or not at all; answers written now or written before. (f12)</verb>
+    <verb name="parsed_copy(json, levels)">The line's parsed copy: nulls kept, an integer beyond i64 kept exact. Not made, and why, when it nests deeper than levels or has more parts than the engine takes: the line's text is written whole all the same. Levels is at most 15, since an event holds it one level down: the adapters' own setting today, so no line loses a copy it has now.</verb>
+    <verb name="log::start(folder, name, filter, files kept)">The daily file. The lines it had to drop are counted and can be asked for. Files kept is optional: absent, all are kept, as today. (f22)</verb>
+  </verbs>
+
+  <files each="one job">lib.rs what is public; error.rs; limits.rs; connect.rs; substrate.rs the trait and its texts; stamp.rs ids and times; weigh.rs; kernel.rs the limit on every call; types.rs the held types and seeding; values.rs; directory.rs; registry.rs registration and marks; batch.rs; line.rs the parsed copy; log.rs.</files>
+
+  <steps>
+    <step n="1">The crate, a member of the workspace, with the dependencies superx-kernel has, less linkme. Cargo.lock gains no other package. superx-kernel is a dev-dependency, for prove 1 alone, and goes with the old crate.</step>
+    <step n="2">connect, substrate, stamp, weigh, kernel, error, limits; then types, values, directory, registry; then batch, line, log. Each with its tests.</step>
+    <step n="3">BLUEPRINT.md: one row for issue 624. The kernel check of .github/workflows/skill-audit.yml covers crates/superx-jeffe/ besides the old crate.</step>
+  </steps>
+
+  <!-- ============================================================ the tests -->
+  <tests>In memory by default. The same tests run against a scratch server when SUPERX_JEFFE_TEST_SERVER names one (gate G4): each makes a database of its own, and the fixture refuses a server that holds the namespace superx.
+    <prove n="1" of="m1">Each kind of row the record lists that this crate writes, written by both kernels: field by field the same, ids and times aside.</prove>
+    <prove n="2" of="m2">Each call of the seam held for ever ends at its limit as "not known", and the next call goes on; each made to fail gives an error, never an empty answer. Connecting to a port that accepts and stays silent ends at its limit; to a closed one, at once.</prove>
+    <prove n="3" of="m3">After the start, a pass of values makes one call and no lookup by name, counted at the seam; the count does not grow with the sessions.</prove>
+    <prove n="4" of="m4">Eight tasks sharing one Directory ask for one new session: one entity, one descriptor, one event. A write cut between the entity and its descriptor leaves neither.</prove>
+    <prove n="5" of="m5">A holds x, B takes x and is renamed y: x finds A.</prove>
+    <prove n="6" of="m6">Types and names over many pages: each row once.</prove>
+    <prove n="7" of="m8">A batch with one row the engine refuses writes nothing, and the error names the engine's reason, not "cancelled".</prove>
+    <prove n="8" of="keyed-write">A batch whose answer is lost after it was written, sent again: written before, each line once. Lost before it was written: written now. Sent twice at once: once. The ids and times of the second try are its own.</prove>
+    <prove n="9" of="times">100,000 stamps, on a clock that stands still, steps back and gives whole milliseconds: rising, none a whole millisecond, ids rising. Written, they come back from the index in order.</prove>
+    <prove n="10" of="weighed-first">At 16 levels and just under 1,000,000 parts a write is done; one over is refused and nothing was sent. On 3.1.4 the same rows sent unweighed get no answer: the constants are the engine's.</prove>
+    <prove n="11">push says full at each of the three limits and gives the row back; a row larger than batch_bytes goes alone.</prove>
+    <prove n="12">parsed_copy: a null, 2^64-1, a float; at the level limit, one over, and too many parts.</prove>
+    <prove n="13">values: newest wins, never set is absent, a wrong shape is an error; positions the same, for more sessions than one request holds.</prove>
+    <prove n="14">register: once by name, the version follows, a broken ledger does not stop it. Each mark is the current state and has its event. Eight processes' worth of seeding one new type at once: all succeed.</prove>
+    <prove n="15">Two forks on one instance: one dropped, the other goes on. A limit of zero is refused by name.</prove>
+    <prove n="16">The log: the folder made, a line written, dropped lines counted. No line holds a row's text or the password, and the password has no Debug.</prove>
+    <not-tested>The live database. A server upgrade. A write the server finishes after a process died and its next start had already read the position: its lines would be written twice. It needs the server to be frozen or stopped, the process killed while it waits, and the new one to read first; the adapter's spec takes it up.</not-tested>
+  </tests>
+
+  <gates each="run on its own, its exit code read on its own">
+    <gate id="G1">cargo test --workspace</gate>
+    <gate id="G2">cargo clippy --workspace --all-targets --all-features -- -D warnings</gate>
+    <gate id="G3">python3 tools/skill_audit.py, and every pattern check of code.xml over the crate.</gate>
+    <gate id="G4" proves="m11">cargo test -p superx-jeffe against a scratch SurrealDB 3.1.4, started in memory on a port that is free and is not 8000, and stopped by its id.</gate>
+    <gate id="G5">git diff --quiet origin/main -- crates/superx-kernel schema SUPERX_SCHEMA.md exits 0, and git diff --name-only names only what the attribute builds lists.</gate>
+  </gates>
+
+  <later what="not in this build, and where it comes">
+    <with step="the UI">Reading messages and events in pages by id, with the line as written (m6, m10); the read handle in place of db(); the UI's own database; the listings (m7).</with>
+    <with step="superx and superx-ops">Listing and switching what is registered; provisioning; the conversion for values typed by the operator.</with>
+  </later>
+
+  <choices what="decided here; each the operator may overturn">
+    <choice n="1">The first build holds what an adapter needs, not every verb of the old kernel.</choice>
+    <choice n="2">Rows are written with INSERT, many at a time. The mandate says SELECT and CREATE; code.xml's open element names INSERT for this. It makes rows and can change none.</choice>
+    <choice n="3">All names are read once at the start, in place of one scan for each name.</choice>
+    <choice n="4">The kernel never tries again by itself.</choice>
+    <choice n="5">From its first merge the new crate is under the kernel's guard: in CI by this build, and in the hook on this machine after it.</choice>
+    <choice n="6">One pull request: no part of it is of use alone.</choice>
+  </choices>
+
+  <spec-checks of="code.xml, every check of kind spec">
+    <check rule="policy-is-a-parameter">limits.</check>
+    <check rule="a-parameter-is-live-and-cheap">limits: once, at connect. A module's own parameters: the call values.</check>
+    <check rule="no-turn-without-progress-or-a-wait, failure-backs-off">No loop and no retry in the kernel; pages end with the table.</check>
+    <check rule="every-call-is-named-and-costed">calls.</check>
+    <check rule="the-database-is-shared">load-at-most, weighed-first.</check>
+    <check rule="batches-not-rows-not-everything">limits and e9.</check>
+    <check rule="backfill-is-the-same-path">The adapter's. The kernel has one write.</check>
+    <check rule="independent-work-runs-together-under-a-limit">Nothing runs together in the kernel. The lines of one transcript stay in order inside a batch.</check>
+    <check rule="a-test-for-every-behaviour">tests.</check>
+    <check rule="a-spec-is-walked-as-running-code">facts and design: e1, e5, e8, e10 and e12 each changed it.</check>
+    <check rule="a-spec-states-volume">volume, with what is missing.</check>
+  </spec-checks>
+</task>
