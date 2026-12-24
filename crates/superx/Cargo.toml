@@ -13,12 +13,13 @@ rpassword.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 superx-kernel.workspace = true
-superx-mod-ui.workspace = true
 superx-ops.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
+linkme.workspace = true
 uuid.workspace = true
 surrealdb.workspace = true
 tempfile.workspace = true

@@ -211,12 +211,40 @@ async fn module_cli_routing() -> Result<(), Box<dyn Error>> {
         .expect_err("unknown module");
     assert!(err.contains("modules list"), "{err}");
 
-    // Known module (ui is compiled into this binary) routes to its
-    // own CLI — its usage error for an argument it does not know
-    // proves the hook fired.
-    let err = superx::run_module_cli(&kernel, &["ui".to_string(), "no-such-command".to_string()])
+    // Known module (the stand-in below is linked into this test binary)
+    // routes to its own CLI — its usage error proves the hook fired.
+    let err = superx::run_module_cli(&kernel, &["stand_in".to_string(), "no-such-command".to_string()])
         .await
-        .expect_err("ui usage");
-    assert!(err.contains("usage: superx ui"), "{err}");
+        .expect_err("stand-in usage");
+    assert!(err.contains("usage: superx stand_in"), "{err}");
     Ok(())
 }
+
+/// No module is linked into `superx` any more (#621): the routing test
+/// links one of its own, as the kernel's capture-loop test links a stand-in
+/// adapter. It starts nothing and has one command, which refuses.
+struct StandIn;
+
+#[async_trait::async_trait]
+impl superx_kernel::KernelModule for StandIn {
+    fn descriptor(&self) -> superx_kernel::KernelModuleDescriptor {
+        superx_kernel::KernelModuleDescriptor {
+            name: "stand_in",
+            version: env!("CARGO_PKG_VERSION"),
+            kind: superx_kernel::NodeKind::KernelModule,
+            depends_on: &[],
+            required_metamodel: &[],
+        }
+    }
+
+    async fn startup(&self, _kernel: &Kernel) -> superx_kernel::Result<()> {
+        Ok(())
+    }
+
+    async fn cli(&self, _kernel: &Kernel, _args: &[String]) -> superx_kernel::Result<String> {
+        Err(superx_kernel::KernelError::Module("usage: superx stand_in".into()))
+    }
+}
+
+#[linkme::distributed_slice(superx_kernel::KERNEL_MODULES)]
+static STAND_IN: &'static (dyn superx_kernel::KernelModule + Sync) = &StandIn;

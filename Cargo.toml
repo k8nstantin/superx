@@ -10,7 +10,6 @@ rust-version = "1.83"
 
 [workspace.dependencies]
 superx-kernel = { path = "crates/superx-kernel" }
-superx-mod-ui = { path = "crates/superx-mod-ui" }
 superx-ops = { path = "crates/superx-ops" }
 
 # Substrate SDK — kv-mem for in-process tests; protocol-ws for the

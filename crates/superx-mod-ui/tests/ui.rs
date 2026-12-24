@@ -1,10 +1,10 @@
 //! UI module contract tests (mem engine). The served page + live API
 //! are QA'd against a real instance per the epic.
 
-use superx_kernel::{Kernel, KernelModule, SCHEMA_DDL};
+use superx_kernel::{Kernel, SCHEMA_DDL};
 use superx_mod_ui::{
     resolved_context_window, resolved_default_range, resolved_port, resolved_read_timeout_secs,
-    resolved_url, UiModule, CONTEXT_WINDOW_PARAM, DEFAULT_CONTEXT_WINDOW, DEFAULT_PORT,
+    resolved_url, CONTEXT_WINDOW_PARAM, DEFAULT_CONTEXT_WINDOW, DEFAULT_PORT,
     DEFAULT_RANGE, DEFAULT_RANGE_PARAM, DEFAULT_READ_TIMEOUT_SECS, MODULE_NAME, PORT_PARAM,
     READ_TIMEOUT_SECS_PARAM,
 };
@@ -32,7 +32,7 @@ async fn port_defaults_then_follows_the_parameter() {
     assert_eq!(resolved_port(&kernel).await, DEFAULT_PORT, "unregistered → default");
 
     let entity = kernel
-        .register_module(&UiModule.descriptor())
+        .register_module(&superx_mod_ui::descriptor())
         .await
         .expect("register");
     assert_eq!(resolved_port(&kernel).await, DEFAULT_PORT, "no param → default");
@@ -54,7 +54,7 @@ async fn context_window_defaults_then_follows_the_parameter() {
         "unregistered → default"
     );
     let entity = kernel
-        .register_module(&UiModule.descriptor())
+        .register_module(&superx_mod_ui::descriptor())
         .await
         .expect("register");
     kernel
@@ -71,41 +71,39 @@ async fn context_window_defaults_then_follows_the_parameter() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ui_cli_reports_url_and_usage() {
     let kernel = fresh_kernel().await;
-    kernel.register_module(&UiModule.descriptor()).await.expect("register");
+    kernel.register_module(&superx_mod_ui::descriptor()).await.expect("register");
 
-    let url = UiModule.cli(&kernel, &["url".to_string()]).await.expect("url");
+    let url = superx_mod_ui::cli(&kernel, &["url".to_string()]).await.expect("url");
     assert!(url.contains("http://127.0.0.1:"), "{url}");
 
-    let err = UiModule
-        .cli(&kernel, &["bogus".to_string()])
+    let err = superx_mod_ui::cli(&kernel, &["bogus".to_string()])
         .await
         .expect_err("usage");
-    assert!(err.to_string().contains("usage: superx ui url"));
+    assert!(err.to_string().contains("usage: superx-ui url"));
 
     // The branch a repository's work lands on, recorded by the operator
     // (#415 review) — and read back by the comparison and by "landed".
     let cli = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-    let none = UiModule.cli(&kernel, &cli(&["mainline"])).await.expect("list");
+    let none = superx_mod_ui::cli(&kernel, &cli(&["mainline"])).await.expect("list");
     assert!(none.contains("no main-line overrides"), "{none}");
-    let set = UiModule
-        .cli(&kernel, &cli(&["mainline", "gryphon-data-lake", "origin/sandbox"]))
+    let set = superx_mod_ui::cli(&kernel, &cli(&["mainline", "gryphon-data-lake", "origin/sandbox"]))
         .await
         .expect("set");
     assert_eq!(set, "gryphon-data-lake\torigin/sandbox\n");
     let refs = superx_mod_ui::resolved_mainline_refs(&kernel).await;
     assert_eq!(refs.get("gryphon-data-lake").map(String::as_str), Some("origin/sandbox"));
-    let unset = UiModule.cli(&kernel, &cli(&["mainline", "gryphon-data-lake", "--unset"])).await.expect("unset");
+    let unset = superx_mod_ui::cli(&kernel, &cli(&["mainline", "gryphon-data-lake", "--unset"])).await.expect("unset");
     assert!(unset.contains("no main-line overrides"), "{unset}");
     assert!(superx_mod_ui::resolved_mainline_refs(&kernel).await.is_empty());
-    assert!(UiModule.cli(&kernel, &cli(&["mainline", "only-a-repo"])).await.is_err(), "a repo needs a ref");
+    assert!(superx_mod_ui::cli(&kernel, &cli(&["mainline", "only-a-repo"])).await.is_err(), "a repo needs a ref");
 }
 
 #[test]
 fn descriptor_and_facilities() {
-    let d = UiModule.descriptor();
+    let d = superx_mod_ui::descriptor();
     assert_eq!(d.name, MODULE_NAME);
-    assert!(UiModule.needs_dir());
-    assert!(UiModule.schema_ddl().is_some(), "owns data objects");
+    assert_eq!(d.kind, superx_kernel::NodeKind::KernelModule, "the kind its registry entity was made with");
+    assert!(!superx_mod_ui::SCHEMA_DDL.is_empty(), "owns data objects");
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1914,7 +1912,7 @@ async fn default_range_defaults_then_follows_the_parameter() {
     let kernel = fresh_kernel().await;
     assert_eq!(resolved_default_range(&kernel).await, DEFAULT_RANGE, "unregistered → default");
     let entity = kernel
-        .register_module(&UiModule.descriptor())
+        .register_module(&superx_mod_ui::descriptor())
         .await
         .expect("register");
     assert_eq!(resolved_default_range(&kernel).await, DEFAULT_RANGE, "no param → default");
@@ -1951,7 +1949,7 @@ async fn the_read_budget_defaults_then_follows_the_parameter() {
     let kernel = fresh_kernel().await;
     assert_eq!(resolved_read_timeout_secs(&kernel).await, DEFAULT_READ_TIMEOUT_SECS, "unregistered → default");
     let entity = kernel
-        .register_module(&UiModule.descriptor())
+        .register_module(&superx_mod_ui::descriptor())
         .await
         .expect("register");
     assert_eq!(resolved_read_timeout_secs(&kernel).await, DEFAULT_READ_TIMEOUT_SECS, "no param → default");
@@ -2201,7 +2199,7 @@ async fn live_rows_carry_context_pressure() {
     assert_eq!(s.live[0].context_tokens, Some(450_000), "fresh + served + stored");
     assert_eq!(s.live[0].context_pct, Some(45), "against the default 1M window");
 
-    let entity = kernel.register_module(&UiModule.descriptor()).await.expect("register");
+    let entity = kernel.register_module(&superx_mod_ui::descriptor()).await.expect("register");
     kernel
         .set_parameter(entity, CONTEXT_WINDOW_PARAM, superx_kernel::types::Value::Number(500_000.into()))
         .await
@@ -5615,7 +5613,7 @@ async fn the_core_uis_status_answer_links_only_active_modules() {
         .local_addr()
         .expect("its address")
         .port();
-    let ui = kernel.register_module(&UiModule.descriptor()).await.expect("register the ui");
+    let ui = kernel.register_module(&superx_mod_ui::descriptor()).await.expect("register the ui");
     kernel
         .set_parameter(ui.clone(), PORT_PARAM, superx_kernel::types::Value::Number(superx_kernel::types::Number::Int(i64::from(port))))
         .await
@@ -5625,7 +5623,8 @@ async fn the_core_uis_status_answer_links_only_active_modules() {
         .await
         .expect("its URL");
     kernel.mark_active(superx_kernel::NodeKind::KernelModule, "ui", 1).await.expect("the ui runs");
-    UiModule.startup(&kernel).await.expect("the ui serves");
+    let (asking, stop) = superx_mod_ui::stop::stop();
+    let serving = superx_mod_ui::serve(&kernel, stop).await.expect("the ui serves");
 
     let answer = tokio::task::spawn_blocking(move || {
         use std::io::{Read as _, Write as _};
@@ -5669,6 +5668,14 @@ async fn the_core_uis_status_answer_links_only_active_modules() {
         assert!(refused.starts_with("HTTP/1.1 403"), "{host}{path}: {refused}");
         assert!(!refused.contains("modules"), "nothing of the status is in a refusal: {refused}");
     }
+
+    // A stop ends every part of the server, and the port is free again.
+    asking.ask();
+    tokio::time::timeout(std::time::Duration::from_secs(10), serving)
+        .await
+        .expect("the parts end at the stop")
+        .expect("none crashed");
+    std::net::TcpListener::bind(("127.0.0.1", port)).expect("the port is free after the stop");
 }
 
 /// One line of a session, its raw shape and its own time given.

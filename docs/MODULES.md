@@ -5,9 +5,11 @@
 > now **its own executable**, with its own process, using the kernel as
 > a library of database verbs; nothing new is linked into the daemon.
 > Copy [`crates/superx-adapter-antigravity`](../crates/superx-adapter-antigravity):
-> start, stop, status, run. This guide is written anew when
-> `superx-mod-ui` has moved out and the module system has left the
-> kernel (issue #616). The rule on the kernel below still holds.
+> start, stop, status, run. `superx-mod-ui` is built that way too since
+> #621: it is the executable `superx-ui`. No module is linked into the
+> daemon any more. This guide is written anew when the module system
+> has left the kernel (issue #616). The rule on the kernel below still
+> holds.
 
 > ## ⛔ THE KERNEL IS OFF LIMITS
 >
@@ -33,8 +35,9 @@ through the substrate and the telemetry firehose. **Modules consume
 the kernel; they never modify it** (see the banner above — it is the
 first and last rule of this contract).
 
-The one module still built this way is the UI module
-([`crates/superx-mod-ui`](../crates/superx-mod-ui)).
+No module is built this way any more: the UI module
+([`crates/superx-mod-ui`](../crates/superx-mod-ui)) is its own
+executable since #621.
 
 ## The contract, step by step
 

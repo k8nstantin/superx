@@ -18,7 +18,6 @@ use superx_kernel::{Kernel, KernelError, NodeKind, Result};
 use tokio::sync::broadcast;
 
 use crate::api::*;
-use crate::MODULE_NAME;
 
 /// The built dashboard (Vite output). Debug builds read from disk
 /// (iterate with `npm run build` without recompiling Rust); release
@@ -336,8 +335,10 @@ pub fn is_its_own(host: &str, port: u16) -> bool {
 }
 
 /// Bind and spawn the server, the live events' poller and the sessions
-/// tally's keeper, each reading over its own socket.
-pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
+/// tally's keeper, each reading over its own socket. Every part ends at
+/// `stop`; the task given back waits for them all and is the caller's to
+/// wait for.
+pub async fn spawn(sockets: Sockets, port: u16, stop: crate::stop::Stop) -> Result<tokio::task::JoinHandle<()>> {
     let Sockets { page, live, events: poller, tally: keeper } = sockets;
     let (events, _) = broadcast::channel(1024);
     let state = AppState {
@@ -384,10 +385,8 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| KernelError::Module(format!("ui cannot bind {addr}: {e}")))?;
-    // Stop means stop (M0): the kernel cancels this token on
-    // `modules disable`/`restart`, axum closes the listener and the
-    // port is free for the next start.
-    let stop = page.module_token(MODULE_NAME);
+    // Stop means stop: at the process's stop axum closes the listener
+    // and the port is free for the next start.
     let (poller_stop, keeper_stop, words_stop) = (stop.clone(), stop.clone(), stop.clone());
     let mut parts = crate::parts::Parts::default();
     parts.run("the server", async move {
@@ -411,9 +410,8 @@ pub async fn spawn(sockets: Sockets, port: u16) -> Result<()> {
     });
     // Started with every query bounded: its first read is all of history.
     parts.run("the sessions tally's keeper", tally_keeper(keeper, tally, tally_read, keeper_stop));
-    // It waits for the parts, and ends when they do: on the module's stop.
-    tokio::spawn(parts.watched());
-    Ok(())
+    // It waits for the parts, and ends when they do: on the stop.
+    Ok(tokio::spawn(parts.watched()))
 }
 
 /// The sessions tally, kept (#576): all of history read once, then the
@@ -423,7 +421,7 @@ async fn tally_keeper(
     kernel: Kernel,
     tally: std::sync::Arc<tokio::sync::Mutex<crate::tally::Tally>>,
     tally_read: std::sync::Arc<std::sync::Mutex<TallyRead>>,
-    stop: superx_kernel::supervise::CancelToken,
+    stop: crate::stop::Stop,
 ) {
     loop {
         if stop.is_cancelled() {
@@ -450,7 +448,7 @@ async fn tally_keeper(
 async fn sse_poller(
     kernel: Kernel,
     tx: broadcast::Sender<String>,
-    stop: superx_kernel::supervise::CancelToken,
+    stop: crate::stop::Stop,
 ) {
     // One cursor per stream (#413), each a (time, id) position with a
     // look back for rows that commit late (#183).

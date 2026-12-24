@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use superx_kernel::supervise::CancelToken;
+use crate::stop::Stop;
 
 use crate::reads::Reads;
 use crate::words::Words;
@@ -41,7 +41,7 @@ impl Pace {
 
 /// Note what is captured, every [`Pace::poll`], until `stop`. Begun once
 /// `ready` says so: the pages answered from the tally do not wait for this.
-pub(crate) async fn keep<R: Reads>(reads: R, words: Arc<Words>, pace: Pace, ready: impl Fn() -> bool + Send, stop: CancelToken) {
+pub(crate) async fn keep<R: Reads>(reads: R, words: Arc<Words>, pace: Pace, ready: impl Fn() -> bool + Send, stop: Stop) {
     let reading = async {
         let mut failures = 0_u32;
         let mut noted = false;
@@ -84,7 +84,7 @@ mod tests {
     use std::sync::Mutex;
 
     use superx_kernel::types::{RecordId, Uuid, Value};
-    use superx_kernel::{Kernel, KernelError, MessageRecord, Result};
+    use superx_kernel::{KernelError, MessageRecord, Result};
     use tokio::time::Instant as Clock;
 
     use super::*;
@@ -138,18 +138,16 @@ mod tests {
         }
     }
 
-    /// A module's stop, and what asks for it: a kernel dropped is a stop.
-    async fn stop() -> (Kernel, CancelToken) {
-        let kernel = Kernel::from_db(surrealdb::engine::any::connect("mem://").await.expect("mem"));
-        let token = kernel.module_token("ui");
-        (kernel, token)
+    /// The UI's stop, and what asks for it: the asking side dropped is a stop.
+    fn stop() -> (crate::stop::Asking, Stop) {
+        crate::stop::stop()
     }
 
     /// Noting that keeps failing is tried ever more rarely, up to a limit;
     /// nothing is read before it is ready.
     #[tokio::test]
     async fn noting_that_fails_is_tried_ever_more_rarely() {
-        let (_kernel, token) = stop().await;
+        let (_asking, token) = stop();
         tokio::time::pause();
         let down = Down { asked: Arc::default(), answers: true };
         let began = Clock::now();
@@ -163,14 +161,14 @@ mod tests {
     /// The module's stop ends it while a read never answers.
     #[tokio::test]
     async fn a_stop_ends_it_whatever_a_read_does() {
-        let (kernel, token) = stop().await;
+        let (asking, token) = stop();
         tokio::time::pause();
         let down = Down { asked: Arc::default(), answers: false };
         let kept = tokio::spawn(keep(down.clone(), Arc::default(), Pace::every_poll(Duration::ZERO), || true, token));
         tokio::time::sleep(secs(60)).await;
         assert_eq!(down.asked.lock().expect("asked").len(), 1, "asked, and waiting");
         assert!(!kept.is_finished());
-        drop(kernel);
+        drop(asking);
         tokio::time::timeout(secs(1), kept).await.expect("in time").expect("no crash");
     }
 }

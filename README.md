@@ -39,7 +39,7 @@ The kernel owns boot, capture, the telemetry stream, the substrate verbs and the
 |---|---|---|
 | `kernel` | substrate, boot, module registry | `superx status · logs` |
 | `capture` | the capture loop over every discovered agent | `superx agents · sessions · read` |
-| `ui` | the core dashboard — status, live feed, sessions, console | `superx ui url` |
+| `ui` | the core dashboard — status, live feed, sessions, console; its own executable | `superx-ui start · stop · status · url` |
 
 ---
 
@@ -60,7 +60,7 @@ Upgrades are `git pull`, `cargo build`, `superx restart` — the schema self-upg
 | crate | lines | what it is |
 |---|---:|---|
 | `superx-kernel` | 7.5k | substrate verbs, boot, capture engine, telemetry, module registry |
-| `superx-mod-ui` | 3.1k | the core dashboard: typed API, SSE, four pages |
+| `superx-mod-ui` | 3.1k | the core dashboard: typed API, SSE, four pages; builds `superx-ui` |
 | `superx` | 1.6k | the CLI and the initialize/lifecycle flow |
 | `superx-ops` | 0.7k | shared runners and renderers |
 
@@ -109,6 +109,11 @@ superx stop                    # graceful shutdown (lands in seconds,
 superx start                   # boot back (already-initialized instance)
 superx restart                 # stop + start — one command to pick up
                                # a freshly built binary
+
+# The dashboard is its own executable:
+superx-ui start                # serve it in the background
+superx-ui status               # whether it runs, and its address
+superx-ui stop
 ```
 
 After upgrading the binary, `superx restart` moves the background OS
