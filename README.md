@@ -146,12 +146,9 @@ to the new build. Live viewers (`actions --live`, `read --live`)
 render client-side — re-run them after an upgrade to pick up renderer
 changes.
 
-The first minutes after a fresh initialize are history backfill (your
-full Claude Code history; Gemini chat files capped at 8 MiB each,
-announced via `backfill_capped` events). Claude Desktop shows zero
-sessions by design — its conversations are cloud-side; its telemetry
-is captured. `superx boot` (foreground) remains for debugging and
-refuses while the background OS runs.
+The OS itself captures nothing: an adapter does, as its own
+executable, started beside it. `superx boot` (foreground) remains for
+debugging and refuses while the background OS runs.
 
 ## Manual provisioning (alternative to `--initialize`)
 
