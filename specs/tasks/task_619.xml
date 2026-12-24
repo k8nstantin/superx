@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, build spec: task 619, the removal of the code of the hello module.
+  File version 1 (2026-12-24). One file, whole. Its GitHub issue is #619.
+  The operator's order, 2026-12-24: "YES NEW PATTERNS INDEPENDENT MODULES". Every module and adapter is its own executable
+  and nothing is linked into the superx daemon (the kernel plan, issue 616). superx-mod-hello is the template for linked
+  modules. Its code leaves as recon's, entities' and specs' did the same day: the schema stays.
+  The code rules, specs/rules/code.xml, and how they are applied, specs/rules/code_skill.xml, bind this file
+  and the build made from it. Every claim below about the code was checked in the code at origin/main 23aac2fb.
+-->
+<task id="r04" name="remove the hello module" issue="619" version="1" date="2026-12-24"
+      builds="specs/tasks/task_619.xml crates/superx-mod-hello/ crates/superx/ Cargo.toml Cargo.lock README.md docs/MODULES.md BLUEPRINT.md">
+
+  <start>One branch, chore/619-remove-hello, cut from origin/main, and one pull request into main. This file is the first commit on the branch. The builder is this file's author, by the operator's order. The builder does not merge, does not deploy, does not start or stop a program of the operator's instance and does not read or write its databases. When something this file needs is missing, or two of its lines disagree, the builder stops and tells the operator what is silent or in conflict; it builds nothing around it.</start>
+
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">The code rules bind this task. Lines this task adds or edits are held to every rule of every group but "existing". superx-mod-hello is a crate of the parameter crates-in-scope of the code rules.</code-rules>
+
+  <apply>The builder reads the three files below itself, by path, whole, in the run that builds, before the first change.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/specs/rules/code_skill.xml">How the code rules are applied.</file>
+    <file path=".claude/skills/zero-trust-execution/SKILL.md" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/.claude/skills/zero-trust-execution/SKILL.md">The mandates of this repository, by section number.</file>
+    <verify>From the root of the worktree; it prints "loaded" and exits 0 only when the three files are there and are the ones this file was written against:
+      <cmd>test -s specs/rules/code.xml &amp;&amp; test -s specs/rules/code_skill.xml &amp;&amp; test -s .claude/skills/zero-trust-execution/SKILL.md &amp;&amp; grep -q '&lt;rules product="SuperX" name="code" version="2"' specs/rules/code.xml &amp;&amp; test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;skill product="SuperX" name="code" rules="specs/rules/code.xml" version="1"' specs/rules/code_skill.xml &amp;&amp; test "$(grep -c '^### §' .claude/skills/zero-trust-execution/SKILL.md)" = 14 &amp;&amp; echo loaded</cmd>
+      When it does not print "loaded": stop, say which file and what was seen, build nothing.</verify>
+  </apply>
+
+  <rules>
+    <rule id="data-stays">No row of any database is read, written, changed or removed by this task. The module's database superx/hello, if it was ever provisioned, its registry entry and its parameters are as they were.</rule>
+    <rule id="schema-stays">These three files are byte for byte as on origin/main: crates/superx-mod-hello/schema/hello.surql, schema/kernel.surql, SUPERX_SCHEMA.md. The first stays at its path, in a folder that is no longer a crate.</rule>
+    <rule id="code-out">What is named under remove leaves the repository whole: no file kept "for reference", no code commented out.</rule>
+    <rule id="kernel-untouched">No file under crates/superx-kernel/ is changed.</rule>
+    <rule id="nothing-else-moves">No crate other than superx-mod-hello and superx is changed, and in superx only the two lines of step 1 and the one test of step 2.</rule>
+    <rule id="live-untouched">The live instance, the live binaries under ~/.local/bin and the databases on the operator's machine are not touched.</rule>
+  </rules>
+
+  <volume measured="2026-12-24" how="git ls-files and wc -l at origin/main 23aac2fb">
+    What leaves, counted in the repository. No database was read: this task adds no code, so no data volume bears on it.
+    <item>3 of the 4 tracked files of crates/superx-mod-hello/: Cargo.toml, src/lib.rs, tests/hello.rs (160 lines of Rust).</item>
+    <item>The one that stays: schema/hello.surql.</item>
+  </volume>
+
+  <choices>What this file decides. Each is a line the operator may overturn.
+    <choice n="1" seen="yes">The module's code leaves and its schema file stays, as the operator ordered for the other modules the same day.</choice>
+    <choice n="2" seen="yes">The test module_cli_routing of the superx crate keeps what it proves, that a linked module's own command is reached and an unknown module is refused. Its linked module was hello; it becomes superx-mod-ui, the one module still linked, asked with an argument its command does not know, which answers with its usage line.</choice>
+    <choice n="3" seen="no">docs/MODULES.md is not rewritten. It gets a dated note at its head: the contract below it, for a module linked into the daemon, is retired; a module is its own executable; the Antigravity adapter is what to copy; the guide is written anew when superx-mod-ui has moved and the module system has left the kernel (issue 616). Its two pointers at hello leave. A full guide for independent modules now would describe a launcher that does not exist yet.</choice>
+    <choice n="4" seen="no">Nothing marks the module as stopped or removed in the registry: a new state would be a write to the live instance, which is the operator's.</choice>
+    <choice n="5" seen="no">Left as they are, though they name what leaves: specs/rules/code.xml, whose values are the operator's; SUPERX_SCHEMA.md, which gives hello as an example of a registry name; the kernel's doc comments.</choice>
+  </choices>
+
+  <consequences>What is true once the pull request is merged and the operator deploys it. None of it happens at the merge alone.
+    <item>The daemon no longer links or starts the hello module, and the command "superx hello greet" is gone.</item>
+    <item>The one module still linked into superx is superx-mod-ui.</item>
+  </consequences>
+
+  <steps>
+    <step n="1" name="the module">
+      <remove>Every tracked file of crates/superx-mod-hello/ but schema/hello.surql.</remove>
+      <edit at="Cargo.toml">"crates/superx-mod-hello" leaves the members list, and the line superx-mod-hello of workspace.dependencies leaves. No other line changes: every other entry is still used by a crate that stays (checked: async-trait, linkme and tracing by the kernel and superx-mod-ui).</edit>
+      <edit at="crates/superx/Cargo.toml">The line superx-mod-hello.workspace = true leaves.</edit>
+      <edit at="crates/superx/src/lib.rs">The line "use superx_mod_hello as _;" leaves. It kept the module's registration linked into the daemon; nothing else in the crate names the module.</edit>
+      <edit at="Cargo.lock">As cargo writes it. It loses the package superx-mod-hello and gains none (gate G4).</edit>
+      <walk>With the module not linked, the kernel's list of modules no longer holds it: boot registers and starts the modules that are linked and never looks for one that is not, and the reconciler walks the same list. The registry entry of entities in the database is read by nothing at boot. This is how the daemon already treats any module that is not compiled in.</walk>
+    </step>
+
+    <step n="2" name="the test and the documents">
+      <edit at="crates/superx/tests/cli.rs">Choice 2: in module_cli_routing the call for hello becomes a call for ui with one argument its command does not know, and the assertion looks for the start of that command's usage line, "usage: superx ui". The first half of the test, the unknown module, is unchanged.</edit>
+      <edit at="docs/MODULES.md">Choice 3.</edit>
+      <edit at="README.md">The row hello leaves the table of modules, and the row superx-mod-hello the table of crates. The paragraph that tells a contributor to copy superx-mod-hello says instead that a module is its own executable and that crates/superx-adapter-antigravity is what to copy.</edit>
+      <edit at="BLUEPRINT.md">One new row in the table that holds G15, dated 2026-12-24 and naming issue 619: the pattern is independent modules; the hello module's code is removed; its schema file stays. The row G7 gains a short dated note that points at the new row. No row is deleted and no other sentence is rewritten.</edit>
+    </step>
+
+    <step n="3" name="the tests">
+      <prove n="0" step="2" at="crates/superx/tests/cli.rs">module_cli_routing: an unknown module is refused with guidance, and a linked module's own command is reached.</prove>
+      <prove n="1" step="1" at="gate G1">The workspace builds and every remaining test passes with the module gone, the superx binary's tests among them.</prove>
+      <prove n="2" step="1, rule schema-stays" at="gate G4">The three schema files are byte for byte as on origin/main.</prove>
+      <not-tested>Nothing is run against the live instance. The one test file of the hello module leaves with the code it tested.</not-tested>
+    </step>
+
+    <step n="4" name="deploy" whose="the operator's">Not the builder's. After the merge the operator decides when the daemon is rebuilt from main and restarted; from that restart on, the consequences element holds.</step>
+  </steps>
+
+  <code-rules-answers>Every check of kind spec in specs/rules/code.xml, answered or said not to apply.
+    <answer rule="policy-is-a-parameter">Does not apply: no parameter is added.</answer>
+    <answer rule="a-parameter-is-live-and-cheap">Does not apply.</answer>
+    <answer rule="no-turn-without-progress-or-a-wait">Does not apply: no loop is added or changed.</answer>
+    <answer rule="failure-backs-off">Does not apply: no call is added.</answer>
+    <answer rule="every-call-is-named-and-costed">No database call is added. The module's own calls leave with it.</answer>
+    <answer rule="the-database-is-shared">The daemon's load falls by the module's startup.</answer>
+    <answer rule="batches-not-rows-not-everything">Does not apply.</answer>
+    <answer rule="backfill-is-the-same-path">Does not apply.</answer>
+    <answer rule="independent-work-runs-together-under-a-limit">Does not apply.</answer>
+    <answer rule="a-test-for-every-behaviour">Step 3.</answer>
+    <answer rule="a-spec-is-walked-as-running-code">The walk of step 1 and the consequences element.</answer>
+    <answer rule="a-spec-states-volume">The volume element.</answer>
+    <answer rule="a-spec-leaves-no-choice-open">The choices element.</answer>
+  </code-rules-answers>
+
+  <gates>Each run on its own, its exit code read on its own.
+    <gate id="G1" proves="the code exists">cargo test --workspace</gate>
+    <gate id="G2" proves="the code is clean">cargo clippy --workspace --all-targets --all-features -- -D warnings</gate>
+    <gate id="G3" proves="the mandates the audit reads">python3 tools/skill_audit.py. In a worktree its schema detector skips files; CI runs it on a plain checkout, and that run is the proof.</gate>
+    <gate id="G4" proves="the rules of this file">
+      git diff --quiet origin/main -- crates/superx-mod-hello/schema/hello.surql schema/kernel.surql SUPERX_SCHEMA.md exits 0.
+      git ls-files crates/superx-mod-hello prints the one schema file.
+      grep -rn "superx-mod-hello\|superx_mod_hello" over crates/ (Rust and Cargo files) and Cargo.toml finds nothing but the schema file's own comments.
+      Every package Cargo.lock holds was in it on origin/main.
+      git diff --name-only origin/main...HEAD names only paths of the owns element, and none under crates/superx-kernel/.</gate>
+  </gates>
+
+  <pr>One pull request into main, its body written new: what was removed, changed and kept; each gate with its command and exit code; the review checks of the code rules that touch the changed lines; what was not tested; the consequences element; what the builder made on the machine; the Skill compliance block CI reads. The diff touches neither the kernel nor a schema file, so CI asks for no approval line.</pr>
+
+  <owns>specs/tasks/task_619.xml; crates/superx-mod-hello/** but schema/hello.surql (removed); Cargo.toml (two lines); Cargo.lock (as cargo writes it); crates/superx/Cargo.toml (one line); crates/superx/src/lib.rs (one line); crates/superx/tests/cli.rs (one test); README.md; docs/MODULES.md; BLUEPRINT.md.</owns>
+</task>
