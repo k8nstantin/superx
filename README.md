@@ -40,7 +40,6 @@ The kernel owns boot, capture, the telemetry stream, the substrate verbs and the
 | `kernel` | substrate, boot, module registry | `superx status · logs` |
 | `capture` | the capture loop over every discovered agent | `superx agents · sessions · read` |
 | `ui` | the core dashboard — status, live feed, sessions, console | `superx ui url` |
-| `hello` | the contribution template | `superx hello greet` |
 
 ---
 
@@ -64,7 +63,6 @@ Upgrades are `git pull`, `cargo build`, `superx restart` — the schema self-upg
 | `superx-mod-ui` | 3.1k | the core dashboard: typed API, SSE, four pages |
 | `superx` | 1.6k | the CLI and the initialize/lifecycle flow |
 | `superx-ops` | 0.7k | shared runners and renderers |
-| `superx-mod-hello` | 0.2k | the module template |
 
 176 tests, all on an in-memory engine, no fixtures to maintain.
 
@@ -72,7 +70,7 @@ Upgrades are `git pull`, `cargo build`, `superx restart` — the schema self-upg
 
 The most useful thing to add is **an agent adapter** — its own executable that follows one agent's transcripts and writes every line through the kernel's public verbs. Cursor, Codex, Copilot and Windsurf are unclaimed, and each one widens what the OS can see; `crates/superx-adapter-antigravity` is the reference.
 
-After that, **a module**: the contract is documented end to end in [`docs/MODULES.md`](docs/MODULES.md) and `superx-mod-hello` exists to be copied. If you have wanted a capability on top of captured agent history — search, cost analysis, a different dashboard, an export — it is a crate with a descriptor, not a fork.
+After that, **a module**: its own executable beside the OS, with its own process, that reads and writes through the kernel's public verbs. `crates/superx-adapter-antigravity` shows the shape: start, stop, status and run. If you have wanted a capability on top of captured agent history — search, cost analysis, a different dashboard, an export — it is a crate of its own, not a fork.
 
 Workflow: an issue defines the work, one short-lived branch per issue, a PR whose body opens with `Closes #N`, and three green gates. Questions that are not bug reports belong in [Discussions](../../discussions).
 
