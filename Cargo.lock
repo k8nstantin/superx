@@ -3796,6 +3796,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "superx-jeffe"
+version = "1.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "serde_json",
+ "superx-kernel",
+ "surrealdb",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "superx-kernel"
 version = "1.1.0"
 dependencies = [
