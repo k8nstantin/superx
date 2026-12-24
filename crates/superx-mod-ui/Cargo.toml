@@ -1,25 +1,37 @@
 [package]
 name = "superx-mod-ui"
-description = "The SuperX UI module: a rich web dashboard served by the running OS — status, live activity, sessions, console"
+description = "The SuperX UI module: a rich web dashboard of one instance — status, live activity, sessions, console — its own executable, superx-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version.workspace = true
+# std::fs::File::try_lock, which keeps a second UI out, is Rust 1.89.
+rust-version = "1.89"
+
+# Its own executable (operator, 2026-12-24, #621): its own process, never
+# linked into `superx` and in no kernel list, so nothing it does can reach
+# the daemon. It is modelled on superx-adapter-antigravity.
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "superx-ui"
+path = "src/main.rs"
 
 [dependencies]
-async-trait.workspace = true
 async-stream = "0.3"
 axum.workspace = true
+clap.workspace = true
 futures-core = "0.3"
-linkme.workspace = true
 mime_guess = "2"
 rust-embed = "8"
 serde.workspace = true
 serde_json.workspace = true
 superx-kernel = { path = "../superx-kernel" }
 superx-ops = { path = "../superx-ops" }
-tokio = { workspace = true, features = ["net", "process", "time"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tracing.workspace = true
+tracing-appender.workspace = true
 ts-rs.workspace = true
 chrono.workspace = true
 # The session export writes times on the reader's clock, by their IANA

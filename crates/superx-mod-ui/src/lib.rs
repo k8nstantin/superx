@@ -1,44 +1,45 @@
-//! `superx-mod-ui` — the UI module (epic #141, P4 skeleton).
+//! `superx-mod-ui` — the UI module, its own executable, `superx-ui`
+//! (#621), beside the `superx` daemon and independent of it.
 //!
-//! A web dashboard served BY the running OS: the module's `startup()`
-//! spawns an axum server on `127.0.0.1:<attr_ui_port>` (substrate
-//! parameter on this module's registry entity). P4 ships the seam —
-//! JSON status, whitelisted command execution, a placeholder page;
-//! the read API + SSE arrive in P5, the React dashboard in P6.
+//! A web dashboard on `127.0.0.1:<attr_ui_port>` (substrate parameter on
+//! this module's registry entity). It is in no kernel list and no crate
+//! depends on it: a hang or a crash in it cannot reach the daemon.
 //!
-//! Facilities exercised: own CLI (`superx ui url`), own parameters,
-//! own dir (declared for P5's needs), the kernel as the only hub —
-//! everything rendered here is read through kernel verbs or
-//! `superx-ops` runners.
+//! - [`serve`] starts the server; [`cli`] is `superx-ui url | mainline`;
+//! - [`process`] is the running process, [`daemon`] starting and stopping
+//!   it from outside, [`instance`] the instance it belongs to;
+//! - everything rendered is read through kernel verbs or `superx-ops`
+//!   runners.
 
-use async_trait::async_trait;
-use linkme::distributed_slice;
 use superx_kernel::types::Value;
-use superx_kernel::{
-    Kernel, KernelError, KernelModule, KernelModuleDescriptor, NodeKind, Result,
-    KERNEL_MODULES,
-};
+use superx_kernel::{Kernel, KernelError, KernelModuleDescriptor, NodeKind, Result};
 
 pub mod activity;
 pub mod checkout;
 pub mod compare;
 pub mod completeness;
+pub mod daemon;
 pub mod export;
 pub mod api;
+pub mod fault;
 mod grams;
 mod keeper;
 pub mod history;
 pub mod insights;
+pub mod instance;
 pub mod landed;
 pub mod models;
 mod newrows;
 mod parsed;
 mod parts;
+pub mod process;
 mod reads;
 pub mod search;
 mod server;
 pub mod reach;
 mod span;
+pub mod status;
+pub mod stop;
 pub mod stats;
 pub mod tally;
 pub mod tasks;
@@ -57,7 +58,22 @@ pub const DEFAULT_PORT: u16 = 5150; // skill-allow: §9-const — bootstrap fall
 /// provisioned into `superx/ui` by `superx modules provision ui`.
 pub const SCHEMA_DDL: &str = include_str!("../schema/ui.surql");
 
-pub struct UiModule;
+/// The executable's name, as the system reports a running one.
+pub const EXE_NAME: &str = "superx-ui";
+
+/// The UI's entry in the OS's registry: the name and the kind the linked
+/// module registered under, so the entity and every parameter on it are
+/// the ones the instance already holds.
+#[must_use]
+pub fn descriptor() -> KernelModuleDescriptor {
+    KernelModuleDescriptor {
+        name: MODULE_NAME,
+        version: env!("CARGO_PKG_VERSION"),
+        kind: NodeKind::KernelModule,
+        depends_on: &[],
+        required_metamodel: &[],
+    }
+}
 
 /// A parameter on the ui module's registry entity, read with the timeout
 /// and retry every other substrate read has (#430). The two kernel verbs
@@ -307,10 +323,10 @@ pub fn short_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> std::collections
 /// for a repository whose default branch is a dormant placeholder.
 pub const MAINLINE_REFS_PARAM: &str = "attr_ui_mainline_refs";
 
-/// What `superx ui` takes.
-const CLI_USAGE: &str = "usage: superx ui url | superx ui mainline [<repo> <ref> | <repo> --unset]";
+/// What `superx-ui`'s own commands take.
+const CLI_USAGE: &str = "usage: superx-ui url | superx-ui mainline [<repo> <ref> | <repo> --unset]";
 
-/// `superx ui mainline`: the overrides in force; `<repo> <ref>` records
+/// `superx-ui mainline`: the overrides in force; `<repo> <ref>` records
 /// that `repo`'s work lands on `ref` — `origin/sandbox` where the host's
 /// default branch is not where anything merges; `<repo> --unset` returns it
 /// to `origin/HEAD`. The operator's decision, recorded in the substrate: no
@@ -379,64 +395,57 @@ async fn own_socket(kernel: &Kernel, fallback: &Kernel, part: &str) -> Kernel {
     }
 }
 
-#[async_trait]
-impl KernelModule for UiModule {
-    fn descriptor(&self) -> KernelModuleDescriptor {
-        KernelModuleDescriptor {
-            name: MODULE_NAME,
-            version: env!("CARGO_PKG_VERSION"),
-            kind: NodeKind::KernelModule,
-            depends_on: &[],
-            required_metamodel: &[],
-        }
-    }
-
-    async fn startup(&self, kernel: &Kernel) -> Result<()> {
-        let port = resolved_port(kernel).await;
-        // Each part reads over a socket of its own (#568, #570, #576): an
-        // answer that waits or drops one holds none of the others, and never
-        // capture's. The page's recomputes; the lamp, the status and the
-        // parameters (a one-kilobyte answer waited 9.6 s behind a recompute);
-        // the live events; and the sessions tally's keeper.
-        let page = own_socket(kernel, kernel, "the page").await;
-        let sockets = server::Sockets {
-            live: own_socket(kernel, &page, "the lamp and the status").await,
-            events: own_socket(kernel, &page, "the live events").await,
-            tally: own_socket(kernel, &page, "the sessions tally").await,
-            page,
-        };
-        server::spawn(sockets, port).await?;
-        let url = format!("http://127.0.0.1:{port}");
-        tracing::info!(target: "ui", %url, "ui module serving");
-        let mut payload = superx_kernel::types::Object::new();
-        payload.insert("url".to_string(), Value::String(url));
-        kernel
-            .log_telemetry("ui_started", Value::Object(payload), None)
-            .await?;
-        Ok(())
-    }
-
-    fn schema_ddl(&self) -> Option<&'static str> {
-        Some(SCHEMA_DDL)
-    }
-
-    fn needs_dir(&self) -> bool {
-        true // exports/downloads land here
-    }
-
-    /// `superx ui url` — where the dashboard lives. `superx ui mainline` —
-    /// the branch each repository's work lands on (#415 review).
-    async fn cli(&self, kernel: &Kernel, args: &[String]) -> Result<String> {
-        match args.first().map(String::as_str) {
-            Some("url") | None => Ok(format!("{}\n", resolved_url(kernel).await)),
-            Some("mainline") => mainline_cli(kernel, &args[1..]).await,
-            _ => Err(KernelError::Module(CLI_USAGE.into())),
-        }
-    }
+/// Start serving: each part of the server on a socket of its own, the
+/// server bound to the port the parameter says, and the telemetry line that
+/// it started. Every part ends at `stop`; the task given back waits for
+/// them all and is the caller's to wait for.
+///
+/// Its calls to the database: four forks, the port and the read time limit
+/// by the module's entity (a lookup by name each, made once here and never
+/// in a loop), and one telemetry row.
+///
+/// # Errors
+///
+/// The port cannot be bound, or the telemetry row cannot be written.
+pub async fn serve(kernel: &Kernel, stop: stop::Stop) -> Result<tokio::task::JoinHandle<()>> {
+    let port = resolved_port(kernel).await;
+    // Each part reads over a socket of its own (#568, #570, #576): an
+    // answer that waits or drops one holds none of the others, and never
+    // capture's. The page's recomputes; the lamp, the status and the
+    // parameters (a one-kilobyte answer waited 9.6 s behind a recompute);
+    // the live events; and the sessions tally's keeper.
+    let page = own_socket(kernel, kernel, "the page").await;
+    let sockets = server::Sockets {
+        live: own_socket(kernel, &page, "the lamp and the status").await,
+        events: own_socket(kernel, &page, "the live events").await,
+        tally: own_socket(kernel, &page, "the sessions tally").await,
+        page,
+    };
+    let parts = server::spawn(sockets, port, stop).await?;
+    let url = format!("http://127.0.0.1:{port}");
+    tracing::info!(target: "ui", %url, "ui module serving");
+    let mut payload = superx_kernel::types::Object::new();
+    payload.insert("url".to_string(), Value::String(url));
+    kernel
+        .log_telemetry("ui_started", Value::Object(payload), None)
+        .await?;
+    Ok(parts)
 }
 
-#[distributed_slice(KERNEL_MODULES)]
-static UI_REGISTRATION: &'static (dyn KernelModule + Sync) = &UiModule;
+/// `superx-ui url` — where the dashboard lives. `superx-ui mainline` —
+/// the branch each repository's work lands on (#415 review).
+///
+/// # Errors
+///
+/// The usage line for arguments it does not take, or the substrate's
+/// refusal of a change.
+pub async fn cli(kernel: &Kernel, args: &[String]) -> Result<String> {
+    match args.first().map(String::as_str) {
+        Some("url") | None => Ok(format!("{}\n", resolved_url(kernel).await)),
+        Some("mainline") => mainline_cli(kernel, &args[1..]).await,
+        _ => Err(KernelError::Module(CLI_USAGE.into())),
+    }
+}
 
 #[cfg(test)]
 mod tests {
