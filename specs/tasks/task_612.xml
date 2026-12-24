@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, build spec: task 612, the removal of the code of the three in-kernel adapters and of recon.
+  File version 1 (2026-12-24). One file, whole. Its GitHub issue is #612.
+  The operator's order, 2026-12-24: "remove claude adaptor remove gemini adaptor and remove recon, one branch
+  and pr"; "the data and schema stays the code is out".
+  The code rules, specs/rules/code.xml, and how they are applied, specs/rules/code_skill.xml, bind this file
+  and the build made from it. Every claim below about the code was checked in the code at origin/main c0d4ebfd.
+-->
+<task id="r01" name="remove the adapters and recon" issue="612" version="1" date="2026-12-24"
+      builds="specs/tasks/task_612.xml crates/superx-kernel/ crates/superx-mod-recon/ crates/superx-mod-ui/ Cargo.toml Cargo.lock tools/deploy_recon.sh specs/recon/ BLUEPRINT.md README.md">
+
+  <start>One branch, chore/612-remove-adapters-and-recon, cut from origin/main, and one pull request into main. This file is the first commit on the branch. The builder is this file's author, by the operator's order. The builder does not merge, does not deploy, does not start or stop a program of the operator's instance and does not read or write its databases. When something this file needs is missing, or two of its lines disagree, the builder stops and tells the operator what is silent or in conflict; it builds nothing around it.</start>
+
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">The code rules bind this task. Lines this task adds or edits are held to every rule of every group but "existing". This task fixes no merged code: where a file it edits breaches a rule on a line it does not touch, that line stays and is not this task's.</code-rules>
+
+  <apply>The builder reads the three files below itself, by path, whole, in the run that builds, before the first change.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/specs/rules/code_skill.xml">How the code rules are applied.</file>
+    <file path=".claude/skills/zero-trust-execution/SKILL.md" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/.claude/skills/zero-trust-execution/SKILL.md">The mandates of this repository, by section number.</file>
+    <verify>From the root of the worktree; it prints "loaded" and exits 0 only when the three files are there and are the ones this file was written against:
+      <cmd>test -s specs/rules/code.xml &amp;&amp; test -s specs/rules/code_skill.xml &amp;&amp; test -s .claude/skills/zero-trust-execution/SKILL.md &amp;&amp; grep -q '&lt;rules product="SuperX" name="code" version="2"' specs/rules/code.xml &amp;&amp; test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;skill product="SuperX" name="code" rules="specs/rules/code.xml" version="1"' specs/rules/code_skill.xml &amp;&amp; test "$(grep -c '^### §' .claude/skills/zero-trust-execution/SKILL.md)" = 14 &amp;&amp; echo loaded</cmd>
+      When it does not print "loaded": stop, say which file and what was seen, build nothing.</verify>
+  </apply>
+
+  <rules>
+    <rule id="data-stays">No row of any database is read, written, changed or removed by this task. Every captured message, every telemetry row, every cursor, every parameter, every registry entry and every row of recon's 44 tables is as it was.</rule>
+    <rule id="schema-stays">These three files are byte for byte as on origin/main: schema/kernel.surql, SUPERX_SCHEMA.md, crates/superx-mod-recon/schema/recon.surql. The last stays at its path, in a folder that is no longer a crate.</rule>
+    <rule id="code-out">What is named under remove leaves the repository whole: no file kept "for reference", no code commented out, no module left empty.</rule>
+    <rule id="kernel-by-approval">The kernel is the operator's. No file under crates/superx-kernel/ is changed before the operator has seen the exact diff and created the approval file. The kernel diff is step 1 and nothing else.</rule>
+    <rule id="nothing-else-moves">No crate other than the kernel, recon and the core UI is changed. In the core UI, only what step 3 names.</rule>
+    <rule id="live-untouched">The live instance, the live binaries under ~/.local/bin and the databases on the operator's machine are not touched. Tests run on the in-memory engine and scratch folders they make and remove.</rule>
+  </rules>
+
+  <volume measured="2026-12-24" how="git ls-files and wc -l at origin/main c0d4ebfd">
+    What leaves, counted in the repository. No database was read: this task adds no code that meets data, so no data volume bears on it.
+    <item>Kernel, source: crates/superx-kernel/src/adapters/, four files, 1,668 lines (claude_code.rs 765, gemini_cli.rs 590, claude_desktop.rs 302, mod.rs 11).</item>
+    <item>Kernel, tests: capture_claude_code.rs 633 lines, capture_gemini_cli.rs 325, capture_claude_desktop.rs 183.</item>
+    <item>Recon: 109 of the 110 tracked files of crates/superx-mod-recon/; the one that stays is schema/recon.surql, 1,567 lines.</item>
+    <item>The old build spec of recon: the 11 tracked files of specs/recon/. tools/deploy_recon.sh.</item>
+  </volume>
+
+  <choices>What this file decides. Each is a line the operator may overturn.
+    <choice n="1" seen="no">"Remove claude" is read as both Claude adapters of the kernel, Claude Code and Claude Desktop, from "the code is out". With the Gemini CLI adapter that is every adapter the kernel holds.</choice>
+    <choice n="2" seen="no">The capture engine stays in the kernel as it is: capture.rs, the AgentAdapter trait, the ADAPTERS list and the loop the superx daemon runs. With no adapter linked, a pass of the loop finds no source and captures nothing. Whether the engine itself leaves the kernel is for the new Claude adapter's design, not this task.</choice>
+    <choice n="3" seen="yes">The kernel's capture-loop test stays: it proves that a failed pass is tried again, which is the engine's behaviour and not an adapter's. It ran on the Claude Code adapter; it runs on a stand-in adapter written in that test file alone (step 1). The three test files that test the removed adapters leave with them.</choice>
+    <choice n="4" seen="no">Nothing marks the three adapters or recon as stopped in the registry. Their entries keep the state last recorded. A new state would be a write to the live instance, which is the operator's.</choice>
+    <choice n="5" seen="no">crates/superx-mod-recon/schema/recon.surql stays at its present path. It still starts with REMOVE DATABASE IF EXISTS recon; nothing in the repository applies it once the crate is gone.</choice>
+    <choice n="6" seen="yes">The old build spec of recon under specs/recon/ (root.xml, rules.xml, the four task files, the page and its four Python tools) leaves: it specifies the code that leaves. The capture of what recon does, specs/recon/recon.xml, is not on this branch and is not touched.</choice>
+    <choice n="7" seen="no">Left as they are, though they name what leaves: the Antigravity adapter's comments that say what its code was written from; specs/rules/code.xml, whose parameter crates-in-scope names superx-mod-recon and whose values are the operator's; specs/adapters/tasks/578.xml; the public site under superx-mod-website/, which names the three agents; SUPERX_SCHEMA.md, which gives adapter_gemini_cli as an example of a registry name that the data still holds; the doc comments of the kernel that give an adapter's name as an example.</choice>
+    <choice n="8" seen="no">The open issues about recon and about the kernel's Claude Code adapter are not closed or edited by this task, but for one comment on issue 609 (the Gemini-only removal) saying that this task replaces it.</choice>
+  </choices>
+
+  <consequences>What is true once the pull request is merged and the operator deploys it. None of it happens at the merge alone: the running daemon is the binary built before.
+    <item>Nothing captures Claude Code, Claude Desktop or Gemini CLI sessions until a new adapter exists. Lines the agents write meanwhile stay in their transcript files; whether they are captured later is the new adapter's design.</item>
+    <item>The Antigravity adapter is its own executable and is not changed: it captures as before.</item>
+    <item>The core UI's capture-completeness check goes on reading the Claude Code transcripts and the cursors already in the database. As transcripts grow and nothing reads them, it reports capture behind. That is the truth and is not hidden.</item>
+    <item>Every page of the core UI that reads captured sessions shows what was captured up to the deploy.</item>
+    <item>The daemon's load on the kernel database falls: a pass of the capture loop today makes, for each of three adapters, a status lookup and a discovery, and for each source a status lookup and a poll; after, a pass makes the one status lookup of the capture module and nothing more.</item>
+    <item>The recon executable is no longer built. The one on the operator's machine stays where it is until the operator removes it.</item>
+  </consequences>
+
+  <steps>
+    <step n="1" name="the kernel" approval="the operator's, on the exact diff">
+      <remove>crates/superx-kernel/src/adapters/claude_code.rs, claude_desktop.rs, gemini_cli.rs, mod.rs: the folder whole.</remove>
+      <remove>crates/superx-kernel/tests/capture_claude_code.rs, capture_claude_desktop.rs, capture_gemini_cli.rs.</remove>
+      <edit at="crates/superx-kernel/src/lib.rs">The line "pub mod adapters;" leaves. No other line of the file changes.</edit>
+      <edit at="crates/superx-kernel/tests/common/mod.rs">The function isolate_adapters leaves, with its doc comment. It pinned the three linked adapters to an empty folder so that no test read the machine's real transcripts; with none linked there is nothing to pin. No other line changes.</edit>
+      <edit at="crates/superx-kernel/tests/capture_loop.rs">The test a_failed_pass_is_tried_again_at_the_next_tick_and_capture_goes_on keeps its name, its order of events, its waits and each of its assertions. What changes is what it captures through: a stand-in adapter defined in this file, placed in the kernel's ADAPTERS list by linkme's distributed_slice as an adapter of the kernel was, linked into this test binary alone.
+        The stand-in: adapter name adapter_stand_in, agent name stand_in, its one parameter attr_stand_in_root on its registry entity (the test registers the entity with register_module and a descriptor of kind NodeKind::Adapter, and sets the parameter to a scratch folder). discover: with the parameter unset, no source; set, one source whose locator is the folder. poll: for each file of the folder whose name ends in .jsonl, in name order, the kernel's public capture::ensure_session with the file's stem as the session key; it returns how many files it saw. It reads no file's content and writes no message: the test asks only that a session appears, which is what it asked before.
+        The session names the test waits for become stand_in/sess-before and stand_in/sess-after. The call to isolate_adapters leaves.
+        Database calls of the stand-in, all on the test's in-memory engine: find_module_by_name and get_parameter once in each discover; one ensure_session for each file in each poll. It is test code and makes no call on any instance.</edit>
+      <unchanged>capture.rs, registry.rs, parameters.rs, message.rs, cursor.rs and every other file of the kernel. The public functions the adapters called (message.rs: line_to_object, parsed_copy, nesting_depth; capture.rs: ensure_agent, ensure_session) stay public: the Antigravity adapter uses the first group, the stand-in the last.</unchanged>
+      <walk>An empty ADAPTERS list: run_discovery and discover_paired loop over nothing; capture_tick is given no source and never indexes the list; run_loop waits its interval between passes as before, so no loop turns without a wait. Whether the linker accepts a distributed slice with no element on macOS and on CI's Linux is not taken from memory: gate G1 builds and runs the superx binary's tests and the kernel's other test binaries, none of which links an adapter.</walk>
+    </step>
+
+    <step n="2" name="recon">
+      <remove>Every tracked file of crates/superx-mod-recon/ but schema/recon.surql: Cargo.toml, src/, tests/, ui/, and whatever else git ls-files names there.</remove>
+      <edit at="Cargo.toml">"crates/superx-mod-recon" leaves the members list. No line of workspace.dependencies changes: each entry is still used by a crate that stays (checked: rpassword by superx; clap by superx and the Antigravity adapter; axum by three modules).</edit>
+      <edit at="Cargo.lock">As cargo writes it. It loses the package superx-mod-recon and the packages only it brought in; it gains none (gate G4).</edit>
+      <remove>tools/deploy_recon.sh.</remove>
+      <remove>specs/recon/: root.xml, rules.xml, tasks/536.xml, tasks/537.xml, tasks/538.xml, tasks/566.xml, build_spec.html, build_page.py, build_issues.py, check.py, mutate_check.py.</remove>
+      <unchanged>No other crate depends on superx-mod-recon (checked in every Cargo.toml). The core UI links a module by the URL in its registry entry and only while it runs; it names recon in no code outside tests, and those tests make their own registry entry named recon on the in-memory engine and stay as they are.</unchanged>
+    </step>
+
+    <step n="3" name="the core UI">
+      <edit at="crates/superx-mod-ui/src/completeness.rs">The import of ADAPTER_NAME and CURSOR_TYPE from superx_kernel::adapters::claude_code leaves. In its place two constants of this file, with the same values, "adapter_claude_code" and "claude_code_transcript", each public as the kernel's was, with one comment saying they are the names the kernel's Claude Code adapter wrote its sources and cursors under until task 612, which the rows in the database still carry. No other line changes; what the check reads and answers is the same.</edit>
+      <edit at="crates/superx-mod-ui/tests/ui.rs">The one import of CURSOR_TYPE from the kernel's adapter becomes the import of the constant of completeness.rs. No assertion changes.</edit>
+      <unchanged>export.rs, stats.rs, thrown.rs and the pages: what they do with Gemini and Claude lines is done on captured rows, which stay.</unchanged>
+    </step>
+
+    <step n="4" name="the documents">
+      <edit at="BLUEPRINT.md">One new row in the table that holds G11 and G12, dated 2026-12-24 and naming issue 612: the three in-kernel adapters and the recon module's code are removed by the operator's order; the data and the schemas stay; the capture engine stays; adapters are their own executables. The rows G5, G11 and D3 each gain a short dated note that points at the new row. No row is deleted and no other sentence is rewritten.</edit>
+      <edit at="README.md">The three lines that say the kernel holds per-agent adapters for Claude Code, Gemini CLI and Claude Desktop, and that point at crates/superx-kernel/src/adapters/claude_code.rs as the reference adapter, say what is there now: the kernel's capture engine, and adapters as their own executables with crates/superx-adapter-antigravity as the reference.</edit>
+    </step>
+
+    <step n="5" name="the tests">
+      <prove n="1" step="1" at="crates/superx-kernel/tests/capture_loop.rs">A failed pass is tried again at the next tick and capture goes on: the test named in step 1, on the stand-in adapter, with every assertion it had.</prove>
+      <prove n="2" step="1" at="gate G1">The workspace builds and every remaining test passes with no adapter linked into the kernel, the superx binary's tests among them.</prove>
+      <prove n="3" step="3" at="crates/superx-mod-ui/tests/ui.rs">The completeness check finds a lost line, a kind-only line and an unread one: the existing test, unchanged but for its import.</prove>
+      <prove n="4" step="2, rule schema-stays" at="gate G4">The three schema files are byte for byte as on origin/main.</prove>
+      <not-tested>Nothing is run against the live instance. What the deployed daemon does with no adapter linked is shown by the code walk of step 1 and by the tests of the superx crate on the in-memory engine, not by a run on the operator's data. The tests of the three removed adapters and of recon leave with the code they tested.</not-tested>
+    </step>
+
+    <step n="6" name="deploy" whose="the operator's">Not the builder's. After the merge the operator decides when the daemon is rebuilt from main and restarted; from that restart on, the consequences element holds.</step>
+  </steps>
+
+  <code-rules-answers>Every check of kind spec in specs/rules/code.xml, answered or said not to apply.
+    <answer rule="policy-is-a-parameter">No parameter is added to shipped code. The stand-in adapter of the test has one, attr_stand_in_root: a path, no fallback (unset means no source), set by the test.</answer>
+    <answer rule="a-parameter-is-live-and-cheap">Does not apply: no shipped code reads a parameter it did not read before.</answer>
+    <answer rule="no-turn-without-progress-or-a-wait">No loop is added or changed. The capture loop's wait after every outcome is as it was: its interval, attr_capture_interval_secs, after every pass.</answer>
+    <answer rule="failure-backs-off">Does not apply: no call is added.</answer>
+    <answer rule="every-call-is-named-and-costed">Shipped code gains no database call and loses those of the three adapters and of recon. The test's calls are named in step 1.</answer>
+    <answer rule="the-database-is-shared">The load on the kernel database falls, as the consequences element says. Recon's load on it ends with its code; recon is stopped today.</answer>
+    <answer rule="batches-not-rows-not-everything">Does not apply: no bulk path is added.</answer>
+    <answer rule="backfill-is-the-same-path">Does not apply: this task has no backfill.</answer>
+    <answer rule="independent-work-runs-together-under-a-limit">Does not apply: nothing new runs.</answer>
+    <answer rule="a-test-for-every-behaviour">Step 5.</answer>
+    <answer rule="a-spec-is-walked-as-running-code">The walk of step 1 and the consequences element.</answer>
+    <answer rule="a-spec-states-volume">The volume element.</answer>
+    <answer rule="a-spec-leaves-no-choice-open">The choices element.</answer>
+  </code-rules-answers>
+
+  <gates>Each run on its own, its exit code read on its own.
+    <gate id="G1" proves="the code exists">cargo test --workspace</gate>
+    <gate id="G2" proves="the code is clean">cargo clippy --workspace --all-targets --all-features -- -D warnings</gate>
+    <gate id="G3" proves="the mandates the audit reads">python3 tools/skill_audit.py. In a worktree its schema detector skips files; CI runs it on a plain checkout, and that run is the proof.</gate>
+    <gate id="G4" proves="the rules of this file">
+      git diff --quiet origin/main -- schema/kernel.surql SUPERX_SCHEMA.md crates/superx-mod-recon/schema/recon.surql exits 0.
+      git ls-files crates/superx-mod-recon prints the one schema file. git ls-files crates/superx-kernel/src/adapters specs/recon tools/deploy_recon.sh prints nothing.
+      grep -rn "superx_kernel::adapters\|superx-mod-recon\|superx_mod_recon" over crates/ (Rust and Cargo files) and Cargo.toml finds only the comments choice 7 leaves.
+      Every package Cargo.lock holds was in it on origin/main.
+      git diff --name-only origin/main...HEAD names only paths of the owns element.</gate>
+  </gates>
+
+  <pr>One pull request into main, its body written new: what was removed, changed and kept; each gate with its command and exit code; the review checks of the code rules that touch the changed lines, each answered with a file and line; what was not tested; the consequences element; everything the builder made on the machine and what became of it; the Skill compliance block CI reads. The diff touches the kernel, so CI asks for the operator's approval line in the body: the builder writes it only on the operator's word.</pr>
+
+  <owns>specs/tasks/task_612.xml; crates/superx-kernel/src/adapters/** (removed); crates/superx-kernel/src/lib.rs (one line); crates/superx-kernel/tests/capture_claude_code.rs, capture_claude_desktop.rs, capture_gemini_cli.rs (removed); crates/superx-kernel/tests/common/mod.rs; crates/superx-kernel/tests/capture_loop.rs; crates/superx-mod-recon/** but schema/recon.surql (removed); Cargo.toml (the one member); Cargo.lock (as cargo writes it); tools/deploy_recon.sh (removed); the 11 tracked files of specs/recon/ (removed); crates/superx-mod-ui/src/completeness.rs; crates/superx-mod-ui/tests/ui.rs (one import); BLUEPRINT.md; README.md.</owns>
+</task>

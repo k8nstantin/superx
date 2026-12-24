@@ -2,17 +2,96 @@
 //! the next tick. On 2026-11-04 an answer that dropped the substrate's
 //! socket failed capture's request in flight, and capture ended there
 //! without a word; 44 minutes were captured only by a restart.
+//!
+//! The loop is the engine's, so the test runs it on a stand-in adapter
+//! of its own, linked into this test binary alone: the kernel holds no
+//! adapter since task 612.
 
 mod common;
 
 use std::error::Error;
 use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
-use superx_kernel::adapters::claude_code::{ClaudeCodeAdapter, PROJECTS_ROOT_PARAM};
-use superx_kernel::capture::run_loop;
-use superx_kernel::registry::KernelModule as _;
+use async_trait::async_trait;
+use linkme::distributed_slice;
+use superx_kernel::capture::{ensure_session, run_loop};
 use superx_kernel::types::Value;
+use superx_kernel::{
+    AgentAdapter, DiscoveredSource, Kernel, KernelError, KernelModuleDescriptor, NodeKind, SourceRef, ADAPTERS,
+};
+
+/// The stand-in's name in the registry.
+const ADAPTER_NAME: &str = "adapter_stand_in";
+
+/// The agent the stand-in captures.
+const AGENT_NAME: &str = "stand_in";
+
+/// The folder the stand-in reads, on its registry entity. Unset, it has
+/// no source: it never reads a folder the test did not give it.
+const ROOT_PARAM: &str = "attr_stand_in_root";
+
+/// An adapter for this test alone: every `.jsonl` file of its folder is
+/// a session, named by the file's stem. It reads no file's content.
+struct StandInAdapter;
+
+#[distributed_slice(ADAPTERS)]
+static STAND_IN: &'static (dyn AgentAdapter + Sync) = &StandInAdapter;
+
+#[async_trait]
+impl AgentAdapter for StandInAdapter {
+    fn name(&self) -> &'static str {
+        ADAPTER_NAME
+    }
+
+    fn agent_name(&self) -> &'static str {
+        AGENT_NAME
+    }
+
+    async fn discover(&self, kernel: &Kernel) -> superx_kernel::Result<Vec<DiscoveredSource>> {
+        let Some(entity) = kernel.find_module_by_name(NodeKind::Adapter, ADAPTER_NAME).await? else {
+            return Ok(Vec::new());
+        };
+        match kernel.get_parameter(entity, ROOT_PARAM).await? {
+            Some(Value::String(root)) => Ok(vec![DiscoveredSource { name: "root".to_string(), locator: root }]),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    async fn poll(&self, kernel: &Kernel, source: &SourceRef) -> superx_kernel::Result<u64> {
+        let entries = fs::read_dir(&source.locator)
+            .map_err(|e| KernelError::Module(format!("cannot read {}: {e}", source.locator)))?;
+        let mut stems: Vec<String> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+            .filter_map(|path| path.file_stem().map(|stem| stem.to_string_lossy().to_string()))
+            .collect();
+        stems.sort();
+        let mut seen = 0;
+        for stem in &stems {
+            ensure_session(kernel, &source.agent_id, AGENT_NAME, stem, &source.locator).await?;
+            seen += 1;
+        }
+        Ok(seen)
+    }
+}
+
+/// Register the stand-in and point it at `root`.
+async fn stand_in_at(kernel: &Kernel, root: &Path) -> Result<(), Box<dyn Error>> {
+    let adapter = kernel
+        .register_module(&KernelModuleDescriptor {
+            name: ADAPTER_NAME,
+            version: env!("CARGO_PKG_VERSION"),
+            kind: NodeKind::Adapter,
+            depends_on: &[],
+            required_metamodel: &[],
+        })
+        .await?;
+    kernel.set_parameter(adapter, ROOT_PARAM, Value::String(root.to_string_lossy().to_string())).await?;
+    Ok(())
+}
 
 const BEFORE: &str = concat!(
     r#"{"type":"user","message":{"role":"user","content":"before the outage"},"origin":{"kind":"human"},"#,
@@ -32,14 +111,9 @@ async fn a_failed_pass_is_tried_again_at_the_next_tick_and_capture_goes_on() -> 
     // session of its own, and the outage below must reach the loop's.
     let kernel = std::sync::Arc::new(common::fresh_seeded_kernel().await?);
     let tmp = tempfile::tempdir()?;
-    common::isolate_adapters(&kernel, &tmp.path().join("isolated-empty")).await?;
-    let projects = tmp.path().join("projects");
-    let project = projects.join("-tmp-proj");
+    let project = tmp.path().join("project");
     fs::create_dir_all(&project)?;
-    let adapter = kernel.register_module(&ClaudeCodeAdapter.descriptor()).await?;
-    kernel
-        .set_parameter(adapter, PROJECTS_ROOT_PARAM, Value::String(projects.to_string_lossy().to_string()))
-        .await?;
+    stand_in_at(&kernel, &project).await?;
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let looping = tokio::spawn({
@@ -49,7 +123,7 @@ async fn a_failed_pass_is_tried_again_at_the_next_tick_and_capture_goes_on() -> 
 
     // Capture runs: a line written now is captured.
     fs::write(project.join("sess-before.jsonl"), BEFORE)?;
-    assert!(captured(&kernel, "claude_code/sess-before").await?, "capture runs before the outage");
+    assert!(captured(&kernel, "stand_in/sess-before").await?, "capture runs before the outage");
 
     // Every query of a pass now fails: the loop's session points at a
     // database that does not exist, as a socket that dropped mid-pass
@@ -65,7 +139,7 @@ async fn a_failed_pass_is_tried_again_at_the_next_tick_and_capture_goes_on() -> 
     common::sign_in(&kernel).await?;
     fs::write(project.join("sess-after.jsonl"), LINE)?;
     assert!(
-        captured(&kernel, "claude_code/sess-after").await?,
+        captured(&kernel, "stand_in/sess-after").await?,
         "capture went on: the line written after the outage was captured"
     );
 

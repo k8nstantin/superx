@@ -5384,9 +5384,8 @@ async fn the_session_view_pages_back_through_a_second_without_losing_a_row() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_completeness_check_finds_a_lost_line_a_kind_only_line_and_an_unread_one() {
     use std::io::Write as _;
-    use superx_kernel::adapters::claude_code::CURSOR_TYPE;
     use superx_kernel::types::{Object, Value};
-    use superx_mod_ui::completeness::{check, Watch};
+    use superx_mod_ui::completeness::{check, Watch, CURSOR_TYPE};
 
     let kernel = fresh_kernel().await;
     let (agent, session) = seed_agent_and_session(&kernel, "claude_code", "k").await;

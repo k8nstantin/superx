@@ -18,7 +18,7 @@ Every fact is an insert. Nothing is overwritten, so the history is evidence rath
 
 ### 1. Captures every agent, with no agent-side setup
 
-Per-agent adapters read the transcript files that Claude Code, Gemini CLI and Claude Desktop already write. Nothing is installed into their settings, no hooks, no wrapper binary — start the OS and history appears.
+Per-agent adapters read the transcript files the agents already write. Nothing is installed into their settings, no hooks, no wrapper binary. An adapter is its own executable beside the OS: the Antigravity adapter, `superx-adapter-antigravity`, is the one in the repository today. The adapters for Claude Code, Claude Desktop and Gemini CLI that the kernel held were removed on 2026-12-24 (#612); what they captured stays in the substrate.
 
 - **Backfill then tail.** Full history on first contact, then live from per-file byte-offset cursors, so a restart resumes exactly where it stopped.
 - **Tolerant parsing.** Recognized lines become typed `message` rows with the raw JSON kept alongside; anything unrecognized still lands as telemetry rather than being dropped. An agent changing its format degrades capture, it does not stop it.
@@ -87,7 +87,7 @@ Upgrades are `git pull`, `cargo build`, `superx restart` — the schema self-upg
 
 | crate | lines | what it is |
 |---|---:|---|
-| `superx-kernel` | 7.5k | substrate verbs, boot, capture engine, adapters, telemetry, module registry |
+| `superx-kernel` | 7.5k | substrate verbs, boot, capture engine, telemetry, module registry |
 | `superx-mod-entities` | 1.5k | entities, attributes and edges, its HTTP API and its own React dashboard |
 | `superx-mod-ui` | 3.1k | the core dashboard: typed API, SSE, four pages |
 | `superx` | 1.6k | the CLI and the initialize/lifecycle flow |
@@ -98,7 +98,7 @@ Upgrades are `git pull`, `cargo build`, `superx restart` — the schema self-upg
 
 ## Contributing
 
-The most useful thing to add is **an agent adapter** — one trait with two methods, `discover` and `poll`. Cursor, Codex, Copilot and Windsurf are unclaimed, and each one widens what the OS can see; `crates/superx-kernel/src/adapters/claude_code.rs` is the reference.
+The most useful thing to add is **an agent adapter** — its own executable that follows one agent's transcripts and writes every line through the kernel's public verbs. Cursor, Codex, Copilot and Windsurf are unclaimed, and each one widens what the OS can see; `crates/superx-adapter-antigravity` is the reference.
 
 After that, **a module**: the contract is documented end to end in [`docs/MODULES.md`](docs/MODULES.md) and `superx-mod-hello` exists to be copied. If you have wanted a capability on top of captured agent history — search, cost analysis, a different dashboard, an export — it is a crate with a descriptor, not a fork.
 
@@ -146,12 +146,9 @@ to the new build. Live viewers (`actions --live`, `read --live`)
 render client-side — re-run them after an upgrade to pick up renderer
 changes.
 
-The first minutes after a fresh initialize are history backfill (your
-full Claude Code history; Gemini chat files capped at 8 MiB each,
-announced via `backfill_capped` events). Claude Desktop shows zero
-sessions by design — its conversations are cloud-side; its telemetry
-is captured. `superx boot` (foreground) remains for debugging and
-refuses while the background OS runs.
+The OS itself captures nothing: an adapter does, as its own
+executable, started beside it. `superx boot` (foreground) remains for
+debugging and refuses while the background OS runs.
 
 ## Manual provisioning (alternative to `--initialize`)
 

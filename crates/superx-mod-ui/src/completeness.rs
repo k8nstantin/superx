@@ -23,7 +23,6 @@ use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use superx_kernel::adapters::claude_code::{ADAPTER_NAME, CURSOR_TYPE};
 use superx_kernel::types::{RecordId, Value};
 use superx_kernel::{Kernel, Result};
 
@@ -41,6 +40,14 @@ pub const STALL_SECS_PARAM: &str = "attr_ui_capture_stall_secs";
 
 /// Where it stands when the parameter is unset.
 pub const DEFAULT_STALL_SECS: u64 = 300; // skill-allow: §9-const — bootstrap fallback, param-overridable
+
+/// The name the Claude Code adapter wrote its sources under, and the type of
+/// its cursors. The adapter was the kernel's until task 612 removed its code;
+/// the rows in the database still carry both names.
+pub const ADAPTER_NAME: &str = "adapter_claude_code";
+
+/// See [`ADAPTER_NAME`].
+pub const CURSOR_TYPE: &str = "claude_code_transcript";
 
 /// The agent whose transcripts this reads, as the adapter names it.
 const AGENT: &str = "claude_code";
