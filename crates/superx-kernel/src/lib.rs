@@ -36,7 +36,6 @@
 //!
 //! [`BLUEPRINT.md`]: https://github.com/k8nstantin/superx/blob/main/BLUEPRINT.md
 
-pub mod adapters;
 pub mod boot;
 pub mod capture;
 pub mod cursor;
