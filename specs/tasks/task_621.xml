@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, build spec: task 621, superx-mod-ui becomes its own executable, superx-ui.
+  File version 1 (2026-12-24). One file, whole. Its GitHub issue is #621.
+  The operator's order, 2026-12-24: "superx-mod-ui yes this one u can do ... the UI in place that you can model ... we
+  already have it working". Every module is its own executable (BLUEPRINT G16; the kernel plan, issue 616). The model is
+  crates/superx-adapter-antigravity, which runs that way today.
+  The code rules, specs/rules/code.xml, and how they are applied, specs/rules/code_skill.xml, bind this file
+  and the build made from it. Every claim below about the code was checked in the code at origin/main d84b3751.
+-->
+<task id="u01" name="superx-mod-ui as its own executable" issue="621" version="1" date="2026-12-24"
+      builds="specs/tasks/task_621.xml crates/superx-mod-ui/ crates/superx/ Cargo.toml Cargo.lock README.md docs/MODULES.md BLUEPRINT.md">
+
+  <start>One branch, feat/621-ui-executable, cut from origin/main, and one pull request into main. This file is the first commit on the branch. The builder is this file's author, by the operator's order. The builder does not merge, does not deploy, does not start or stop a program of the operator's instance and does not read or write its databases. When something this file needs is missing, or two of its lines disagree, the builder stops and tells the operator what is silent or in conflict; it builds nothing around it.</start>
+
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">The code rules bind this task. Lines this task adds or edits are held to every rule of every group but "existing". superx-mod-ui and superx are crates of the parameter crates-in-scope. The code of superx-mod-ui that this task does not edit is not brought to the rules here: that is the group "existing", its own work, on the operator's order.</code-rules>
+
+  <apply>The builder reads the three files below itself, by path, whole, in the run that builds, before the first change.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/specs/rules/code_skill.xml">How the code rules are applied.</file>
+    <file path=".claude/skills/zero-trust-execution/SKILL.md" full="/Users/calexander/gryphon/SuperX/.claude/worktrees/antigravity-v9/.claude/skills/zero-trust-execution/SKILL.md">The mandates of this repository, by section number.</file>
+    <verify>From the root of the worktree; it prints "loaded" and exits 0 only when the three files are there and are the ones this file was written against:
+      <cmd>test -s specs/rules/code.xml &amp;&amp; test -s specs/rules/code_skill.xml &amp;&amp; test -s .claude/skills/zero-trust-execution/SKILL.md &amp;&amp; grep -q '&lt;rules product="SuperX" name="code" version="2"' specs/rules/code.xml &amp;&amp; test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;skill product="SuperX" name="code" rules="specs/rules/code.xml" version="1"' specs/rules/code_skill.xml &amp;&amp; test "$(grep -c '^### §' .claude/skills/zero-trust-execution/SKILL.md)" = 14 &amp;&amp; echo loaded</cmd>
+      When it does not print "loaded": stop, say which file and what was seen, build nothing.</verify>
+  </apply>
+
+  <rules>
+    <rule id="pages-stay">No route, no answer, no page and no number changes. The files of crates/superx-mod-ui/ui/ are not touched. In src/ the server's routes, its reads and its computations are not touched: only how the server is started and stopped.</rule>
+    <rule id="registry-stays">The executable registers under the name "ui" and the kind NodeKind::KernelModule, as the linked module did. The registry entity is therefore the one the instance already holds, and every parameter on it (attr_ui_port, attr_ui_mainline_refs and the others) stays in force unread and unwritten by this task.</rule>
+    <rule id="kernel-untouched">No file under crates/superx-kernel/ is changed, and neither schema/kernel.surql, SUPERX_SCHEMA.md nor crates/superx-mod-ui/schema/ui.surql. Only public names of the kernel are used.</rule>
+    <rule id="no-new-package">Cargo.lock gains no package. clap, thiserror and tracing-appender are workspace dependencies the Antigravity adapter already uses.</rule>
+    <rule id="written-again">instance.rs and daemon.rs are written again from crates/superx-adapter-antigravity/src/instance.rs and daemon.rs, not imported: a module depends on the kernel and on no other module. Each says in its first comment what it was written from.</rule>
+    <rule id="live-untouched">The live instance, the live binaries under ~/.local/bin and the databases on the operator's machine are not touched. No test names a real port, path or host.</rule>
+  </rules>
+
+  <volume measured="2026-12-24" how="wc -l and grep at origin/main d84b3751">
+    <item>crates/superx-mod-ui/src: 26 files, 19,925 lines. This task edits lib.rs (456 lines), server.rs (1,567) at its spawn function and its two stop arguments, and keeper.rs (176) at its stop argument; it adds five files.</item>
+    <item>What the UI takes from the kernel's module system today, all of it: the trait KernelModule and the list KERNEL_MODULES (lib.rs), Kernel::module_token and supervise::CancelToken (server.rs, keeper.rs). Nothing else.</item>
+    <item>The process serves one operator's browser on the loopback address. Its load on the substrate is the server's, unchanged; what this task adds is counted under calls.</item>
+  </volume>
+
+  <choices>What this file decides. Each is a line the operator may overturn.
+    <choice n="1" seen="no">The executable is named superx-ui. The crate keeps its name and its folder.</choice>
+    <choice n="2" seen="no">Its commands: start, stop, status (the default), run, url, mainline. "superx ui url" and "superx ui mainline" no longer exist; they are "superx-ui url" and "superx-ui mainline", with the same arguments and the same answers.</choice>
+    <choice n="3" seen="no">The superx daemon does not start or stop superx-ui. After a deploy or a restart of the machine the operator starts it with "superx-ui start", as the Antigravity adapter is started. One command that starts every executable is the launcher of the kernel plan (issue 616), not this task.</choice>
+    <choice n="4" seen="no">"superx modules provision ui" goes with the link, and nothing replaces it here. The schema file stays. An instance whose database superx/ui was provisioned keeps it; on one where it was not, the command history write is skipped, as today (server.rs: best-effort).</choice>
+    <choice n="5" seen="no">"superx modules list | enable | disable | restart" no longer know the UI: they read the list of linked modules, which is now empty outside the kernel. The UI is stopped and started by its own commands. The Commands page's "modules list" prints its header alone.</choice>
+    <choice n="6" seen="no">The time limit of each database call of starting and stopping is 10 seconds, a third of the 30 seconds start and stop wait, a bound in the code as the adapter's bounds of stopping are. It is not a parameter: a parameter cannot be read before the substrate is reached.</choice>
+    <choice n="7" seen="no">The test module_cli_routing of the superx crate keeps what it proves. No module is linked into superx any more, so the test links a stand-in module of its own, as the kernel's capture-loop test links a stand-in adapter.</choice>
+    <choice n="8" seen="no">instance.rs and daemon.rs are a second copy of the adapter's, by the rule written-again. A shared crate for them is a design of its own and is not made here.</choice>
+  </choices>
+
+  <parameters>None is added, none is renamed and none changes meaning. The process reads the parameters the linked module read, by the same calls: attr_ui_port once at start; attr_ui_read_timeout_secs once at start; the others where the server reads them today.</parameters>
+
+  <calls>Every database call this task adds or moves. The server's own calls are unchanged and are not listed.
+    <call when="run, once at start" what="connect as the service account, then four forks, one for each part of the server" cost="five sockets, as today: one that waits holds none of the others" limit="10 s each; a fork that fails falls back to the page's socket, as today"/>
+    <call when="run, once at start" what="register_module" cost="a lookup by name on the state ledger, which no index serves: five round trips, then one write when the descriptor changed. Made once in the life of the process, never in a pass" limit="10 s"/>
+    <call when="run, once at start" what="mark_starting, then mark_active with the startup time" cost="each a lookup by name and two writes. Once" limit="10 s each"/>
+    <call when="run, once at start" what="log_telemetry ui_started" cost="one write, as today" limit="10 s"/>
+    <call when="run, once at stop" what="mark_disabled" cost="a lookup by name and two writes" limit="10 s; when it runs out the registry keeps active, it is logged, and the process ends"/>
+    <call when="status, url, mainline: once for each command" what="connect, then the port or the main-line parameter by the module's entity" cost="a lookup by name and one read by id; mainline with a change, one write" limit="10 s; status says whether it runs before any call and says so when the substrate cannot be reached"/>
+    <idle>The process makes no call of its own while it serves: nothing this task adds runs in a loop. The server's keepers poll as they do today.</idle>
+    <failure>A call of starting that fails or runs out of time: the failure is logged with what was being done, mark_failed is tried once under the same limit, no pid file is written, the process exits with an error and start reports it with the path of its log. Nothing is retried: the operator starts it again.</failure>
+  </calls>
+
+  <stopping>stop sends SIGINT and waits 30 s. The process, on SIGINT or SIGTERM: tells its server to stop; waits up to 10 s for the server's parts to end (an open live-events connection can hold the graceful shutdown: at the bound the parts are abandoned and it is logged); mark_disabled, up to 10 s; removes its pid file; ends its runtime in up to 5 s. The sum, 25 s, is under stop's 30. A stop that comes while it starts ends it there.</stopping>
+
+  <steps>
+    <step n="1" name="the stop is the crate's own">
+      <add at="crates/superx-mod-ui/src/stop.rs">A stop the process owns: a pair made together, the side that asks and the side that hears. Hearing resolves when asked or when the asking side is gone. It replaces supervise::CancelToken in server.rs and keeper.rs, argument for argument; no decision changes.</add>
+      <edit at="crates/superx-mod-ui/src/server.rs">spawn takes the stop it is given in place of Kernel::module_token, and gives back the task that waits for its parts in place of spawning it unowned.</edit>
+    </step>
+    <step n="2" name="the module is a library, not a linked module">
+      <edit at="crates/superx-mod-ui/src/lib.rs">The struct UiModule, its impl of KernelModule and its entry in KERNEL_MODULES leave. What they held stays as public functions: descriptor(), the command of url and mainline (cli), and serve (what startup did: the sockets, the server, the telemetry line), which takes a stop and gives back the task to wait for.</edit>
+      <edit at="crates/superx-mod-ui/Cargo.toml">linkme and async-trait leave; clap, thiserror and tracing-appender come; the [[bin]] superx-ui; tokio's signal and rt-multi-thread features.</edit>
+    </step>
+    <step n="3" name="the executable">
+      <add at="crates/superx-mod-ui/src/fault.rs">The executable's error type: what failed, as a value.</add>
+      <add at="crates/superx-mod-ui/src/instance.rs">Rule written-again: the instance read from its params file, the service password, the connection under a limit, the module's folder, pid file, lock and log folder under home/modules/ui.</add>
+      <add at="crates/superx-mod-ui/src/daemon.rs">Rule written-again: start in the background and wait for the pid file; stop; the lock; the pid file.</add>
+      <add at="crates/superx-mod-ui/src/process.rs">run: registered and starting; serving; active with its pid file written; until a stop; then the element stopping.</add>
+      <add at="crates/superx-mod-ui/src/main.rs">The command line of choice 2. It prints the command's answer and nothing else does.</add>
+    </step>
+    <step n="4" name="superx lets go">
+      <edit at="Cargo.toml, crates/superx/Cargo.toml, crates/superx/src/lib.rs">The dependency line and the link line leave. The workspace dependency line of superx-mod-ui leaves with its last user.</edit>
+      <edit at="crates/superx/tests/cli.rs">Choice 7.</edit>
+    </step>
+    <step n="5" name="the documents">
+      <edit at="BLUEPRINT.md">One new row after G16, dated, naming issue 621. README.md: the commands of the UI and the row of the crate. docs/MODULES.md: its head note names superx-mod-ui as built this way too.</edit>
+    </step>
+  </steps>
+
+  <tests>What the tests prove.
+    <prove n="1" step="1">A stop asked is heard by every side that listens; an asking side dropped is a stop.</prove>
+    <prove n="2" step="2">Served on a port of the test's own, the UI answers /api/status; after a stop the task given back ends and the port can be bound again.</prove>
+    <prove n="3" step="2">url and mainline answer as "superx ui url" and "superx ui mainline" did: the tests of the linked module's command, moved to the function, assertions unchanged.</prove>
+    <prove n="4" step="3">One instance has one superx-ui: a second lock is refused, another instance has its own, and the lock goes with the one that held it.</prove>
+    <prove n="5" step="3">A process that has not written its pid file in time is ended; one that has is left running; only this executable's name is taken for it.</prove>
+    <prove n="6" step="3">The instance reads its params file and falls back as superx does; its folder holds its pid file and its logs.</prove>
+    <prove n="7" step="3">A call that never answers is cut at the limit and said as timed out.</prove>
+    <prove n="8" step="3">Registered, starting, active, then disabled at a stop, in that order, on an in-memory substrate; a stop is done inside the bound while a connection is held open.</prove>
+    <prove n="9" step="4">module_cli_routing: an unknown module is refused with guidance, and a linked module's own command is reached.</prove>
+    <not-tested>start and stop of a real background process end to end (the adapter's are not either: their parts are). The executable against the operator's instance: the builder does not touch it; the operator sees it at the deploy.</not-tested>
+  </tests>
+
+  <consequences>What is true once the pull request is merged and the operator deploys it. None of it happens at the merge alone.
+    <item>Two executables are installed: superx and superx-ui. "superx start" no longer brings the UI up; "superx-ui start" does. "superx stop" no longer takes it down.</item>
+    <item>The UI is at the same address, with the same pages. Its log is in home/modules/ui/logs.</item>
+    <item>"superx status" still prints the UI's address and its registry state: both are read from the registry.</item>
+    <item>Choices 2, 4 and 5: the commands that go.</item>
+    <item>No crate is linked into superx. The daemon boots the kernel and idles.</item>
+  </consequences>
+
+  <gates>Each run on its own, its exit code read on its own.
+    <gate id="G1" proves="the code exists">cargo test --workspace</gate>
+    <gate id="G2" proves="the code is clean">cargo clippy --workspace --all-targets --all-features -- -D warnings</gate>
+    <gate id="G3" proves="the mandates the audit reads">python3 tools/skill_audit.py. In a worktree its schema detector skips files; CI runs it on a plain checkout, and that run is the proof.</gate>
+    <gate id="G4" proves="the rules of this file">
+      git diff --quiet origin/main -- crates/superx-kernel schema SUPERX_SCHEMA.md crates/superx-mod-ui/schema crates/superx-mod-ui/ui exits 0.
+      Every package Cargo.lock holds was in it on origin/main.
+      grep -rn "KERNEL_MODULES\|module_token\|CancelToken\|linkme" crates/superx-mod-ui finds nothing.
+      git diff --name-only origin/main...HEAD names only paths of the owns element.</gate>
+  </gates>
+
+  <pr>One pull request into main, its body written new: what changed and what did not; the choices; each gate with its command and exit code; the review checks of the code rules that touch the changed lines; every marker added; what was not tested; the consequences; what the builder made on the machine; the Skill compliance block CI reads. The diff touches neither the kernel nor a schema file.</pr>
+
+  <owns>specs/tasks/task_621.xml; crates/superx-mod-ui/Cargo.toml; crates/superx-mod-ui/src/{lib,server,keeper}.rs (edited as step 1 and 2 say); crates/superx-mod-ui/src/{stop,fault,instance,daemon,process,main}.rs (added); crates/superx-mod-ui/tests/ (the calls of the linked module, moved to the functions; the tests of step 3); Cargo.toml; Cargo.lock; crates/superx/Cargo.toml; crates/superx/src/lib.rs (one line); crates/superx/tests/cli.rs (one test); README.md; docs/MODULES.md; BLUEPRINT.md.</owns>
+</task>
