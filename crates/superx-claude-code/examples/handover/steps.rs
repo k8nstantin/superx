@@ -54,15 +54,24 @@ fn limit() -> Duration {
     params::fallback(None).params.call_limit()
 }
 
+/// What `step` comes to, inside [`limit`].
+pub async fn in_time<T>(what: &'static str, step: impl Future<Output = T>) -> Result<T> {
+    let done = async { Ok::<_, superx_claude_code::Error>(step.await) };
+    Ok(within(limit(), what, done).await?)
+}
+
 /// `call` of the old kernel, which has no limits of its own, inside [`limit`].
 pub async fn asked<T>(call: impl Future<Output = superx_kernel::Result<T>>) -> Result<T> {
-    let answered = async { Ok::<_, superx_claude_code::Error>(call.await) };
-    Ok(within(limit(), "a call of the old kernel", answered).await??)
+    Ok(in_time("a call of the old kernel", call).await??)
 }
 
 /// What the newest line of the old capture's log says that says either: on,
 /// off, or nothing.
 async fn capture_is_on(home: &Path) -> Result<Option<bool>> {
+    in_time("reading the log of the old capture", last_said_in(home)).await?
+}
+
+async fn last_said_in(home: &Path) -> Result<Option<bool>> {
     let logs = home.join("logs");
     let mut files = Vec::new();
     let mut listed = match tokio::fs::read_dir(&logs).await {

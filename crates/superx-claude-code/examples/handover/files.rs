@@ -8,9 +8,9 @@ use superx_claude_code::instance::carry_path;
 use superx_claude_code::read::{read, Limits};
 use superx_claude_code::status::{gather, Row};
 use superx_claude_code::tree::key;
-use superx_claude_code::{jsonfile, line, params, within};
+use superx_claude_code::{jsonfile, line, params};
 
-use super::{file_error, limit, Result};
+use super::{file_error, in_time, limit, Result};
 
 /// What there is of a transcript up to an offset.
 pub struct Counted {
@@ -29,8 +29,7 @@ pub async fn lines_to(path: &Path, offset: u64) -> Result<Option<Counted>> {
     let (mut at, mut lines) = (0, 0_u64);
     // It ends at the offset, or at a read that finds no line more.
     while at < offset {
-        let reading = async { Ok::<_, superx_claude_code::Error>(read(path, at, limits).await) };
-        let piece = match within(limit(), "reading a transcript", reading).await? {
+        let piece = match in_time("reading a transcript", read(path, at, limits)).await? {
             Ok(piece) => piece,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(file_error(path, e)),

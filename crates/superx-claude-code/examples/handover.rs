@@ -26,7 +26,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use steps::files::check;
-use steps::{asked, give, take, Error, Result};
+use steps::{asked, give, in_time, take, Error, Result};
 use superx_claude_code::instance::Instance;
 use superx_kernel::Kernel;
 
@@ -94,7 +94,7 @@ async fn checked(home: &Path) -> Result<(String, ExitCode)> {
 
 async fn connected(home: &Path) -> Result<Kernel> {
     let at = Instance::read(home)?;
-    let Some(password) = at.password().await else {
+    let Some(password) = in_time("reading the credentials", at.password()).await? else {
         return Err(Error::Missing("the instance has no credentials"));
     };
     let (endpoint, namespace, database) = (&at.endpoint, &at.namespace, &at.database);
