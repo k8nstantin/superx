@@ -184,6 +184,31 @@ async fn while_a_batch_of_side_files_is_kept_nothing_else_of_its_session_is_writ
     }
 }
 
+/// A batch kept that fails again: still nothing else of its session is written,
+/// and it is sent again only when its longer wait is over; then each line of
+/// the session is there once, the kept ones first.
+#[tokio::test(start_paused = true)]
+async fn a_batch_kept_that_fails_again_still_goes_first_and_alone_at_its_waits() {
+    let rig = Rig::in_memory().await;
+    rig.root.write(S1, steps(0, 2).as_bytes());
+    put(&rig.root.subagent(S1, "agent-1"), steps(2, 2).as_bytes());
+    put(&rig.root.side(S1, "a"), b"saved a");
+    let mut capture = rig.begin().await;
+    rig.gate
+        .next(Call::Write, [Act::Pass, Act::Conflict, Act::Conflict]);
+    assert_eq!(pass_at(&mut capture, 0).await.failed, 1);
+    rig.gate.made();
+    assert_eq!(pass_at(&mut capture, 2).await.failed, 1);
+    assert_eq!(rig.gate.made(), [Call::Values, Call::Write]);
+    pass_at(&mut capture, 5).await;
+    assert_eq!(rig.gate.made(), [Call::Values], "it waits 4 s now");
+    assert!(rig.texts(S1).await.is_empty() && rig.side_files().await.is_empty());
+    let report = pass_at(&mut capture, 6).await;
+    let counts = (report.failed, report.lines, report.side_files);
+    assert_eq!(counts, (0, 4, 1));
+    assert_eq!(rig.texts(S1).await, lines_of(&steps(0, 4)));
+}
+
 /// A batch not known to be written is sent though its file is gone meanwhile:
 /// its lines are not lost and not twice.
 #[tokio::test]
