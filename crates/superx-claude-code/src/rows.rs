@@ -1,40 +1,55 @@
 //! What is written, in the shape every adapter writes
-//! (`specs/adapters/contract.xml`): a line as a message or an event, what
-//! happened to a transcript as an event, and the position after them. No call
-//! and no clock.
+//! (`specs/adapters/contract.xml`): a line as a message or an event, a side
+//! file as an event, what happened to a transcript as an event, and the
+//! positions after them. No call and no clock.
 
-use std::path::Path;
+use std::collections::BTreeMap;
 
-use superx_jeffe::value::{Object, RecordId, Value};
+use chrono::DateTime;
+use serde::{Deserialize, Serialize};
+use superx_jeffe::value::{Number, Object, RecordId, Value};
 use superx_jeffe::{parsed_copy, Line, NewEvent, NewMessage, NoCopy, Position, Reached};
 
-use crate::line::{Message, Unparsed};
-use crate::names::session_name;
+use crate::disk::Version;
+use crate::line::{Event, Message, Unparsed};
+use crate::names::owner_name;
 use crate::params::whole;
-use crate::transcript::Place;
+use crate::side::{Content, SideFile};
+use crate::tree::Place;
 use crate::{Error, Result};
 
-/// The event of a line that is not a message, or of a transcript replaced or
-/// moved.
+/// The event of a line that is not a message, of a side file, or of a
+/// transcript replaced.
 pub const TRANSCRIPT_EVENT: &str = "transcript_event";
 /// The kind of a line that is not a JSON object.
 pub const UNPARSED: &str = "unparsed";
 /// The kind of a transcript found shorter than captured.
 pub const REPLACED: &str = "transcript_replaced";
-/// The kind of a transcript whose session's position names another file.
-pub const MOVED: &str = "transcript_moved";
+/// The kind of a side file, and the type of what is kept of it.
+pub const SIDE_FILE: &str = "file";
 /// The event of a try that failed because of the file or the line.
 pub const CAPTURE_ERROR: &str = "capture_error";
 
-/// The path of a transcript, in a position and in the events.
+/// The path of a file, in the events.
 const FILE: &str = "file";
+/// The files of an owner by their paths, in a position.
+const FILES: &str = "files";
 /// A byte offset, in a position and in the events.
 const OFFSET: &str = "offset";
-/// The rows a file has given since its offset was last 0, in a position.
+/// The rows a transcript has given since its offset was last 0, in a position.
 const LINES: &str = "lines";
+/// A line's text, in the events.
+const RAW_TEXT: &str = "raw_text";
+/// The parsed copy of a line, or what is kept of a side file, in the events.
+const LINE: &str = "line";
+/// A side file's size, in a position and in its event.
+const BYTES: &str = "bytes";
+/// A side file's time, in a position and in its event.
+const MODIFIED: &str = "modified";
 
 /// How far a transcript is captured.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Reach {
     /// The byte offset captured up to.
     pub offset: u64,
@@ -42,114 +57,176 @@ pub struct Reach {
     pub lines: u64,
 }
 
-/// What a position this adapter wrote says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Saved {
-    /// The transcript it was written for.
-    pub file: String,
-    /// How far that was captured.
-    pub to: Reach,
+impl Reach {
+    /// Of a transcript nothing is captured of.
+    pub const START: Self = Self {
+        offset: 0,
+        lines: 0,
+    };
 }
 
-impl Saved {
-    /// The transcript at `path`, captured `to` there.
-    #[must_use]
-    pub fn at(path: &Path, to: Reach) -> Self {
-        Self {
-            file: path.to_string_lossy().into_owned(),
-            to,
-        }
-    }
+/// How far each transcript of an owner is captured, by its path.
+pub type Reaches = BTreeMap<String, Reach>;
+/// Which version of each side file of an owner is captured, by its path.
+pub type Versions = BTreeMap<String, Version>;
 
-    /// What `position` says.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::BadPosition`] when it holds no file with a whole offset and
-    /// lines: a position the adapter never writes, never taken for zero.
-    pub fn of(position: &Position) -> Result<Self> {
-        let field = |name: &str| position.metadata.as_ref().and_then(|m| m.get(name));
-        let (Some(Value::String(file)), Some(offset), Some(lines)) = (
-            field(FILE),
-            field(OFFSET).and_then(whole),
-            field(LINES).and_then(whole),
-        ) else {
-            return Err(Error::BadPosition {
-                id: Box::new(position.id.clone()),
-            });
-        };
-        Ok(Self {
-            file: file.clone(),
-            to: Reach { offset, lines },
+/// What a position of offsets says; one never written says nothing.
+///
+/// # Errors
+///
+/// [`Error::BadPosition`] when it is not one the adapter writes: never taken
+/// for zero.
+pub fn reaches_of(position: Option<&Position>) -> Result<Reaches> {
+    files_of(position, |file| {
+        let field = |name| file.get(name).and_then(whole);
+        Some(Reach {
+            offset: field(OFFSET)?,
+            lines: field(LINES)?,
         })
-    }
+    })
+}
 
-    /// Whether it is a place in the transcript at `path`.
-    #[must_use]
-    pub fn names(&self, path: &Path) -> bool {
-        self.file == path.to_string_lossy()
-    }
+/// What a position of versions says; one never written says nothing.
+///
+/// # Errors
+///
+/// As [`reaches_of`].
+pub fn versions_of(position: Option<&Position>) -> Result<Versions> {
+    files_of(position, |file| {
+        let Some(Value::Number(Number::Int(modified))) = file.get(MODIFIED) else {
+            return None;
+        };
+        Some(Version {
+            bytes: file.get(BYTES).and_then(whole)?,
+            modified: *modified,
+        })
+    })
+}
 
-    /// The position a batch ends with.
-    #[must_use]
-    pub fn reached(&self) -> Reached {
-        Reached {
-            last_processed: Some(self.to.offset.to_string()),
-            metadata: Some(object([
-                (FILE, Value::String(self.file.clone())),
-                (OFFSET, number(self.to.offset)),
-                (LINES, number(self.to.lines)),
-            ])),
-        }
+/// Each file `position` names, as `read` reads it.
+fn files_of<T>(
+    position: Option<&Position>,
+    read: impl Fn(&Object) -> Option<T>,
+) -> Result<BTreeMap<String, T>> {
+    let Some(position) = position else {
+        return Ok(BTreeMap::new());
+    };
+    let bad = || Error::BadPosition {
+        id: Box::new(position.id.clone()),
+    };
+    let Some(Value::Object(files)) = position.metadata.as_ref().and_then(|m| m.get(FILES)) else {
+        return Err(bad());
+    };
+    let one = |(path, file): (&String, &Value)| {
+        let Value::Object(file) = file else {
+            return Err(bad());
+        };
+        let read = read(file).ok_or_else(bad)?;
+        Ok((path.clone(), read))
+    };
+    files.iter().map(one).collect()
+}
+
+/// The position that says `reaches`, written with what the file captured up to
+/// `offset` gave.
+#[must_use]
+pub fn reached_to(offset: u64, reaches: &Reaches) -> Reached {
+    let of = |to: &Reach| object([(OFFSET, number(to.offset)), (LINES, number(to.lines))]);
+    position(offset.to_string(), reaches, of)
+}
+
+/// The position that says `versions`.
+#[must_use]
+pub fn reached_versions(versions: &Versions) -> Reached {
+    let of = |v: &Version| object([(BYTES, number(v.bytes)), (MODIFIED, integer(v.modified))]);
+    position(versions.len().to_string(), versions, of)
+}
+
+fn position<T>(
+    last_processed: String,
+    files: &BTreeMap<String, T>,
+    of: impl Fn(&T) -> Object,
+) -> Reached {
+    let mut by_path = Object::new();
+    for (path, file) in files {
+        by_path.insert(path.clone(), Value::Object(of(file)));
+    }
+    Reached {
+        last_processed: Some(last_processed),
+        metadata: Some(object([(FILES, Value::Object(by_path))])),
     }
 }
 
-/// Whose rows they are.
+/// Whose rows they are, and of which file.
 #[derive(Debug, Clone, Copy)]
 pub struct Whose<'a> {
-    /// The transcript.
+    /// The file.
     pub place: &'a Place,
-    /// Its session's entity.
-    pub session: &'a RecordId,
-    /// The agent's entity.
+    /// Its owner's entity.
+    pub entity: &'a RecordId,
+    /// The agent's.
     pub agent: &'a RecordId,
 }
 
 impl Whose<'_> {
-    /// A line that is a JSON object. Its parsed copy is kept when it nests no
+    /// A line of the conversation. Its parsed copy is kept when it nests no
     /// deeper than `depth_max` and the engine takes it; else why it is not is
     /// given back, and its text stands alone.
     #[must_use]
     pub fn message(&self, m: Message, depth_max: usize) -> (Line, Option<NoCopy>) {
         let text_bytes = m.text.len().saturating_add(m.content.len());
-        let (raw, why_none) = match parsed_copy(&m.object, depth_max, text_bytes) {
-            Ok(copy) => (Some(copy), None),
-            Err(why) => (None, Some(why)),
-        };
+        let (raw, why_none) = apart(parsed_copy(&m.object, depth_max, text_bytes));
         let message = NewMessage {
-            session: self.session.clone(),
+            session: self.entity.clone(),
             agent: self.agent.clone(),
-            role: m.role,
+            role: m.role.to_string(),
             content: m.content,
             raw,
             raw_text: Some(m.text),
-            seq: m.seq,
+            seq: None,
             emitted_at: m.emitted_at,
         };
         (Line::Message(message), why_none)
     }
 
+    /// A line that is a JSON object and no message, which starts at `offset`,
+    /// its parsed copy on the same terms.
+    #[must_use]
+    pub fn event(&self, e: Event, offset: u64, depth_max: usize) -> (Line, Option<NoCopy>) {
+        let (copy, why_none) = apart(parsed_copy(&e.object, depth_max, e.text.len()));
+        let mut fields = object([(OFFSET, number(offset)), (RAW_TEXT, Value::String(e.text))]);
+        if let Some(copy) = copy {
+            fields.insert(LINE, Value::Object(copy));
+        }
+        (self.transcript_event(&e.kind, fields), why_none)
+    }
+
     /// A line that is not a JSON object, whole, which starts at `offset`.
     #[must_use]
     pub fn unparsed(&self, u: Unparsed, offset: u64) -> Line {
-        let mut fields = object([
-            (OFFSET, number(offset)),
-            ("raw_text", Value::String(u.text)),
-        ]);
+        let mut fields = object([(OFFSET, number(offset)), (RAW_TEXT, Value::String(u.text))]);
         if u.lossy {
             fields.insert("lossy", true);
         }
         self.transcript_event(UNPARSED, fields)
+    }
+
+    /// A side file, whole.
+    #[must_use]
+    pub fn side_file(&self, file: SideFile) -> Line {
+        let content = match file.content {
+            Content::Text(text) => Value::String(text),
+            Content::Bytes(bytes) => Value::Bytes(bytes.into()),
+        };
+        let modified = DateTime::from_timestamp_nanos(file.version.modified);
+        let kept = object([
+            ("type", Value::String(SIDE_FILE.to_string())),
+            ("path", Value::String(file.path)),
+            (BYTES, number(file.version.bytes)),
+            (MODIFIED, Value::Datetime(modified.into())),
+            ("content", content),
+        ]);
+        self.transcript_event(SIDE_FILE, object([(LINE, Value::Object(kept))]))
     }
 
     /// A transcript of `size` bytes, fewer than it `was` captured to.
@@ -159,51 +236,44 @@ impl Whose<'_> {
         self.transcript_event(REPLACED, fields)
     }
 
-    /// A transcript whose session's position `was` in another file.
-    #[must_use]
-    pub fn moved(&self, was: &Saved) -> Line {
-        let fields = object([
-            ("saved_file", Value::String(was.file.clone())),
-            ("saved_offset", number(was.to.offset)),
-        ]);
-        self.transcript_event(MOVED, fields)
-    }
-
     /// A try that failed with `error`, which holds no line's text.
     #[must_use]
     pub fn capture_error(&self, error: &Error) -> Line {
         let payload = object([
-            (
-                "source",
-                Value::String(session_name(&self.place.conversation)),
-            ),
-            (FILE, self.file()),
+            ("source", Value::String(owner_name(&self.place.owner))),
+            (FILE, Value::String(self.place.key())),
             ("error", Value::String(error.to_string())),
         ]);
-        self.event(CAPTURE_ERROR, payload)
-    }
-
-    fn file(&self) -> Value {
-        Value::String(self.place.path.to_string_lossy().into_owned())
+        self.any_event(CAPTURE_ERROR, payload)
     }
 
     fn transcript_event(&self, kind: &str, fields: Object) -> Line {
         let mut payload = object([
             ("kind", Value::String(kind.to_string())),
-            ("session", Value::String(self.place.conversation.clone())),
-            (FILE, self.file()),
+            (FILE, Value::String(self.place.key())),
         ]);
+        if let Some(session) = self.place.owner.session() {
+            payload.insert("session", Value::String(session.to_string()));
+        }
         payload.extend(fields);
-        self.event(TRANSCRIPT_EVENT, payload)
+        self.any_event(TRANSCRIPT_EVENT, payload)
     }
 
-    fn event(&self, event: &str, payload: Object) -> Line {
+    fn any_event(&self, event: &str, payload: Object) -> Line {
         Line::Event(NewEvent {
             event: event.to_string(),
             payload,
-            subject: Some(self.session.clone()),
+            subject: Some(self.entity.clone()),
             agent: Some(self.agent.clone()),
         })
+    }
+}
+
+/// The copy, or why there is none.
+fn apart(copy: std::result::Result<Object, NoCopy>) -> (Option<Object>, Option<NoCopy>) {
+    match copy {
+        Ok(copy) => (Some(copy), None),
+        Err(why) => (None, Some(why)),
     }
 }
 
@@ -219,5 +289,9 @@ fn object<const N: usize>(fields: [(&str, Value); N]) -> Object {
 /// A count as the database holds one. A file's size is an i64 to every system
 /// this runs on, so none is ever cut to the bound.
 fn number(n: u64) -> Value {
-    Value::Number(i64::try_from(n).unwrap_or(i64::MAX).into())
+    integer(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+fn integer(n: i64) -> Value {
+    Value::Number(n.into())
 }

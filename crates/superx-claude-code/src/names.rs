@@ -1,7 +1,8 @@
 //! What the adapter is called in the database, and its start: the names it
-//! registers under, its agent, its cursor type and the types of its
-//! parameters. They are those of `superx-claude-code`, so its
-//! entities, its sessions and its positions are found and gone on from.
+//! registers under, its agent, its two cursor types and the types of its
+//! parameters. The adapter, the agent, the sessions and two of the parameters
+//! are those the capture inside `superx` made, so they are found and gone on
+//! with.
 
 use superx_jeffe::value::RecordId;
 use superx_jeffe::{
@@ -9,6 +10,7 @@ use superx_jeffe::{
     ModuleDescriptor, ModuleKind, TypeSpec,
 };
 
+use crate::tree::Owner;
 use crate::{params, Result, ADAPTER_NAME};
 
 /// The adapter as it registers.
@@ -19,17 +21,24 @@ pub const DESCRIPTOR: ModuleDescriptor = ModuleDescriptor {
     depends_on: &[],
 };
 
-/// The agent it captures: a session is named `claude_code/<conversation id>`.
+/// The agent it captures: a session is named `claude_code/<its id>`.
 pub const AGENT: AgentNames = AgentNames {
     agent: "claude_code",
     adapter: ADAPTER_NAME,
 };
 
-/// The cursor type of a transcript's position.
-pub const CURSOR_TYPE: CursorTypeSpec = CursorTypeSpec {
+/// The cursor type of how far an owner's transcripts are captured.
+pub const OFFSET_TYPE: CursorTypeSpec = CursorTypeSpec {
     uid: "claude_code_transcript_offset",
     category: CursorCategory::Telemetry,
     description: "Claude Code transcript read position (byte offset of each file of a session)",
+};
+
+/// The cursor type of which versions of an owner's side files are captured.
+pub const VERSION_TYPE: CursorTypeSpec = CursorTypeSpec {
+    uid: "claude_code_file_version",
+    category: CursorCategory::Telemetry,
+    description: "Claude Code files beside the transcripts (size and modification time of each, when captured)",
 };
 
 /// The types of the adapter's own parameters.
@@ -42,10 +51,13 @@ pub fn own_types() -> [TypeSpec; params::NAMES.len()] {
     })
 }
 
-/// The name of `conversation`'s session.
+/// The name `owner` has in the database: the session's, or the agent's.
 #[must_use]
-pub fn session_name(conversation: &str) -> String {
-    format!("{}/{conversation}", AGENT.agent)
+pub fn owner_name(owner: &Owner) -> String {
+    match owner {
+        Owner::Session(session) => format!("{}/{session}", AGENT.agent),
+        Owner::Agent => AGENT.agent.to_string(),
+    }
 }
 
 /// What the adapter holds of the database's names for as long as it lives.
@@ -55,16 +67,25 @@ pub struct Names {
     pub directory: Directory,
     /// The adapter's own entity.
     pub entity: RecordId,
+    /// What its rows are written with.
+    pub ids: Ids,
+}
+
+/// The entities its rows are written with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ids {
     /// The agent's.
     pub agent: RecordId,
-    /// The cursor type of its positions.
-    pub cursor_type: RecordId,
+    /// The cursor type of the transcripts' positions.
+    pub offset_type: RecordId,
+    /// The cursor type of the side files' positions.
+    pub version_type: RecordId,
 }
 
 impl Names {
     /// The calls of a start, once: the types its parameters have, every name
-    /// there is, itself registered and starting, its agent and its cursor
-    /// type. `known` is given the adapter's entity as soon as it is there, so
+    /// there is, itself registered and starting, its agent and its two
+    /// cursor types. `known` is given the adapter's entity as soon as it is there, so
     /// that a start which fails after it can be marked failed.
     ///
     /// # Errors
@@ -79,12 +100,16 @@ impl Names {
             .mark(&entity, ADAPTER_NAME, &Lifecycle::Starting)
             .await?;
         let agent = directory.agent(kernel).await?;
-        let cursor_type = kernel.cursor_type(&CURSOR_TYPE).await?;
+        let offset_type = kernel.cursor_type(&OFFSET_TYPE).await?;
+        let version_type = kernel.cursor_type(&VERSION_TYPE).await?;
         Ok(Self {
             directory,
             entity,
-            agent,
-            cursor_type,
+            ids: Ids {
+                agent,
+                offset_type,
+                version_type,
+            },
         })
     }
 }

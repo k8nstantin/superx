@@ -7,12 +7,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use superx_claude_code::capture::Capture;
-use superx_claude_code::names::{session_name, Names, CURSOR_TYPE};
+use superx_claude_code::disk::Version;
+use superx_claude_code::names::{owner_name, Names, OFFSET_TYPE, VERSION_TYPE};
 use superx_claude_code::params::ROOT_PARAM;
 use superx_claude_code::report::Report;
-use superx_claude_code::rows::{Reach, Saved};
+use superx_claude_code::rows::{
+    reaches_of, versions_of, Reach, Reaches, Versions, SIDE_FILE, TRANSCRIPT_EVENT,
+};
+use superx_claude_code::tree::Owner;
 use superx_jeffe::value::{Object, RecordId, SurrealValue, Value};
-use superx_jeffe::{Database, Kernel, Limits, MachineClock, Position, Reached, Substrate, Table};
+use superx_jeffe::{
+    CursorTypeSpec, Database, Kernel, Limits, MachineClock, Position, Reached, Substrate, Table,
+};
 use surrealdb::engine::any::Any;
 use surrealdb::Surreal;
 use tokio::sync::watch;
@@ -91,7 +97,7 @@ impl Rig {
     }
 
     /// The adapter begun as `run` begins it, on a connection of its own as a
-    /// new process has one, with this rig's root as its Antigravity root.
+    /// new process has one, with this rig's root as the one it looks under.
     pub async fn begin(&self) -> Capture {
         let capture = self.begin_as_it_is().await;
         let root = string(&self.root.0.to_string_lossy());
@@ -158,9 +164,9 @@ impl Rig {
         counts
     }
 
-    /// The entity of `conversation`'s session: there is one.
-    pub async fn session(&self, conversation: &str) -> RecordId {
-        let name = session_name(conversation);
+    /// The entity of `owner`: there is one.
+    pub async fn entity(&self, owner: &Owner) -> RecordId {
+        let name = owner_name(owner);
         let of_it = |row: &Object| {
             let Some(Value::Object(payload)) = row.get("payload") else {
                 return None;
@@ -171,26 +177,46 @@ impl Rig {
         let ledger = self.rows(Table::StateLedger).await;
         let found: Vec<RecordId> = ledger.iter().filter_map(of_it).collect();
         let [one] = &found[..] else {
-            panic!("one session of {conversation}: {found:?}");
+            panic!("one entity of {name}: {found:?}");
         };
         one.clone()
     }
 
-    /// The messages of `conversation`, in the order written.
-    pub async fn messages(&self, conversation: &str) -> Vec<Object> {
-        let session = self.session(conversation).await;
+    /// The entity of `session`.
+    pub async fn session(&self, session: &str) -> RecordId {
+        self.entity(&of(session)).await
+    }
+
+    /// The messages of `session`, in the order written.
+    pub async fn messages(&self, session: &str) -> Vec<Object> {
+        let entity = self.session(session).await;
         let mut rows = self.rows(Table::Message).await;
-        rows.retain(|row| id_of(row, "session") == session);
+        rows.retain(|row| id_of(row, "session") == entity);
         rows
     }
 
-    /// The text of each of `conversation`'s messages, in the order written.
-    pub async fn texts(&self, conversation: &str) -> Vec<String> {
-        let messages = self.messages(conversation).await;
+    /// The text of each of `session`'s messages, in the order written.
+    pub async fn texts(&self, session: &str) -> Vec<String> {
+        let messages = self.messages(session).await;
         messages
             .iter()
             .filter_map(|m| text_of(m, "raw_text"))
             .collect()
+    }
+
+    /// What was captured of each side file, in the order written: whose it is,
+    /// its path from its project and its text.
+    pub async fn side_files(&self) -> Vec<(Option<String>, String, Option<String>)> {
+        let mut events = self.events(TRANSCRIPT_EVENT).await;
+        events.retain(|e| text_of(e, "kind").as_deref() == Some(SIDE_FILE));
+        let of_it = |event: &Object| {
+            let Some(Value::Object(line)) = event.get("line") else {
+                panic!("a side file: {event:?}");
+            };
+            let path = text_of(line, "path").expect("its path");
+            (text_of(event, "session"), path, text_of(line, "content"))
+        };
+        events.iter().map(of_it).collect()
     }
 
     /// The payloads of the events named `event`, in the order written.
@@ -216,38 +242,69 @@ impl Rig {
         ledger.iter().filter_map(tag).collect()
     }
 
-    /// The positions of `conversation`, in the order written.
-    pub async fn positions(&self, conversation: &str) -> Vec<Position> {
-        let session = self.session(conversation).await;
-        let rows = self.rows(Table::Cursor).await;
-        let of_it = rows
-            .into_iter()
-            .filter(|row| id_of(row, "subject") == session);
-        of_it
+    /// The positions of `owner` of the type `spec`, in the order written.
+    pub async fn positions(&self, owner: &Owner, spec: &CursorTypeSpec) -> Vec<Position> {
+        let entity = self.entity(owner).await;
+        let types = self.rows(Table::CursorType).await;
+        let is_it = |row: &&Object| text_of(row, "uid").as_deref() == Some(spec.uid);
+        let Some(cursor_type) = types.iter().find(is_it).map(|row| id_of(row, "id")) else {
+            return Vec::new();
+        };
+        let mut rows = self.rows(Table::Cursor).await;
+        rows.retain(|row| {
+            id_of(row, "subject") == entity && id_of(row, "cursor_type") == cursor_type
+        });
+        rows.into_iter()
             .map(|row| Position::from_value(Value::Object(row)).expect("a position"))
             .collect()
     }
 
-    /// A position another program wrote for `conversation`.
-    pub async fn set_position(&self, conversation: &str, reached: Reached) {
-        let session = self.session(conversation).await;
-        let cursor_type = self.operator.cursor_type(&CURSOR_TYPE).await;
+    /// A position of the type `spec` another program wrote for `owner`.
+    pub async fn set_position(&self, owner: &Owner, spec: &CursorTypeSpec, reached: Reached) {
+        let entity = self.entity(owner).await;
+        let cursor_type = self.operator.cursor_type(spec).await;
         let cursor_type = cursor_type.expect("the cursor type");
-        let batch = self.operator.batch(&session, &cursor_type, reached);
+        let batch = self.operator.batch(&entity, &cursor_type, reached);
         self.operator.write(&batch).await.expect("a position");
     }
 
-    /// What `conversation`'s newest position says.
-    pub async fn position(&self, conversation: &str) -> Saved {
-        let positions = self.positions(conversation).await;
+    /// How far each transcript of `session` is, by its newest position.
+    pub async fn position(&self, session: &str) -> Reaches {
+        let positions = self.positions(&of(session), &OFFSET_TYPE).await;
         let newest = positions.iter().max_by_key(|p| p.valid_from);
-        Saved::of(newest.expect("a position")).expect("one the adapter wrote")
+        reaches_of(newest).expect("one the adapter wrote")
+    }
+
+    /// How far `session`'s own transcript is.
+    pub async fn reach(&self, session: &str) -> Reach {
+        let key = self.root.transcript(session).to_string_lossy().into_owned();
+        self.position(session).await[&key]
+    }
+
+    /// Which version of each side file of `owner` is captured, by its newest
+    /// position.
+    pub async fn versions(&self, owner: &Owner) -> Versions {
+        let positions = self.positions(owner, &VERSION_TYPE).await;
+        let newest = positions.iter().max_by_key(|p| p.valid_from);
+        versions_of(newest).expect("one the adapter wrote")
     }
 }
 
-/// The transcript at `path` captured to `offset`, which gave `lines` rows.
-pub fn saved_at(path: &Path, offset: u64, lines: u64) -> Saved {
-    Saved::at(path, Reach { offset, lines })
+/// The session `id`, as an owner of files.
+pub fn of(id: &str) -> Owner {
+    Owner::Session(id.to_string())
+}
+
+/// The one transcript at `path` captured to `offset`, which gave `lines` rows.
+pub fn saved_at(path: &Path, offset: u64, lines: u64) -> Reaches {
+    let key = path.to_string_lossy().into_owned();
+    Reaches::from([(key, Reach { offset, lines })])
+}
+
+/// The version of the file at `path` now.
+pub fn version_of(path: &Path) -> Version {
+    let version = superx_claude_code::disk::Files::look(&superx_claude_code::disk::Disk, path);
+    version.expect("looked at").expect("there")
 }
 
 fn object_of(value: Value) -> Object {

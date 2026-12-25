@@ -15,13 +15,15 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use common::gate::Act;
+use common::looks::{LetGo, Looks};
 use common::rig::{pass_at, try_pass_at, Rig};
 use common::*;
-use superx_claude_code::capture::{Capture, InFlight};
+use superx_claude_code::capture::Capture;
 use superx_claude_code::daemon::PidFile;
+use superx_claude_code::going::InFlight;
 use superx_claude_code::params::{CALL_SECS_PARAM, PASS_BYTES_PARAM};
 use superx_claude_code::rows::CAPTURE_ERROR;
-use superx_claude_code::serve::{serve, start_up, Bounds, Ending};
+use superx_claude_code::serve::{serve, start_up, Bounds, Ending, StartFiles};
 use superx_claude_code::state::Keeper;
 use superx_claude_code::Error;
 use superx_jeffe::{Call, Kernel};
@@ -76,6 +78,7 @@ async fn a_call_that_never_answers_costs_a_pass_one_time_limit_and_loses_nothing
         (Call::Values, 1),
         (Call::Write, 1), // the sessions
         (Call::Positions, 1),
+        (Call::Positions, 2),
         (Call::Write, 2), // the lines of conv-a
         (Call::Write, 3), // the lines of conv-b
     ] {
@@ -154,7 +157,11 @@ async fn each_call_of_the_start_that_fails_or_never_answers_is_an_error_of_the_s
 async fn started(rig: &Rig, kernel: &Kernel) -> Result<(), Error> {
     let pid = PidFile::at(rig.root.0.join("adapter.pid"));
     let (_never, mut stop) = watch::channel(false);
-    let begun = start_up(kernel, &pid, &mut stop, &no_time).await?;
+    let files = StartFiles {
+        pid: &pid,
+        carry: &rig.root.0.join("carry.json"),
+    };
+    let begun = start_up(kernel, files, &mut stop, &no_time).await?;
     assert!(begun.is_some(), "no stop came");
     Ok(())
 }
@@ -168,20 +175,24 @@ async fn a_stop_while_it_starts_ends_it_there() {
     let pid = PidFile::at(rig.root.0.join("adapter.pid"));
     let (stop, mut stopped) = watch::channel(false);
     rig.gate.next(Call::CursorType, [Act::Stop(stop)]);
-    let begun = start_up(&kernel, &pid, &mut stopped, &no_time).await;
+    let files = StartFiles {
+        pid: &pid,
+        carry: &rig.root.0.join("carry.json"),
+    };
+    let begun = start_up(&kernel, files, &mut stopped, &no_time).await;
     assert!(begun.expect("no failure").is_none());
     assert_eq!(rig.states().await, ["enabled", "starting", "disabled"]);
     assert!(!rig.root.0.join("adapter.pid").exists());
 }
 
-/// A pipe nobody writes to in the place of a transcript: a read of it never
+/// A pipe nobody writes to in the place of a file: a read of it never
 /// ends. Opened for writing and closed when dropped, so that the thread which
 /// waits on it goes on.
 struct Pipe(PathBuf);
 
 impl Pipe {
     fn put_at(path: &Path) {
-        std::fs::remove_file(path).expect("the transcript is there");
+        std::fs::remove_file(path).expect("the file is there");
         let made = std::process::Command::new("mkfifo").arg(path).status();
         assert!(made.expect("mkfifo runs").success());
     }
@@ -194,18 +205,18 @@ impl Drop for Pipe {
     }
 }
 
-/// When the lines of `conv-a` are written, `conv-b`, whose size was looked at
-/// before, becomes a pipe: what is told then, and its guard.
-fn conv_b_becomes_a_pipe(rig: &Rig) -> (Arc<Notify>, Pipe) {
-    let b = rig.root.transcript("conv-b");
-    let (told, at) = (Arc::new(Notify::new()), b.clone());
+/// At the `nth` write, the one before it is read, the file at `path`, whose
+/// size was looked at before, becomes a pipe: what is told then, and its guard.
+/// The first write is of the new sessions, then one of each transcript's lines.
+fn becomes_a_pipe(rig: &Rig, nth: usize, path: PathBuf) -> (Arc<Notify>, Pipe) {
+    let (told, at) = (Arc::new(Notify::new()), path.clone());
     let tell = Arc::clone(&told);
     let first = move || {
         Pipe::put_at(&at);
         tell.notify_one();
     };
-    rig.gate.at(Call::Write, 2, Act::First(Arc::new(first)));
-    (told, Pipe(b))
+    rig.gate.at(Call::Write, nth, Act::First(Arc::new(first)));
+    (told, Pipe(path))
 }
 
 /// `step`, the clock moved on by hand, by `limit` and no more, once `told`: a
@@ -230,9 +241,26 @@ async fn a_read_that_never_ends_is_cut_at_its_limit_and_holds_no_other() {
     let (rig, mut capture) = two_conversations().await;
     rig.root.write("conv-c", steps(0, 2).as_bytes());
     rig.set(&capture, CALL_SECS_PARAM, int(1)).await;
-    let (told, _pipe) = conv_b_becomes_a_pipe(&rig);
+    let (told, _pipe) = becomes_a_pipe(&rig, 2, rig.root.transcript("conv-b"));
     let report = with_time_passing(&told, secs(1), pass_at(&mut capture, 0)).await;
     assert_eq!((report.failed, report.lines), (1, 4));
+    let errors = rig.events(CAPTURE_ERROR).await;
+    assert_eq!(errors.len(), 1);
+    assert!(text_of(&errors[0], "error").is_some_and(|e| e.contains("took longer than 1000 ms")));
+}
+
+/// The same of a side file: it has failed, and the one after it is captured.
+#[tokio::test(start_paused = true)]
+async fn a_side_files_read_that_never_ends_is_cut_at_its_limit_and_holds_no_other() {
+    let (rig, mut capture) = two_conversations().await;
+    for name in ["a.md", "b.md"] {
+        put(&rig.root.memory(name), b"made-up");
+    }
+    rig.set(&capture, CALL_SECS_PARAM, int(1)).await;
+    let (told, _pipe) = becomes_a_pipe(&rig, 3, rig.root.memory("a.md"));
+    let report = with_time_passing(&told, secs(1), pass_at(&mut capture, 0)).await;
+    let counts = (report.failed, report.side_files, report.lines);
+    assert_eq!(counts, (1, 1, 4));
     let errors = rig.events(CAPTURE_ERROR).await;
     assert_eq!(errors.len(), 1);
     assert!(text_of(&errors[0], "error").is_some_and(|e| e.contains("took longer than 1000 ms")));
@@ -243,7 +271,7 @@ async fn a_read_that_never_ends_is_cut_at_its_limit_and_holds_no_other() {
 #[tokio::test(start_paused = true)]
 async fn a_stop_while_a_read_never_ends_returns_inside_the_bound() {
     let (rig, mut capture) = two_conversations().await;
-    let (told, _pipe) = conv_b_becomes_a_pipe(&rig);
+    let (told, _pipe) = becomes_a_pipe(&rig, 2, rig.root.transcript("conv-b"));
     let (stop, stopped) = watch::channel(false);
     let started = Instant::now();
     let serving = async {
@@ -260,6 +288,69 @@ async fn a_stop_while_a_read_never_ends_returns_inside_the_bound() {
     let ((ending, after), ()) = tokio::join!(served, stopping);
     assert_eq!((ending, after), (Ending::Abandoned, BOUNDS.pass));
     assert_eq!(rig.states().await, ["enabled", "starting", "disabled"]);
+}
+
+/// The same two conversations, each in a project of its own, and the adapter's
+/// files looked at through a seam that a test holds.
+async fn two_projects() -> (Rig, Capture, Looks) {
+    let rig = Rig::in_memory().await;
+    for (project, session) in [("p", "conv-a"), ("q", "conv-b")] {
+        let path = rig.root.0.join(project).join(format!("{session}.jsonl"));
+        put(&path, steps(0, 2).as_bytes());
+    }
+    let looks = Looks::default();
+    let capture = rig.begin().await.over(Arc::new(looks.clone()));
+    (rig, capture, looks)
+}
+
+/// A folder's listing, and a look at a file, that never ends is cut at its
+/// limit; it waits, the others are captured, and nothing is concluded from
+/// what was not seen. Let through again, it is captured.
+#[tokio::test(start_paused = true)]
+async fn a_listing_or_a_look_that_never_ends_is_cut_at_its_limit_and_holds_no_other() {
+    for held in ["p", "p/conv-a.jsonl"] {
+        let (rig, mut capture, looks) = two_projects().await;
+        let _let_go = LetGo(looks.clone());
+        rig.set(&capture, CALL_SECS_PARAM, int(1)).await;
+        looks.holds_at(&rig.root.0.join(held));
+        let passing = pass_at(&mut capture, 0);
+        let report = with_time_passing(&looks.holds, secs(1), passing).await;
+        assert_eq!((report.failed, report.lines), (1, 2), "{held}");
+        assert_eq!(rig.texts("conv-b").await.len(), 2);
+        looks.forget();
+        looks.asked();
+        assert_eq!(pass_at(&mut capture, 1).await.lines, 0, "{held}: it waits");
+        let asked = looks.asked();
+        assert!(!asked.contains(&rig.root.0.join(held)), "{held}: not asked");
+        assert_eq!(pass_at(&mut capture, 2).await.lines, 2, "{held}");
+        assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 2)));
+    }
+}
+
+/// A stop while a listing never ends: the pass is given its bound, abandoned,
+/// and the registry told.
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_a_listing_never_ends_returns_inside_the_bound() {
+    let (rig, mut capture, looks) = two_projects().await;
+    let _let_go = LetGo(looks.clone());
+    looks.holds_at(&rig.root.0.join("p"));
+    let (stop, stopped) = watch::channel(false);
+    let (started, asked) = (Instant::now(), Notify::new());
+    let serving = async {
+        let mut keeper = Keeper::new(rig.root.0.join("no/state.json"), DateTime::UNIX_EPOCH);
+        let ending = serve(&mut capture, &mut keeper, stopped, BOUNDS, &no_time).await;
+        (ending, started.elapsed())
+    };
+    let stopping = async {
+        looks.holds.notified().await;
+        stop.send_replace(true);
+        asked.notify_one();
+    };
+    let served = with_time_passing(&asked, BOUNDS.pass, serving);
+    let ((ending, after), ()) = tokio::join!(served, stopping);
+    assert_eq!((ending, after), (Ending::Abandoned, BOUNDS.pass));
+    assert_eq!(rig.states().await, ["enabled", "starting", "disabled"]);
+    assert_eq!(capture.in_flight(), Some(&InFlight::Listing));
 }
 
 /// A stop during the wait ends the loop at once.
@@ -361,7 +452,7 @@ async fn a_stop_while_a_call_never_answers_returns_inside_the_bound() {
     let Some(InFlight::Transcript(place)) = capture.in_flight() else {
         panic!("a transcript was in flight: {:?}", capture.in_flight());
     };
-    assert_eq!(place.conversation, "conv-a");
+    assert_eq!(place.owner.session(), Some("conv-a"));
     assert_eq!(
         rig.states().await,
         ["enabled", "starting", "disabled"],
@@ -404,7 +495,7 @@ async fn passes_that_fail_whole_wait_ever_longer_and_record_nothing() {
     let clock = || started.elapsed();
     let ending = served(&rig, &mut capture, stopped, &clock).await;
     assert_eq!(ending, Ending::Stopped);
-    assert_eq!(started.elapsed(), secs(5 + 10 + 20), "at 0, 5, 15 and 35 s");
+    assert_eq!(started.elapsed(), secs(2 + 4 + 8), "at 0, 2, 6 and 14 s");
     let rows = rig.counts().await;
     assert_eq!([rows[0], rows[2], rows[3]], others);
     assert_eq!(
@@ -429,7 +520,7 @@ async fn catching_up_pauses_between_reads_and_then_waits_the_poll() {
     served(&rig, &mut capture, stopped, &no_time).await;
     assert_eq!(
         started.elapsed(),
-        PAUSE * 3 + secs(5),
+        PAUSE * 3 + secs(2),
         "a line a pass, three pauses, then the poll"
     );
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 4)));

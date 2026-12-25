@@ -1,5 +1,4 @@
-//! What is written, field for field, as `specs/adapters/contract.xml` has it;
-//! and what the old adapter wrote, gone on from.
+//! What is written, field for field, as `specs/adapters/contract.xml` has it.
 #![cfg(test)]
 
 #[allow(dead_code)] // skill-allow: allow — each test file uses its own part of what is shared there
@@ -7,10 +6,8 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::rig::{id_of, pass_at, saved_at, Rig};
+use common::rig::{id_of, pass_at, version_of, Rig};
 use common::*;
-use superx_claude_code::names::own_types;
-use superx_claude_code::params::{POLL_SECS_PARAM, ROLES_PARAM};
 use superx_claude_code::rows::{CAPTURE_ERROR, TRANSCRIPT_EVENT};
 use superx_jeffe::value::{Object, RecordId, ToSql, Value};
 use superx_jeffe::Table;
@@ -25,11 +22,8 @@ fn fields(row: &Object, session: &RecordId, agent: &RecordId) -> Vec<(String, St
         .filter(|(n, _)| !["id", "valid_from"].contains(&n.as_str()))
     {
         if let (Value::Object(inner), true) = (value, name != "raw") {
-            all.extend(
-                inner
-                    .iter()
-                    .map(|(n, v)| (format!("{name}.{n}"), v.to_sql())),
-            );
+            let of_it = |(n, v): (&String, &Value)| (format!("{name}.{n}"), v.to_sql());
+            all.extend(inner.iter().map(of_it));
         } else if *value == Value::RecordId(session.clone()) {
             all.push((name.clone(), "SESSION".to_string()));
         } else if *value == Value::RecordId(agent.clone()) {
@@ -56,17 +50,29 @@ fn expected(fields: &[(&str, &str)]) -> Vec<(String, String)> {
     all
 }
 
-const FULL: &str = r#"{"step_index":4,"type":"PLANNER_RESPONSE","created_at":"2026-12-21T10:00:00Z","content":"made-up"}"#;
-const LEAST: &str = r#"{"other":null}"#;
+/// The lines of the session's own transcript: one of each role, one that is no
+/// message, one without a type, one that is no object, and a blank one.
+const LINES: [&str; 8] = [
+    r#"{"type":"assistant","timestamp":"2026-12-21T10:00:00Z","message":{"content":[{"type":"text","text":"one"},{"type":"thinking","thinking":"no"},{"type":"text","text":"two"}]}}"#,
+    r#"{"type":"user","origin":{"kind":"human"},"message":{"content":"asked"}}"#,
+    r#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"in a list"}]}]}}"#,
+    r#"{"type":"user","timestamp":"yesterday","message":{"content":"put there"},"other":null}"#,
+    r#"{"type":"summary","leaf":7}"#,
+    r#"{"other":null}"#,
+    "[1, 2]",
+    " \t",
+];
 
-/// A transcript of a line of every kind captured, then replaced by a shorter
-/// one that cannot be read.
+/// A session's own transcript of a line of every kind, and one of a line that
+/// is not UTF-8 of its subagent's; side files of text, of bytes and of nothing,
+/// one of them of no session. All captured; then the session's own replaced by
+/// a shorter one that cannot be read.
 struct Every {
     rig: Rig,
-    path: PathBuf,
-    /// Where the unparsed line starts, and where the first capture ended.
-    unparsed_at: String,
-    ended_at: String,
+    own: PathBuf,
+    side: [PathBuf; 3],
+    /// Where each line of its own transcript starts, and where it ended.
+    starts: Vec<String>,
     session: RecordId,
     agent: RecordId,
 }
@@ -74,31 +80,45 @@ struct Every {
 impl Every {
     async fn captured() -> Self {
         let rig = Rig::on_the_engine().await;
-        let mut bytes = format!("{FULL}\n{LEAST}\n").into_bytes();
-        let unparsed_at = bytes.len().to_string();
-        bytes.extend_from_slice(b"\xffwords\n");
-        let path = rig.root.write("conv-a", &bytes);
+        let root = &rig.root;
+        let own = root.write(S1, format!("{}\n", LINES.join("\n")).as_bytes());
+        put(&root.subagent(S1, "agent-1"), b"\xffwords\n");
+        let side = [
+            root.side(S1, "a.txt"),
+            root.side(S1, "b"),
+            root.memory("c.md"),
+        ];
+        for (path, bytes) in side.iter().zip([&b"text\r\n"[..], b"\xff\x00", b""]) {
+            put(path, bytes);
+        }
+        let mut starts = vec!["0".to_string()];
+        for (at, _) in LINES.iter().enumerate() {
+            let before: usize = LINES[..=at].iter().map(|line| line.len() + 1).sum();
+            starts.push(before.to_string());
+        }
         let mut capture = rig.begin().await;
-        pass_at(&mut capture, 0).await;
-        put(&path, b"{}\n");
+        let first = pass_at(&mut capture, 0).await;
+        assert_eq!((first.lines, first.blank, first.side_files), (8, 1, 3));
+        assert_eq!((first.failed, first.batches), (0, 4));
+        put(&own, b"{}\n");
         {
-            let _shut = Mode::set(&path, 0o000);
+            let _shut = Mode::set(&own, 0o000);
             assert_eq!(pass_at(&mut capture, 5).await.failed, 1);
         }
-        let session = rig.session("conv-a").await;
+        let session = rig.session(S1).await;
         let agent = id_of(&rig.rows(Table::Message).await[0], "agent");
         assert_ne!(agent, session);
         Self {
             rig,
-            path,
-            unparsed_at,
-            ended_at: bytes.len().to_string(),
+            own,
+            side,
+            starts,
             session,
             agent,
         }
     }
 
-    /// The fields of each row of `table`; of the events, the transcript's.
+    /// The fields of each row of `table`; of the events, the files'.
     async fn rows(&self, table: Table) -> Vec<Vec<(String, String)>> {
         let mut rows = self.rig.rows(table).await;
         rows.retain(|row| {
@@ -115,180 +135,209 @@ impl Every {
 #[tokio::test]
 async fn each_message_has_every_field_of_the_contract_and_no_other() {
     let every = Every::captured().await;
-    let raw = "{ content: 'made-up', created_at: '2026-12-21T10:00:00Z', step_index: 4, type: 'PLANNER_RESPONSE' }";
-    let text = string(FULL).to_sql();
-    let whole = expected(&[
-        ("session", "SESSION"),
-        ("agent", "AGENT"),
-        ("role", "'assistant'"),
-        ("content", "'made-up'"),
-        ("raw", raw),
-        ("raw_text", &text),
-        ("seq", "4"),
-        ("emitted_at", "d'2026-12-21T10:00:00Z'"),
-    ]);
-    let text = string(LEAST).to_sql();
-    let least = expected(&[
-        ("session", "SESSION"),
-        ("agent", "AGENT"),
-        ("role", "'system'"),
-        ("content", "''"),
-        ("raw", "{ other: NULL }"),
-        ("raw_text", &text),
-    ]);
-    assert_eq!(every.rows(Table::Message).await, [whole, least]);
+    let message = |line: &str, role: &str, content: &str, raw: &str, more: &[(&str, &str)]| {
+        let text = string(line).to_sql();
+        let of_all = [
+            ("session", "SESSION"),
+            ("agent", "AGENT"),
+            ("role", role),
+            ("content", content),
+            ("raw", raw),
+            ("raw_text", &text),
+        ];
+        expected(&[&of_all, more].concat())
+    };
+    let wanted = [
+        message(
+            LINES[0],
+            "'assistant'",
+            r"'one\ntwo'",
+            "{ message: { content: [{ text: 'one', type: 'text' }, { thinking: 'no', type: 'thinking' }, { text: 'two', type: 'text' }] }, timestamp: '2026-12-21T10:00:00Z', type: 'assistant' }",
+            &[("emitted_at", "d'2026-12-21T10:00:00Z'")],
+        ),
+        message(
+            LINES[1],
+            "'user'",
+            "'asked'",
+            "{ message: { content: 'asked' }, origin: { kind: 'human' }, type: 'user' }",
+            &[],
+        ),
+        message(
+            LINES[2],
+            "'tool'",
+            "''",
+            "{ message: { content: [{ content: [{ text: 'in a list', type: 'text' }], type: 'tool_result' }] }, type: 'user' }",
+            &[],
+        ),
+        message(
+            LINES[3],
+            "'system'",
+            "'put there'",
+            "{ message: { content: 'put there' }, other: NULL, timestamp: 'yesterday', type: 'user' }",
+            &[],
+        ),
+    ];
+    assert_eq!(every.rows(Table::Message).await, wanted);
 }
 
-/// The same of each event: a line that is no JSON object, a transcript found
-/// shorter, a try that failed.
+/// Of an event: its name, its subject, and what its payload holds.
+fn event(event: &str, subject: &str, payload: &[(&str, &str)]) -> Vec<(String, String)> {
+    let of_all = [
+        ("lifecycle_event", event),
+        ("subject", subject),
+        ("agent", "AGENT"),
+    ];
+    expected(&[&of_all, payload].concat())
+}
+
+impl Every {
+    /// The event of the line `at` of the session's own transcript.
+    fn line(&self, kind: &str, at: usize, copy: Option<&str>) -> Vec<(String, String)> {
+        let (kind, text) = (string(kind).to_sql(), string(LINES[at]).to_sql());
+        let (id, own) = (string(S1).to_sql(), quoted(&self.own));
+        let mut payload = vec![
+            ("payload.kind", kind.as_str()),
+            ("payload.session", &id),
+            ("payload.file", &own),
+            ("payload.offset", &self.starts[at]),
+            ("payload.raw_text", &text),
+        ];
+        payload.extend(copy.map(|copy| ("payload.line", copy)));
+        event("'transcript_event'", "SESSION", &payload)
+    }
+
+    /// The event of the side file `at`, `path` from its project.
+    fn side_file(
+        &self,
+        at: usize,
+        session: Option<&str>,
+        (path, content): (&str, &str),
+    ) -> Vec<(String, String)> {
+        let version = version_of(&self.side[at]);
+        let modified = chrono::DateTime::from_timestamp_nanos(version.modified);
+        let modified = Value::Datetime(modified.into()).to_sql();
+        let kept = format!(
+            "{{ bytes: {}, content: {content}, modified: {modified}, path: '{path}', type: 'file' }}",
+            version.bytes
+        );
+        let file = quoted(&self.side[at]);
+        let mut payload = vec![
+            ("payload.kind", "'file'"),
+            ("payload.file", file.as_str()),
+            ("payload.line", &kept),
+        ];
+        let id = session.map(|id| string(id).to_sql());
+        payload.extend(id.as_deref().map(|id| ("payload.session", id)));
+        let subject = session.map_or("AGENT", |_| "SESSION");
+        event("'transcript_event'", subject, &payload)
+    }
+}
+
+/// The same of each event of a line that is an object and no message, of one
+/// that is no object, and of a side file.
 #[tokio::test]
-async fn each_event_has_every_field_of_the_contract_and_no_other() {
+async fn each_event_of_what_is_in_a_file_has_every_field_and_no_other() {
     let every = Every::captured().await;
-    let file = quoted(&every.path);
-    let error = format!("{}: Permission denied (os error 13)", every.path.display());
-    let error = string(&error).to_sql();
+    let id = string(S1).to_sql();
+    let subagent = quoted(&every.rig.root.subagent(S1, "agent-1"));
     let unparsed = [
         ("payload.kind", "'unparsed'"),
-        ("payload.session", "'conv-a'"),
-        ("payload.file", &file),
-        ("payload.offset", &every.unparsed_at),
+        ("payload.session", &id),
+        ("payload.file", &subagent),
+        ("payload.offset", "0"),
         ("payload.raw_text", "'\u{fffd}words'"),
         ("payload.lossy", "true"),
     ];
-    let replaced = [
-        ("payload.kind", "'transcript_replaced'"),
-        ("payload.session", "'conv-a'"),
-        ("payload.file", &file),
-        ("payload.saved_offset", &every.ended_at),
-        ("payload.size", "3"),
-    ];
-    let failed = [
-        ("payload.source", "'claude_code/conv-a'"),
-        ("payload.file", &file),
-        ("payload.error", &error),
-    ];
-    let of = |event: &str, payload: &[(&str, &str)]| {
-        let of_both = [
-            ("lifecycle_event", event),
-            ("subject", "SESSION"),
-            ("agent", "AGENT"),
-        ];
-        expected(&[&of_both, payload].concat())
-    };
+    let (a, b) = (
+        format!("{S1}/tool-results/a.txt"),
+        format!("{S1}/tool-results/b"),
+    );
     let wanted = [
-        of("'transcript_event'", &unparsed),
-        of("'transcript_event'", &replaced),
-        of("'capture_error'", &failed),
+        every.line("summary", 4, Some("{ leaf: 7, type: 'summary' }")),
+        every.line("", 5, Some("{ other: NULL }")),
+        every.line("unparsed", 6, None),
+        event("'transcript_event'", "SESSION", &unparsed),
+        every.side_file(0, Some(S1), (&a, r"'text\r\n'")),
+        every.side_file(1, Some(S1), (&b, "b\"FF00\"")),
+        every.side_file(2, None, ("memory/c.md", "''")),
     ];
-    assert_eq!(every.rows(Table::TelemetryStream).await, wanted);
+    assert_eq!(every.rows(Table::TelemetryStream).await[..7], wanted);
 }
 
-/// The same of each position.
+/// The same of the event of a transcript found shorter, and of a try that
+/// failed.
+#[tokio::test]
+async fn each_event_of_what_happened_to_a_file_has_every_field_and_no_other() {
+    let every = Every::captured().await;
+    let (id, own) = (string(S1).to_sql(), quoted(&every.own));
+    let replaced = [
+        ("payload.kind", "'transcript_replaced'"),
+        ("payload.session", &id),
+        ("payload.file", &own),
+        ("payload.saved_offset", &every.starts[LINES.len()]),
+        ("payload.size", "3"),
+    ];
+    let error = format!("{}: Permission denied (os error 13)", every.own.display());
+    let (source, error) = (format!("claude_code/{S1}"), string(&error).to_sql());
+    let source = string(&source).to_sql();
+    let failed = [
+        ("payload.source", source.as_str()),
+        ("payload.file", &own),
+        ("payload.error", &error),
+    ];
+    let wanted = [
+        event("'transcript_event'", "SESSION", &replaced),
+        event("'capture_error'", "SESSION", &failed),
+    ];
+    assert_eq!(every.rows(Table::TelemetryStream).await[7..], wanted);
+}
+
+/// The same of each position: one type for how far the transcripts are, all of
+/// a session's in each; another for the versions of the side files.
 #[tokio::test]
 async fn each_position_has_every_field_of_the_contract_and_no_other() {
     let every = Every::captured().await;
-    let (file, end) = (quoted(&every.path), string(&every.ended_at).to_sql());
     let rows = every.rig.rows(Table::Cursor).await;
-    let cursor_type = id_of(&rows[0], "cursor_type").to_sql();
-    let at = |offset: &str, last_processed: &str, lines: &str| {
+    let (offsets, versions) = (
+        id_of(&rows[0], "cursor_type").to_sql(),
+        id_of(&rows[2], "cursor_type").to_sql(),
+    );
+    assert_ne!(offsets, versions);
+    let position = |subject: &str, cursor_type: &str, last_processed: &str, files: &[String]| {
+        let (last, files) = (string(last_processed).to_sql(), files.join(", "));
         expected(&[
-            ("subject", "SESSION"),
-            ("cursor_type", &cursor_type),
-            ("last_processed", last_processed),
-            ("metadata.file", &file),
-            ("metadata.offset", offset),
-            ("metadata.lines", lines),
+            ("subject", subject),
+            ("cursor_type", cursor_type),
+            ("last_processed", &last),
+            ("metadata.files", &format!("{{ {files} }}")),
         ])
     };
-    let after = at("0", "'0'", "0");
-    let wanted = [at(&every.ended_at, &end, "3"), after.clone(), after];
-    assert_eq!(every.rows(Table::Cursor).await, wanted);
-}
-
-/// The rows of the old adapter for one conversation, each field written out:
-/// its entity, its agent and its session with their descriptors, its switch,
-/// two parameters, its cursor type and a position.
-const OLD_ROWS: &str = "
-LET $type = |$uid: string| (SELECT VALUE id FROM ONLY type_definition WHERE uid = $uid LIMIT 1);
-LET $adapter = type::record('entity', rand::uuid::v7());
-LET $agent = type::record('entity', rand::uuid::v7());
-LET $conversation = type::record('entity', rand::uuid::v7());
-LET $cursor_type = type::record('cursor_type', rand::uuid::v7());
-CREATE $adapter CONTENT { type: $type('node_adapter'), valid_from: time::now() };
-CREATE $agent CONTENT { type: $type('node_agent'), valid_from: time::now() };
-CREATE $conversation CONTENT { type: $type('node_session'), valid_from: time::now() };
-CREATE $cursor_type CONTENT { uid: 'claude_code_transcript_offset', category: 'telemetry',
-  description: 'Claude Code transcript read position (byte offset of each file of a session)', valid_from: time::now() };
-FOR $said IN [
-  [$adapter, 'attr_module_descriptor', { name: 'adapter_claude_code', version: '1.0.0', kind: 'adapter', depends_on: [] }],
-  [$adapter, 'attr_module_status', { value: 'enabled' }],
-  [$agent, 'attr_agent_descriptor', { name: 'claude_code', adapter: 'adapter_claude_code' }],
-  [$conversation, 'attr_session_descriptor', { name: 'claude_code/conv-a', session: 'conv-a', locator: $file }],
-  [$adapter, 'attr_claude_code_root', { value: $root }],
-  [$adapter, 'attr_claude_code_roles', { value: { '*': 'tool' } }]
-] {
-  CREATE type::record('state_ledger', rand::uuid::v7()) CONTENT
-    { target: $said[0], type: $type($said[1]), payload: $said[2], valid_from: time::now() };
-};
-CREATE type::record('module', rand::uuid::v7()) CONTENT { uid: 'adapter_claude_code', entity: $adapter,
-  kind: 'adapter', version: '1.0.0', provisioned: true, valid_from: time::now() };
-CREATE type::record('cursor', rand::uuid::v7()) CONTENT { subject: $conversation, cursor_type: $cursor_type,
-  last_processed: <string>$offset, metadata: { file: $file, offset: $offset, lines: 3 }, valid_from: time::now() };
-";
-
-/// On a database that holds what the old adapter wrote, the names, the
-/// parameters and the position are those that are there, none is made, and
-/// only the lines behind the offset are captured. The position then written has
-/// the same fields.
-#[tokio::test]
-async fn it_goes_on_from_the_rows_of_the_old_adapter() {
-    let rig = Rig::on_the_engine().await;
-    let path = rig.root.write("conv-a", steps(0, 5).as_bytes());
-    let offset = i64::try_from(steps(0, 3).len()).expect("small");
-    let seeded = rig.operator.seed_types(&own_types()).await;
-    seeded.expect("the types both kernels make");
-    let made = rig.db().query(OLD_ROWS);
-    let made = made
-        .bind(("file", path.to_string_lossy().into_owned()))
-        .bind(("root", rig.root.0.to_string_lossy().into_owned()))
-        .bind(("offset", offset));
-    made.await.expect("asked").check().expect("the old rows");
-    let was = rig.rows(Table::Cursor).await;
-    let entities = rig.rows(Table::Entity).await;
-    let types = rig.rows(Table::TypeDefinition).await.len();
-    assert_eq!(entities.len(), 3);
-
-    let mut capture = rig.begin_as_it_is().await;
-    assert_eq!(pass_at(&mut capture, 0).await.lines, 2);
-    assert_eq!(rig.rows(Table::Entity).await, entities, "none is made");
-    assert_eq!(rig.rows(Table::TypeDefinition).await.len(), types);
-    assert_eq!(rig.rows(Table::CursorType).await.len(), 1);
-    assert_eq!(*capture.entity(), id_of(&entities[0], "id"));
-    assert_eq!(rig.texts("conv-a").await, lines_of(&steps(3, 2)));
-    let messages = rig.messages("conv-a").await;
-    assert!(
-        messages
-            .iter()
-            .all(|m| text_of(m, "role").as_deref() == Some("tool")),
-        "the roles the operator set are in force"
-    );
-    assert_eq!(id_of(&messages[0], "agent"), id_of(&entities[1], "id"));
-    let end = u64::try_from(steps(0, 5).len()).expect("small");
-    assert_eq!(rig.position("conv-a").await, saved_at(&path, end, 5));
-
-    let now = rig.rows(Table::Cursor).await;
-    let shape = |row: &Object| -> Vec<String> {
-        let Some(Value::Object(metadata)) = row.get("metadata") else {
-            panic!("metadata: {row:?}");
-        };
-        row.keys().chain(metadata.keys()).cloned().collect()
+    // A name the database writes in quotes, as a path is.
+    let named = |path: &Path| format!("\"{}\"", path.display());
+    let at = |path: &Path, offset: &str, lines: u64| {
+        format!("{}: {{ lines: {lines}, offset: {offset} }}", named(path))
     };
-    assert_eq!(now.len(), 2);
-    assert_eq!(shape(&now[1]), shape(&was[0]), "the same fields");
-    rig.set(&capture, POLL_SECS_PARAM, int(5)).await;
-    assert!(!pass_at(&mut capture, 5).await.wrote());
-    assert!(capture
-        .settings()
-        .iter()
-        .any(|s| s.name == ROLES_PARAM && s.set));
+    let version = |path: &Path| {
+        let v = version_of(path);
+        let (bytes, modified) = (v.bytes, v.modified);
+        format!(
+            "{}: {{ bytes: {bytes}, modified: {modified} }}",
+            named(path)
+        )
+    };
+    let (own, subagent) = (&every.own, every.rig.root.subagent(S1, "agent-1"));
+    let end = &every.starts[LINES.len()];
+    let subagents = at(&subagent, "7", 1);
+    let both = |offset, lines| [at(own, offset, lines), subagents.clone()];
+    let [a, b, c] = &every.side;
+    let wanted = [
+        position("SESSION", &offsets, end, &[at(own, end, 7)]),
+        // The subagent's folder comes after the transcript beside it.
+        position("SESSION", &offsets, "7", &both(end, 7)),
+        position("SESSION", &versions, "2", &[version(a), version(b)]),
+        position("AGENT", &versions, "1", &[version(c)]),
+        position("SESSION", &offsets, "0", &both("0", 0)),
+        position("SESSION", &offsets, "0", &both("0", 0)),
+    ];
+    assert_eq!(every.rows(Table::Cursor).await, wanted);
 }

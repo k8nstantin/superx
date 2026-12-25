@@ -22,11 +22,11 @@ fn home() -> Root {
 }
 
 /// The built program's `command` on `home`, with a password of its own.
-fn superx_claude_code(home: &Root, command: &str) -> Output {
+fn superx_claude_code(home: &Root, command: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_superx-claude-code"))
         .arg("--home")
         .arg(&home.0)
-        .arg(command)
+        .args(command)
         .env(PASSWORD_ENV, common::rig::PASSWORD)
         .output()
         .expect("it ran")
@@ -70,7 +70,7 @@ fn run_is_refused_while_another_holds_the_lock() {
     put(&lock, b"");
     let held = std::fs::File::create(&lock).expect("the lock file");
     held.lock().expect("held as a running one holds it");
-    let refused = superx_claude_code(&home, "run");
+    let refused = superx_claude_code(&home, &["run", "--fresh"]);
     assert_eq!(refused.status.code(), Some(1));
     assert!(
         said(&refused).contains("another Claude Code adapter"),
@@ -78,7 +78,7 @@ fn run_is_refused_while_another_holds_the_lock() {
         said(&refused)
     );
     drop(held);
-    let ran = superx_claude_code(&home, "run");
+    let ran = superx_claude_code(&home, &["run", "--fresh"]);
     assert_eq!(ran.status.code(), Some(1));
     assert!(said(&ran).contains("connect"), "{}", said(&ran));
 }
@@ -88,14 +88,30 @@ fn run_is_refused_while_another_holds_the_lock() {
 #[test]
 fn start_without_a_database_says_so_and_status_needs_none() {
     let home = home();
-    let started = superx_claude_code(&home, "start");
+    let started = superx_claude_code(&home, &["start", "--fresh"]);
     assert_eq!(started.status.code(), Some(1), "{}", said(&started));
     assert_eq!(daemon::live_pid(&home.0), None);
-    let status = superx_claude_code(&home, "status");
+    let status = superx_claude_code(&home, &["status"]);
     assert_eq!(status.status.code(), Some(1));
     let shown = String::from_utf8_lossy(&status.stdout).into_owned();
     assert!(
         shown.contains("the adapter has not run on this instance"),
         "{shown}"
     );
+}
+
+/// With neither positions handed over nor a run before this one, `start` and
+/// `run` exit 1 and say why, before the database is reached.
+#[test]
+fn a_first_start_is_refused_unless_it_is_said_to_be_one() {
+    let home = home();
+    for command in ["start", "run"] {
+        let refused = superx_claude_code(&home, &[command]);
+        assert_eq!(refused.status.code(), Some(1));
+        let said = said(&refused);
+        assert!(said.contains("the first start on this instance"), "{said}");
+        assert!(said.contains("--fresh"), "{said}");
+    }
+    let folder = home.0.join("modules/adapter_claude_code");
+    assert!(!folder.join("logs").exists(), "nothing was run");
 }

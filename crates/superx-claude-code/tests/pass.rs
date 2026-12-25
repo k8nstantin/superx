@@ -3,18 +3,22 @@
 //! the parameters change.
 #![cfg(test)]
 
+#[path = "pass/calls.rs"]
+mod calls;
 #[allow(dead_code)] // skill-allow: allow — each test file uses its own part of what is shared there
 mod common;
+#[path = "pass/files.rs"]
+mod files;
 
-use common::rig::{pass_at, saved_at, try_pass_at, Rig};
+use common::rig::{of, pass_at, saved_at, try_pass_at, Rig};
 use common::*;
-use superx_claude_code::names::session_name;
+use superx_claude_code::names::OFFSET_TYPE;
 use superx_claude_code::params::{
     LINE_BYTES_PARAM, PARSED_DEPTH_PARAM, PASS_BYTES_PARAM, POLL_SECS_PARAM, RETRY_MAX_PARAM,
-    ROLES_PARAM, ROOT_PARAM, SWITCH, TRANSCRIPT_PARAM,
+    ROOT_PARAM, SWITCH,
 };
 use superx_claude_code::report::Outcome;
-use superx_claude_code::rows::{CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT, UNPARSED};
+use superx_claude_code::rows::{reached_to, CAPTURE_ERROR, REPLACED, TRANSCRIPT_EVENT, UNPARSED};
 use superx_claude_code::Error;
 use superx_jeffe::value::{Object, Value};
 use superx_jeffe::{Call, Reached};
@@ -34,9 +38,9 @@ fn int_len(s: &str) -> Option<i64> {
 async fn every_line_is_one_row_once_in_file_order_with_its_text_exact() {
     let rig = Rig::on_the_engine().await;
     let (a, b, c) = (
-        step(0, "USER_INPUT", "made-up question"),
-        step(1, "PLANNER_RESPONSE", "made-up answer"),
-        step(2, "GENERIC", "made-up tool"),
+        step(0, "user", "made-up question"),
+        step(1, "assistant", "made-up answer"),
+        step(2, "tool", "made-up tool"),
     );
     let mut bytes = format!("{a}not json at all\n{b}  \t \n{c}").into_bytes();
     bytes.extend_from_slice(b"\xff\xfe not utf-8\n");
@@ -72,8 +76,8 @@ async fn every_line_is_one_row_once_in_file_order_with_its_text_exact() {
 #[tokio::test]
 async fn a_line_left_waiting_is_captured_once_whole_and_the_file_is_not_read_while_it_waits() {
     let rig = Rig::on_the_engine().await;
-    let first = step(0, "USER_INPUT", "made-up first");
-    let half = format!("{first}{{\"step_index\":1,\"content\":\"half");
+    let first = step(0, "user", "made-up first");
+    let half = format!("{first}{{\"type\":\"assistant\",\"n\":\"half");
     let path = rig.root.write("conv-a", half.as_bytes());
     let mut capture = rig.begin().await;
     assert_eq!(pass_at(&mut capture, 0).await.lines, 1);
@@ -85,7 +89,7 @@ async fn a_line_left_waiting_is_captured_once_whole_and_the_file_is_not_read_whi
     );
     append(&path, b" a line\"}\n");
     assert_eq!(pass_at(&mut capture, 10).await.lines, 1);
-    let whole = "{\"step_index\":1,\"content\":\"half a line\"}".to_string();
+    let whole = "{\"type\":\"assistant\",\"n\":\"half a line\"}".to_string();
     assert_eq!(rig.texts("conv-a").await, [bare(&first), whole.clone()]);
     append(&path, first.as_bytes());
     assert_eq!(pass_at(&mut capture, 15).await.lines, 1);
@@ -106,7 +110,7 @@ async fn a_restart_resumes_at_the_saved_offset() {
     append(&path, steps(3, 2).as_bytes());
     assert_eq!(pass_at(&mut rig.begin().await, 0).await.lines, 2);
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 5)));
-    assert_eq!(rig.position("conv-a").await.to.lines, 5);
+    assert_eq!(rig.reach("conv-a").await.lines, 5);
 }
 
 /// A transcript that shrank is recorded and read again from its start.
@@ -117,7 +121,7 @@ async fn a_transcript_that_shrank_is_recorded_as_replaced_and_read_from_its_star
     let path = rig.root.write("conv-a", old.as_bytes());
     let mut capture = rig.begin().await;
     pass_at(&mut capture, 0).await;
-    let new = step(9, "USER_INPUT", "made-up new start");
+    let new = step(9, "user", "made-up new start");
     put(&path, new.as_bytes());
     assert_eq!(pass_at(&mut capture, 5).await.lines, 1);
     let replaced = rig.events(TRANSCRIPT_EVENT).await;
@@ -130,95 +134,11 @@ async fn a_transcript_that_shrank_is_recorded_as_replaced_and_read_from_its_star
     assert_eq!(rig.position("conv-a").await, expected);
 }
 
-/// A position that names another file is recorded as moved, and the file is
-/// read from its start, not from the other file's offset.
-#[tokio::test]
-async fn a_cursor_that_names_another_file_is_recorded_as_moved_and_the_file_read_from_its_start() {
-    let rig = Rig::on_the_engine().await;
-    let old = rig.root.write("conv-a", steps(0, 4).as_bytes());
-    let mut capture = rig.begin().await;
-    pass_at(&mut capture, 0).await;
-    let other = rig.root.0.join("brain/conv-a/other.jsonl");
-    put(&other, steps(10, 1).as_bytes());
-    let there = string("brain/*/other.jsonl");
-    rig.set(&capture, TRANSCRIPT_PARAM, there).await;
-    assert_eq!(
-        pass_at(&mut rig.begin().await, 0).await.lines,
-        1,
-        "read from its start, though shorter than the old file's offset"
-    );
-    let moved = rig.events(TRANSCRIPT_EVENT).await;
-    assert_eq!(moved.len(), 1);
-    let text = |path: &std::path::Path| Some(path.to_string_lossy().into_owned());
-    assert_eq!(text_of(&moved[0], "kind").as_deref(), Some(MOVED));
-    assert_eq!(text_of(&moved[0], "file"), text(&other));
-    assert_eq!(text_of(&moved[0], "saved_file"), text(&old));
-    assert_eq!(count_of(&moved[0], "saved_offset"), int_len(&steps(0, 4)));
-    let expected = saved_at(&other, len(&steps(10, 1)), 1);
-    assert_eq!(rig.position("conv-a").await, expected);
-}
-
-/// The pattern set to another file of the same conversation and then back,
-/// while the adapter runs: no line is written twice, the position names the
-/// file followed each time, and a restart finds nothing to do.
-#[tokio::test]
-async fn a_pattern_changed_and_changed_back_writes_no_line_twice() {
-    let rig = Rig::on_the_engine().await;
-    let full = rig.root.write("conv-a", steps(0, 3).as_bytes());
-    let other = rig.root.0.join("brain/conv-a/other.jsonl");
-    put(&other, steps(10, 5).as_bytes());
-    let mut capture = rig.begin().await;
-    let first = pass_at(&mut capture, 0).await;
-    let there = string("brain/*/other.jsonl");
-    rig.set(&capture, TRANSCRIPT_PARAM, there).await;
-    let second = pass_at(&mut capture, 5).await;
-    append(&full, steps(3, 1).as_bytes());
-    let back = string("brain/*/.system_generated/logs/transcript_full.jsonl");
-    rig.set(&capture, TRANSCRIPT_PARAM, back).await;
-    let third = pass_at(&mut capture, 10).await;
-    assert_eq!((first.lines, second.lines, third.lines), (3, 5, 1));
-    assert_eq!((third.events, third.batches), (1, 2));
-    let expected = saved_at(&full, len(&steps(0, 4)), 4);
-    assert_eq!(rig.position("conv-a").await, expected);
-    let idle = pass_at(&mut capture, 15).await;
-    let after = pass_at(&mut rig.begin().await, 20).await;
-    assert!(!idle.wrote() && !after.wrote(), "{idle:?} {after:?}");
-    assert_eq!(rig.texts("conv-a").await.len(), 9);
-}
-
-/// With the other file's position at offset 0 and the new file empty, the move
-/// is recorded once in all, not at each start.
-#[tokio::test]
-async fn a_move_to_an_empty_file_is_recorded_once_in_all_not_once_for_each_start() {
-    let rig = Rig::on_the_engine().await;
-    let old = rig.root.write("conv-a", steps(0, 2).as_bytes());
-    let mut capture = rig.begin().await;
-    pass_at(&mut capture, 0).await;
-    put(&old, b"");
-    pass_at(&mut capture, 5).await;
-    let emptied = saved_at(&old, 0, 0);
-    assert_eq!(rig.position("conv-a").await, emptied);
-    let new = rig.root.0.join("brain/conv-a/other.jsonl");
-    put(&new, b"");
-    let pattern = string("brain/*/other.jsonl");
-    rig.set(&capture, TRANSCRIPT_PARAM, pattern).await;
-    let first = pass_at(&mut rig.begin().await, 0).await;
-    assert_eq!((first.failed, first.batches, first.events), (0, 1, 1));
-    for _ in 0..2 {
-        let report = pass_at(&mut rig.begin().await, 0).await;
-        assert!(!report.wrote(), "nothing to record: {report:?}");
-    }
-    let moved = rig.events(TRANSCRIPT_EVENT).await;
-    let kinds: Vec<_> = moved.iter().filter_map(|e| text_of(e, "kind")).collect();
-    assert_eq!(kinds, [REPLACED, MOVED]);
-    assert_eq!(rig.position("conv-a").await, saved_at(&new, 0, 0));
-}
-
 /// A position that holds no whole offset and lines is a failure of its
-/// transcript, never taken for zero: no row and no position is written for its
-/// session; put right, it goes on from there.
+/// owner, never taken for zero: no row and no position is written for it, of
+/// either type; put right, it goes on from there.
 #[tokio::test]
-async fn a_cursor_in_a_shape_the_adapter_never_writes_fails_its_transcript() {
+async fn a_position_in_a_shape_the_adapter_never_writes_fails_its_owner() {
     let rig = Rig::on_the_engine().await;
     let path = rig.root.write("conv-a", steps(0, 2).as_bytes());
     let mut capture = rig.begin().await;
@@ -228,14 +148,15 @@ async fn a_cursor_in_a_shape_the_adapter_never_writes_fails_its_transcript() {
         last_processed: None,
         metadata: Some(Object::new()),
     };
-    rig.set_position("conv-a", foreign).await;
+    rig.set_position(&of("conv-a"), &OFFSET_TYPE, foreign).await;
     let mut restarted = rig.begin().await;
     let before = rig.counts().await;
     let report = pass_at(&mut restarted, 0).await;
     assert_eq!((report.failed, report.lines), (1, 0));
     assert_eq!(rig.counts().await, before, "nothing written");
-    let right = saved_at(&path, len(&steps(0, 2)), 2).reached();
-    rig.set_position("conv-a", right).await;
+    let right = saved_at(&path, len(&steps(0, 2)), 2);
+    let right = reached_to(len(&steps(0, 2)), &right);
+    rig.set_position(&of("conv-a"), &OFFSET_TYPE, right).await;
     assert_eq!(pass_at(&mut restarted, 5).await.lines, 1);
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 3)));
 }
@@ -270,33 +191,12 @@ async fn a_transcript_that_cannot_be_read_fails_alone() {
     let errors = rig.events(CAPTURE_ERROR).await;
     assert_eq!(errors.len(), 1);
     let file = shut.to_string_lossy().into_owned();
-    assert_eq!(text_of(&errors[0], "source"), Some(session_name("conv-a")));
+    assert_eq!(
+        text_of(&errors[0], "source").as_deref(),
+        Some("claude_code/conv-a")
+    );
     assert!(text_of(&errors[0], "error").is_some_and(|e| e.contains(&file)));
     assert_eq!(text_of(&errors[0], "file"), Some(file));
-}
-
-/// A transcript that cannot be looked at even once fails alone too, and is not
-/// recorded: its session is not known. A folder that cannot be listed fails
-/// the pass whole, never as one that found nothing.
-#[tokio::test]
-async fn what_cannot_be_looked_at_or_listed_is_a_failure_never_nothing_found() {
-    let rig = Rig::on_the_engine().await;
-    rig.root.write("conv-a", steps(0, 2).as_bytes());
-    rig.root.write("conv-b", steps(0, 2).as_bytes());
-    let mut capture = rig.begin().await;
-    {
-        let folder = rig.root.0.join("brain/conv-a/.system_generated");
-        let _shut = Mode::set(&folder, 0o000);
-        let report = pass_at(&mut capture, 0).await;
-        assert_eq!((report.found, report.failed, report.lines), (2, 1, 2));
-        assert_eq!(rig.events(CAPTURE_ERROR).await.len(), 0);
-    }
-    {
-        let _shut = Mode::set(&rig.root.0.join("brain"), 0o000);
-        let failed = try_pass_at(&mut capture, 5).await.expect_err("whole");
-        assert!(matches!(failed, Error::Io { .. }), "{failed}");
-    }
-    assert_eq!(pass_at(&mut capture, 10).await.lines, 2);
 }
 
 /// A line nested deeper than the bound is a message with no parsed copy and
@@ -307,7 +207,8 @@ async fn a_line_nested_deeper_than_the_bound_keeps_its_text_alone() {
     let rig = Rig::on_the_engine().await;
     let nested = |deep: usize| {
         let (open, close) = ("{\"d\":".repeat(deep - 1), "}".repeat(deep));
-        format!("{open}{{\"n\":null,\"big\":18446744073709551615{close}")
+        let line = format!("{open}{{\"n\":null,\"big\":18446744073709551615{close}");
+        line.replacen('{', "{\"type\":\"assistant\",", 1)
     };
     let lines = [nested(3), nested(4), nested(15), nested(16)];
     let path = rig.root.write("conv-a", b"");
@@ -344,7 +245,10 @@ async fn a_line_nested_deeper_than_the_bound_keeps_its_text_alone() {
 #[tokio::test]
 async fn a_line_of_too_many_parts_keeps_its_text_alone() {
     let rig = Rig::on_the_engine().await;
-    let many = format!("{{\"content\":\"x\",\"d\":[0{}]}}", ",0".repeat(600_000));
+    let many = format!(
+        "{{\"type\":\"assistant\",\"d\":[0{}]}}",
+        ",0".repeat(600_000)
+    );
     let path = rig.root.write("conv-a", format!("{many}\n").as_bytes());
     pass_at(&mut rig.begin().await, 0).await;
     let messages = rig.messages("conv-a").await;
@@ -365,32 +269,30 @@ async fn a_transcript_that_keeps_failing_is_tried_ever_more_rarely_up_to_the_mos
     let mut capture = rig.begin().await;
     let mode = Mode::set(&path, 0o000);
     let mut tried = Vec::new();
-    for t in (0..=1220).step_by(5) {
+    for t in 0..=1200 {
         if pass_at(&mut capture, t).await.failed == 1 {
             tried.push(t);
         }
     }
-    assert_eq!(
-        tried,
-        [0, 5, 15, 35, 75, 155, 315, 615, 915, 1215],
-        "waits of 5, 10, 20, 40, 80, 160, 300, 300 and 300"
-    );
+    let waits: Vec<u64> = tried.windows(2).map(|two| two[1] - two[0]).collect();
+    assert_eq!(waits, [2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
     assert_eq!(rig.events(CAPTURE_ERROR).await.len(), tried.len());
+    let next = tried[0] + waits.iter().sum::<u64>() + 300;
     drop(mode);
-    assert_eq!(pass_at(&mut capture, 1510).await.lines, 0, "it waits");
-    assert_eq!(pass_at(&mut capture, 1515).await.lines, 1, "tried again");
+    assert_eq!(pass_at(&mut capture, next - 1).await.lines, 0, "it waits");
+    assert_eq!(pass_at(&mut capture, next).await.lines, 1, "tried again");
     rig.set(&capture, RETRY_MAX_PARAM, int(20)).await;
     append(&path, steps(1, 1).as_bytes());
     let _shut_again = Mode::set(&path, 0o000);
     let mut tried = Vec::new();
-    for t in (1520..=1600).step_by(5) {
+    for t in next + 1..=next + 80 {
         if pass_at(&mut capture, t).await.failed == 1 {
-            tried.push(t);
+            tried.push(t - next - 1);
         }
     }
     assert_eq!(
         tried,
-        [1520, 1525, 1535, 1555, 1575, 1595],
+        [0, 2, 6, 14, 30, 50, 70],
         "the wait starts again at the poll, and stops growing at the most"
     );
 }
@@ -420,60 +322,74 @@ async fn disabled_or_paused_a_pass_captures_nothing_and_enabled_it_resumes() {
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 4)));
 }
 
-/// A refused value runs on its fallback; the roles changed move a type; the
-/// pattern changed finds the transcripts under it.
+/// A refused number runs on its fallback; another value steers the next pass.
 #[tokio::test]
 async fn the_parameters_steer_the_pass() {
     let rig = Rig::on_the_engine().await;
-    let first = step(0, "GENERIC", "made-up tool");
-    let path = rig.root.write("conv-a", first.as_bytes());
+    let one = step(0, "tool", "made-up tool");
+    let path = rig.root.write("conv-a", one.as_bytes());
     let mut capture = rig.begin().await;
     rig.set(&capture, PASS_BYTES_PARAM, string("lots")).await;
     assert_eq!(pass_at(&mut capture, 0).await.lines, 1, "the fallback runs");
-    let mut roles = Object::new();
-    roles.insert("GENERIC", string("assistant"));
-    roles.insert("*", string("system"));
-    rig.set(&capture, ROLES_PARAM, Value::Object(roles)).await;
-    append(&path, step(1, "GENERIC", "made-up tool again").as_bytes());
-    pass_at(&mut capture, 5).await;
-    assert_eq!(roles_of(&rig, "conv-a").await, ["tool", "assistant"]);
-    let other = rig.root.0.join("convs/conv-z/t.jsonl");
-    put(&other, steps(0, 2).as_bytes());
-    let pattern = string("convs/*/t.jsonl");
-    rig.set(&capture, TRANSCRIPT_PARAM, pattern).await;
+    rig.set(&capture, PASS_BYTES_PARAM, int(1)).await;
+    append(&path, steps(1, 3).as_bytes());
+    let slow = pass_at(&mut capture, 5).await;
+    assert_eq!((slow.lines, slow.more), (1, true), "a line a pass");
+    rig.set(&capture, PASS_BYTES_PARAM, int(1_000_000)).await;
     assert_eq!(pass_at(&mut capture, 10).await.lines, 2);
-    assert_eq!(rig.texts("conv-z").await.len(), 2);
 }
 
-/// The three that decide what is captured, or as what: while one is refused a
-/// pass writes nothing and makes the call of every pass and no other; set
-/// right again, the next captures from the saved offset.
+/// One root as a text, two as a list, one of them not there; a root taken away
+/// is not looked into any more, and one given back goes on where it was.
 #[tokio::test]
-async fn a_refused_value_of_what_is_captured_stops_capture_until_it_is_right() {
+async fn the_root_is_one_folder_or_a_list_and_one_that_is_not_there_holds_none() {
+    let rig = Rig::on_the_engine().await;
+    let one = rig.root.write("conv-a", steps(0, 1).as_bytes());
+    let elsewhere = Root::new();
+    elsewhere.write("conv-b", steps(0, 2).as_bytes());
+    let text = |root: &std::path::Path| string(&root.to_string_lossy());
+    let list = |roots: &[&std::path::Path]| {
+        let all: Vec<Value> = roots.iter().map(|root| text(root)).collect();
+        Value::Array(all.into())
+    };
+    let mut capture = rig.begin().await;
+    assert_eq!(pass_at(&mut capture, 0).await.lines, 1);
+    let gone = rig.root.0.join("not-there");
+    let both = list(&[&elsewhere.0, &gone, &elsewhere.0]);
+    rig.set(&capture, ROOT_PARAM, both).await;
+    append(&one, steps(1, 1).as_bytes());
+    let second = pass_at(&mut capture, 5).await;
+    assert_eq!((second.found, second.lines, second.failed), (1, 2, 0));
+    let all = list(&[&rig.root.0, &elsewhere.0]);
+    rig.set(&capture, ROOT_PARAM, all).await;
+    let third = pass_at(&mut capture, 10).await;
+    assert_eq!((third.found, third.lines), (2, 1));
+    assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 2)));
+}
+
+/// The one that decides what is captured: while it is refused, a pass writes
+/// nothing and makes the call of every pass and no other; set right again, the
+/// next captures from the saved offset.
+#[tokio::test]
+async fn a_refused_root_stops_capture_until_it_is_right() {
     let rig = Rig::on_the_engine().await;
     let path = rig.root.write("conv-a", steps(0, 2).as_bytes());
     let mut capture = rig.begin().await;
     assert_eq!(pass_at(&mut capture, 0).await.lines, 2);
-    let mut right = Object::new();
-    right.insert("*", string("system"));
-    let of_this_root = string(&rig.root.0.to_string_lossy());
-    let pattern = string("brain/*/.system_generated/logs/transcript_full.jsonl");
+    let right = string(&rig.root.0.to_string_lossy());
+    let one_wrong = Value::Array(vec![right.clone(), int(7)].into());
     let mut written = 2;
-    for (name, wrong, right) in [
-        (ROOT_PARAM, int(7), of_this_root),
-        (TRANSCRIPT_PARAM, string("brain/no-star.jsonl"), pattern),
-        (ROLES_PARAM, string("user"), Value::Object(right)),
-    ] {
+    for wrong in [int(7), string(""), one_wrong] {
         append(&path, steps(written, 1).as_bytes());
-        rig.set(&capture, name, wrong).await;
+        rig.set(&capture, ROOT_PARAM, wrong).await;
         let rows = rig.counts().await;
         rig.gate.made();
         let refused = pass_at(&mut capture, 5).await;
-        assert_eq!(refused.outcome, Outcome::Refused, "{name}");
-        assert_eq!(rig.gate.made(), [Call::Values], "{name}");
-        assert_eq!(rig.counts().await, rows, "{name}: no row, no position");
-        rig.set(&capture, name, right).await;
-        assert_eq!(pass_at(&mut capture, 10).await.lines, 1, "{name}");
+        assert_eq!(refused.outcome, Outcome::Refused);
+        assert_eq!(rig.gate.made(), [Call::Values]);
+        assert_eq!(rig.counts().await, rows, "no row, no position");
+        rig.set(&capture, ROOT_PARAM, right.clone()).await;
+        assert_eq!(pass_at(&mut capture, 10).await.lines, 1);
         written += 1;
     }
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, written)));
@@ -514,10 +430,10 @@ fn the_scratch_root_is_gone_once_its_guard_is_dropped() {
 async fn a_line_longer_than_the_bound_waits_in_silence_until_the_bound_is_raised() {
     let rig = Rig::on_the_engine().await;
     let (short, after) = (
-        step(0, "USER_INPUT", "made-up short"),
-        step(2, "USER_INPUT", "made-up after"),
+        step(0, "user", "made-up short"),
+        step(2, "user", "made-up after"),
     );
-    let long = step(1, "GENERIC", &"z".repeat(300));
+    let long = step(1, "tool", &"z".repeat(300));
     let bytes = format!("{short}{long}{after}");
     let path = rig.root.write("conv-a", bytes.as_bytes());
     let bound = i64::try_from(bare(&long).len()).expect("small") - 1;
@@ -548,12 +464,13 @@ async fn a_line_longer_than_the_bound_waits_in_silence_until_the_bound_is_raised
 /// than it was, or gone and back. One that only grew still waits.
 #[tokio::test]
 async fn a_transcript_that_waits_at_a_line_is_read_again_once_its_file_is_another() {
-    let long = step(1, "GENERIC", &"z".repeat(3_000));
+    let long = step(1, "tool", &"z".repeat(3_000));
     let short = steps(0, 1);
     let cases = [
         // What it is replaced by, whether it was gone between, the rows, the events.
         (steps(0, 5), false, 4, 0),
-        ("{}\n".to_string(), false, 1, 1),
+        // One line, no message: two events, the second that it was replaced.
+        ("{}\n".to_string(), false, 1, 2),
         (steps(0, 60), true, 59, 0),
     ];
     for (now, gone, lines, replaced) in cases {
@@ -573,25 +490,9 @@ async fn a_transcript_that_waits_at_a_line_is_read_again_once_its_file_is_anothe
         put(&path, now.as_bytes());
         let next = pass_at(&mut capture, 15).await;
         assert_eq!((next.lines, next.failed), (lines, 0), "{} bytes", now.len());
-        assert_eq!(rig.position("conv-a").await.to.offset, len(&now));
+        assert_eq!(rig.reach("conv-a").await.offset, len(&now));
         assert_eq!(rig.events(TRANSCRIPT_EVENT).await.len(), replaced);
     }
-}
-
-/// Waiting at a line too long, a transcript is tried once more when where
-/// transcripts are was changed.
-#[tokio::test]
-async fn a_transcript_that_waits_at_a_line_is_tried_again_when_the_pattern_changed() {
-    let rig = Rig::on_the_engine().await;
-    let long = step(0, "GENERIC", &"z".repeat(3_000));
-    rig.root.write("conv-a", long.as_bytes());
-    let mut capture = rig.begin().await;
-    rig.set(&capture, LINE_BYTES_PARAM, int(2_000)).await;
-    assert_eq!(pass_at(&mut capture, 0).await.failed, 1);
-    let same = string("brain/*/./.system_generated/logs/transcript_full.jsonl");
-    rig.set(&capture, TRANSCRIPT_PARAM, same).await;
-    assert_eq!(pass_at(&mut capture, 5).await.failed, 1, "tried");
-    assert_eq!(pass_at(&mut capture, 10).await.read, 0, "and waits again");
 }
 
 /// A file many times the read's size, with a line longer than a read, is
@@ -599,7 +500,7 @@ async fn a_transcript_that_waits_at_a_line_is_tried_again_when_the_pattern_chang
 #[tokio::test]
 async fn a_file_many_times_the_read_is_captured_whole_over_passes() {
     let rig = Rig::on_the_engine().await;
-    let long = step(40, "GENERIC", &"y".repeat(2_000));
+    let long = step(40, "tool", &"y".repeat(2_000));
     let bytes = format!("{}\n \n{long}not json\n{}", steps(0, 40), steps(41, 9));
     let paths = ["conv-a", "conv-b"].map(|c| rig.root.write(c, bytes.as_bytes()));
     let mut capture = rig.begin().await;

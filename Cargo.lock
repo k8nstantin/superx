@@ -3822,6 +3822,7 @@ dependencies = [
  "serde",
  "serde_json",
  "superx-jeffe",
+ "superx-kernel",
  "surrealdb",
  "thiserror",
  "tokio",

@@ -4,6 +4,7 @@
 #![cfg(test)]
 
 pub mod gate;
+pub mod looks;
 pub mod mem;
 pub mod rig;
 
@@ -26,17 +27,35 @@ impl Root {
         Self(root)
     }
 
-    /// Where the fallback pattern puts `conversation`'s transcript.
-    pub fn transcript(&self, conversation: &str) -> PathBuf {
-        self.0
-            .join("brain")
-            .join(conversation)
-            .join(".system_generated/logs/transcript_full.jsonl")
+    /// The one project's folder most tests need.
+    pub fn project(&self) -> PathBuf {
+        self.0.join("p")
     }
 
-    /// Write `conversation`'s transcript whole.
-    pub fn write(&self, conversation: &str, bytes: &[u8]) -> PathBuf {
-        let path = self.transcript(conversation);
+    /// Where Claude Code puts `session`'s own transcript.
+    pub fn transcript(&self, session: &str) -> PathBuf {
+        self.project().join(format!("{session}.jsonl"))
+    }
+
+    /// Where it puts the transcript of `session`'s subagent `name`.
+    pub fn subagent(&self, session: &str, name: &str) -> PathBuf {
+        let folder = self.project().join(session).join("subagents");
+        folder.join(format!("{name}.jsonl"))
+    }
+
+    /// Where it puts a side file of `session`.
+    pub fn side(&self, session: &str, name: &str) -> PathBuf {
+        self.project().join(session).join("tool-results").join(name)
+    }
+
+    /// Where it puts a side file of no session.
+    pub fn memory(&self, name: &str) -> PathBuf {
+        self.project().join("memory").join(name)
+    }
+
+    /// Write `session`'s own transcript whole.
+    pub fn write(&self, session: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.transcript(session);
         put(&path, bytes);
         path
     }
@@ -101,18 +120,39 @@ pub fn append(path: &Path, bytes: &[u8]) {
     f.write_all(bytes).expect("append");
 }
 
-/// One made-up step line, with its newline.
-pub fn step(index: i64, ty: &str, content: &str) -> String {
-    format!(
-        "{}\n",
-        serde_json::json!({ "step_index": index, "type": ty, "status": "DONE", "created_at": "2026-12-21T10:00:00Z", "content": content })
-    )
+/// Made-up sessions with the names Claude Code gives them: a side file is a
+/// session's by such a name alone.
+pub const S1: &str = "0a1b2c3d-0000-4000-8000-000000000001";
+pub const S2: &str = "0a1b2c3d-0000-4000-8000-000000000002";
+pub const S3: &str = "0a1b2c3d-0000-4000-8000-000000000003";
+
+/// One made-up line of a conversation, with its newline, whose words are
+/// `role`'s: the operator's (`user`), the model's (`assistant`), a tool's
+/// (`tool`) or Claude Code's own (`system`).
+pub fn step(index: i64, role: &str, content: &str) -> String {
+    let (kind, content) = match role {
+        "assistant" => (
+            "assistant",
+            serde_json::json!([{ "type": "text", "text": content }]),
+        ),
+        "tool" => (
+            "user",
+            serde_json::json!([{ "type": "tool_result", "content": content }]),
+        ),
+        "user" | "system" => ("user", serde_json::json!(content)),
+        other => panic!("no role {other}"),
+    };
+    let mut line = serde_json::json!({ "n": index, "type": kind, "timestamp": "2026-12-21T10:00:00Z", "message": { "content": content } });
+    if role == "user" {
+        line["origin"] = serde_json::json!({ "kind": "human" });
+    }
+    format!("{line}\n")
 }
 
-/// `n` made-up GENERIC steps from `first`, joined.
+/// `n` made-up lines of a tool's from `first`, joined.
 pub fn steps(first: i64, n: i64) -> String {
     (first..first + n)
-        .map(|i| step(i, "GENERIC", &format!("made-up step {i}")))
+        .map(|i| step(i, "tool", &format!("made-up step {i}")))
         .collect()
 }
 

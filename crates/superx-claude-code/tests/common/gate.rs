@@ -7,7 +7,7 @@ use std::future::{pending, Future};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
-use superx_jeffe::value::{Error, RecordId, Uuid, Value};
+use superx_jeffe::value::{Error, Object, RecordId, Uuid, Value};
 use superx_jeffe::{
     Answer, Call, Failure, ModuleRecord, NameRow, Position, Rows, StateRow, Substrate, Table,
     TypeRow,
@@ -47,7 +47,7 @@ struct State {
     always: HashMap<Call, Act>,
     /// At this call from here on, of any name, counted from 1.
     of_any: Option<(usize, Act)>,
-    /// A write with a message that holds one of these is refused.
+    /// A write with a message or a side file that holds one of these is refused.
     refused_texts: Vec<String>,
     made: Vec<Call>,
     holds_all: bool,
@@ -108,7 +108,7 @@ impl Gate {
         self.held.notified().await;
     }
 
-    /// Refuses every write with a message that holds `text`, until
+    /// Refuses every write with a message or a side file that holds `text`, until
     /// [`Gate::forget`].
     pub fn refuse_text(&self, text: &str) {
         self.state().refused_texts.push(text.to_string());
@@ -194,12 +194,23 @@ impl Gate {
 
     fn refuses(&self, rows: &Rows) -> bool {
         let state = self.state();
-        rows.of(Table::Message).iter().any(|row| {
-            let Some(Value::String(text)) = row.fields.get("raw_text") else {
+        let is_refused = |text: Option<&Value>| {
+            let Some(Value::String(text)) = text else {
                 return false;
             };
             state.refused_texts.iter().any(|t| text.contains(t))
-        })
+        };
+        let of_a_side_file = |fields: &Object| match fields.get("payload") {
+            Some(Value::Object(payload)) => match payload.get("line") {
+                Some(Value::Object(line)) => is_refused(line.get("content")),
+                _ => false,
+            },
+            _ => false,
+        };
+        let mut messages = rows.of(Table::Message).iter();
+        let mut events = rows.of(Table::TelemetryStream).iter();
+        messages.any(|row| is_refused(row.fields.get("raw_text")))
+            || events.any(|row| of_a_side_file(&row.fields))
     }
 }
 

@@ -6,37 +6,58 @@
 //! is shared with it: what is the same in both is in both, so that a change for
 //! one agent touches one crate. No crate depends on this one.
 //!
-//! - [`transcript`] finds transcripts and cuts complete lines; [`line`] says
-//!   what one line is; [`rows`] what is written for it;
-//! - [`capture`] is one pass, [`follow`] one try of one transcript, [`waits`]
-//!   what failed and is left alone for a while, [`report`] what a pass did;
-//! - [`names`] what the adapter is called in the database, and its start;
-//!   [`params`] its parameters; [`instance`] the instance;
+//! What knows Claude Code is in four files: [`tree`] says which files are
+//! transcripts, which side files, and whose each is; [`line`] what one line
+//! is; [`side`] reads a side file whole; [`names`] what the adapter is called
+//! in the database. What knows the database's rows is [`rows`]. The rest knows
+//! neither:
+//!
+//! - [`read`] cuts complete lines out of a file; [`disk`] asks what a folder
+//!   holds and how a file stands;
+//! - [`capture`] is one pass: [`first`] the owners seen for the first time,
+//!   [`turn`] one owner's turn, [`follow`] one try of one file, [`owner`] what
+//!   is held of one, [`going`] what becomes of what fails, [`waits`] until
+//!   when that is left alone, [`report`] what the pass did;
+//! - [`params`] its parameters; [`instance`] the instance; [`carry`] the
+//!   positions the capture before it handed over;
 //! - [`serve`] the running process: its loop, its waits and its stop;
 //!   [`daemon`] starting and stopping it from outside;
-//! - [`state`] what the running adapter writes down for [`status`] to show.
+//! - [`progress`] how far everything is, which [`state`] writes down for
+//!   [`status`] to show; [`jsonfile`] how.
 
 use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
 pub mod capture;
+pub mod carry;
 pub mod daemon;
+pub mod disk;
+pub mod first;
 pub mod follow;
+pub mod going;
 pub mod instance;
+pub mod jsonfile;
 pub mod line;
 pub mod names;
+pub mod owner;
 pub mod params;
+pub mod progress;
+pub mod read;
 pub mod report;
 pub mod rows;
 pub mod serve;
+pub mod side;
 pub mod state;
 pub mod status;
-pub mod transcript;
+pub mod tree;
+pub mod turn;
 pub mod waits;
 
 use superx_jeffe::value::{RecordId, ToSql};
 use superx_jeffe::{Failure, KernelError, Outcome};
+
+use crate::disk::Version;
 
 /// The adapter's registry name, the name of its folder in the instance, and
 /// the target of its log lines.
@@ -71,7 +92,7 @@ pub enum Error {
         /// What is wrong with it.
         source: serde_json::Error,
     },
-    /// A look at a file or a read of one ran past its time limit
+    /// A folder's listing, a look at a file or a read of one ran past its limit
     /// (`attr_claude_code_call_secs`).
     #[error("{what} took longer than {limit_ms} ms")]
     TimedOut {
@@ -95,8 +116,25 @@ pub enum Error {
         /// The file's size when it was seen.
         file_bytes: u64,
     },
+    /// A side file larger than `attr_claude_code_file_bytes_max`: never cut
+    /// and never sent.
+    #[error("the file has {} bytes, more than {max_bytes}", version.bytes)]
+    FileTooLarge {
+        /// Its size and time when it was seen.
+        version: Version,
+        /// `attr_claude_code_file_bytes_max` when it was seen.
+        max_bytes: u64,
+    },
+    /// A folder deeper in its project than `attr_claude_code_folder_depth_max`.
+    #[error("{}: deeper than {max} folders in its project", path.display())]
+    FolderTooDeep {
+        /// The folder.
+        path: PathBuf,
+        /// `attr_claude_code_folder_depth_max` when it was found.
+        max: u64,
+    },
     /// A position in a shape the adapter never writes.
-    #[error("the position {} holds no file with a whole offset and lines", id.to_sql())]
+    #[error("the position {} does not name its files as the adapter writes them", id.to_sql())]
     BadPosition {
         /// The position's row.
         id: Box<RecordId>,
@@ -118,7 +156,8 @@ impl Error {
             Self::Kernel(KernelError::Log(_)) => "log",
             Self::Kernel(_) => "database",
             Self::TimedOut { .. } => "timed out",
-            Self::Io { .. } | Self::NotJson { .. } => "file",
+            Self::Io { .. } | Self::NotJson { .. } | Self::FileTooLarge { .. } => "file",
+            Self::FolderTooDeep { .. } => "folder",
             Self::BadPosition { .. } => "position",
             Self::BadSwitch => "switch",
             Self::LineTooLong { .. } => "line",

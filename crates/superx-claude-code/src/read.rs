@@ -1,173 +1,17 @@
-//! Finding transcripts and cutting complete lines. No
-//! kernel and no clock: the file system only, opened for reading only.
+//! Complete lines out of a file, in pieces. No kernel and no clock: the file
+//! alone, opened for reading only.
 //!
-//! A transcript is found by `attr_claude_code_transcript`, a path under the
-//! Antigravity root with exactly one `*`, which stands for one folder name,
-//! the conversation id. Its lines are taken only when they end in a newline:
-//! bytes after the last newline wait for a later read and are never taken in
-//! part. A line longer than the bound is never cut and never taken. What is
-//! read is held once: a line is given as its place in the one buffer.
+//! Lines are taken only when they end in a newline: bytes after the last
+//! newline wait for a later read and are never taken in part. A line longer
+//! than the bound is never cut and never taken. What is read is held once: a
+//! line is given as its place in the one buffer.
 
-use std::ffi::OsStr;
-use std::io::{ErrorKind, SeekFrom};
-use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::io::SeekFrom;
+use std::path::Path;
 
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
-use crate::{len64, within, Error, Result};
-
-/// The folder name that stands for a conversation id in the pattern.
-pub const STAR: &str = "*";
-
-/// Where a conversation's transcript is, under the root.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pattern {
-    text: String,
-    before: PathBuf,
-    after: PathBuf,
-}
-
-impl Pattern {
-    /// The pattern `text`: a relative path of plain folder names with
-    /// exactly one `*`, which is a whole folder name with something after
-    /// it. `None` for any other text.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> {
-        let mut before = PathBuf::new();
-        let mut after = PathBuf::new();
-        let mut stars = 0;
-        for part in Path::new(text).components() {
-            let Component::Normal(name) = part else {
-                return None;
-            };
-            let name = name.to_str()?;
-            if name == STAR {
-                stars += 1;
-            } else if name.contains(STAR) {
-                return None;
-            } else if stars == 0 {
-                before.push(name);
-            } else {
-                after.push(name);
-            }
-        }
-        (stars == 1 && !after.as_os_str().is_empty()).then(|| Self {
-            text: text.to_string(),
-            before,
-            after,
-        })
-    }
-
-    /// The pattern `<before>/*/<after>`, `*/<after>` when `before` is empty.
-    #[must_use]
-    pub fn around(before: &str, after: &str) -> Self {
-        let text = if before.is_empty() {
-            format!("{STAR}/{after}")
-        } else {
-            format!("{before}/{STAR}/{after}")
-        };
-        Self {
-            text,
-            before: PathBuf::from(before),
-            after: PathBuf::from(after),
-        }
-    }
-
-    /// The pattern as it was given.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.text
-    }
-
-    /// The transcript under `root` of the conversation whose folder is
-    /// named `folder`.
-    #[must_use]
-    pub fn path(&self, root: &Path, folder: &OsStr) -> PathBuf {
-        root.join(&self.before).join(folder).join(&self.after)
-    }
-}
-
-/// Where one conversation's transcript would be.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Place {
-    /// The folder name where the pattern's `*` stands.
-    pub conversation: String,
-    /// The transcript's path.
-    pub path: PathBuf,
-}
-
-/// Every name that stands where the pattern's `*` does under `root`, with
-/// the path its transcript would have, in the order of the conversation
-/// ids. Whether a transcript is there is what [`size`] says. A root, or a
-/// folder before the `*`, that does not exist holds none.
-///
-/// # Errors
-///
-/// The folder before the `*` exists and cannot be listed.
-pub async fn places(root: &Path, pattern: &Pattern) -> std::io::Result<Vec<Place>> {
-    let mut entries = match tokio::fs::read_dir(root.join(&pattern.before)).await {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e),
-    };
-    let mut out = Vec::new();
-    // bounded-by: the entries of one folder, each read once.
-    while let Some(entry) = entries.next_entry().await? {
-        let folder = entry.file_name();
-        out.push(Place {
-            path: pattern.path(root, &folder),
-            conversation: folder.to_string_lossy().into_owned(),
-        });
-    }
-    out.sort_by(|a, b| a.conversation.cmp(&b.conversation));
-    Ok(out)
-}
-
-/// The size of the transcript at `path`: none when nothing is there or it
-/// is not a file.
-///
-/// # Errors
-///
-/// It cannot be looked at for any other reason: a transcript that failed,
-/// never one left out in silence.
-pub async fn size(path: &Path) -> std::io::Result<Option<u64>> {
-    match tokio::fs::metadata(path).await {
-        Ok(m) => Ok(m.is_file().then_some(m.len())),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
-/// [`places`], inside `limit`.
-///
-/// # Errors
-///
-/// The folder they are in cannot be listed, or not inside `limit`.
-pub async fn places_within(root: &Path, pattern: &Pattern, limit: Duration) -> Result<Vec<Place>> {
-    let listing = async {
-        places(root, pattern).await.map_err(|source| Error::Io {
-            path: root.to_path_buf(),
-            source,
-        })
-    };
-    within(limit, "listing the transcripts", listing).await
-}
-
-/// [`size`], inside `limit`.
-///
-/// # Errors
-///
-/// It cannot be looked at, or not inside `limit`.
-pub async fn size_within(path: &Path, limit: Duration) -> Result<Option<u64>> {
-    let looking = async {
-        size(path).await.map_err(|source| Error::Io {
-            path: path.to_path_buf(),
-            source,
-        })
-    };
-    within(limit, "looking at a transcript", looking).await
-}
+use crate::len64;
 
 /// One complete line: where it lies in the buffer read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,7 +170,7 @@ pub async fn read(path: &Path, from: u64, limits: Limits) -> std::io::Result<Rea
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::path::PathBuf;
 
     use super::*;
 
@@ -362,119 +206,12 @@ mod tests {
         }
     }
 
-    /// A folder made unreadable, made readable again when dropped.
-    struct Shut(PathBuf);
-
-    impl Shut {
-        fn new(dir: &Path) -> Self {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).expect("shut");
-            Self(dir.to_path_buf())
-        }
-    }
-
-    impl Drop for Shut {
-        fn drop(&mut self) {
-            let reopened =
-                std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
-            assert!(
-                reopened.is_ok() || std::thread::panicking(),
-                "{} not reopened: {reopened:?}",
-                self.0.display()
-            );
-        }
-    }
-
-    fn fallback() -> Pattern {
-        Pattern::parse("brain/*/.system_generated/logs/transcript_full.jsonl")
-            .expect("the fallback is a pattern")
-    }
-
     fn put(path: &Path, bytes: &[u8]) {
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
         std::fs::write(path, bytes).expect("write");
     }
 
     const UNBOUNDED: u64 = u64::MAX;
-
-    #[test]
-    fn a_pattern_has_exactly_one_star_which_is_a_whole_folder_with_something_after_it() {
-        for refused in [
-            "",
-            "brain/x.jsonl",
-            "brain/*/*/t.jsonl",
-            "brain/a*/t.jsonl",
-            "brain/*",
-            "/abs/*/t.jsonl",
-            "./../*/t.jsonl",
-            "brain/../*/t",
-        ] {
-            assert!(Pattern::parse(refused).is_none(), "{refused:?}");
-        }
-        let p = Pattern::parse("*/t.jsonl").expect("a star first");
-        assert_eq!(
-            p.path(Path::new("/r"), OsStr::new("c1")),
-            PathBuf::from("/r/c1/t.jsonl")
-        );
-        assert_eq!(
-            fallback().path(Path::new("/r"), OsStr::new("c1")),
-            PathBuf::from("/r/brain/c1/.system_generated/logs/transcript_full.jsonl")
-        );
-    }
-
-    /// Every transcript under `root` as a pass finds them: its conversation,
-    /// and its size or why it could not be looked at.
-    async fn found(root: &Path, p: &Pattern) -> Vec<(String, std::result::Result<u64, ErrorKind>)> {
-        let mut out = Vec::new();
-        for place in places(root, p).await.expect("listed") {
-            match size(&place.path).await {
-                Ok(Some(bytes)) => out.push((place.conversation, Ok(bytes))),
-                Ok(None) => {}
-                Err(e) => out.push((place.conversation, Err(e.kind()))),
-            }
-        }
-        out
-    }
-
-    #[tokio::test]
-    async fn transcripts_are_found_by_the_pattern_in_the_order_of_their_conversation_ids() {
-        let root = Scratch::new();
-        let p = fallback();
-        put(&p.path(&root.0, OsStr::new("b-conv")), b"{}\n");
-        put(&p.path(&root.0, OsStr::new("a-conv")), b"{}\n\n");
-        std::fs::create_dir_all(root.0.join("brain/no-transcript/.system_generated/logs"))
-            .expect("a folder without the file");
-        std::fs::create_dir_all(p.path(&root.0, OsStr::new("a-folder-in-its-place")))
-            .expect("a folder where the file is");
-        put(&root.0.join("brain/loose-file"), b"x");
-        assert_eq!(
-            found(&root.0, &p).await,
-            [("a-conv".to_string(), Ok(4)), ("b-conv".to_string(), Ok(3))]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_transcript_that_cannot_be_looked_at_is_found_as_failed_not_left_out() {
-        let root = Scratch::new();
-        let p = fallback();
-        put(&p.path(&root.0, OsStr::new("shut")), b"{}\n");
-        put(&p.path(&root.0, OsStr::new("open")), b"{}\n");
-        let _shut = Shut::new(&root.0.join("brain/shut/.system_generated"));
-        assert_eq!(
-            found(&root.0, &p).await,
-            [
-                ("open".to_string(), Ok(3)),
-                ("shut".to_string(), Err(ErrorKind::PermissionDenied))
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_missing_root_and_an_empty_folder_find_none() {
-        let root = Scratch::new();
-        assert!(found(&root.0.join("absent"), &fallback()).await.is_empty());
-        std::fs::create_dir_all(root.0.join("brain")).expect("empty brain");
-        assert!(found(&root.0, &fallback()).await.is_empty());
-    }
 
     /// Lines as owned values, to compare reads with each other.
     fn owned(read: &Read) -> Vec<(u64, Vec<u8>)> {

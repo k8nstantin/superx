@@ -4,53 +4,34 @@
 //! fallbacks are written here and nowhere else.
 //!
 //! A value of the wrong shape is refused by name, and never reaches the
-//! code. For the seven that say how often, how much and how long, the
-//! fallback runs in its place. For the three that say what is captured, or
-//! as what (the root, the transcript's pattern, the roles), nothing does: a
-//! row is never unwritten, so capture stops until the value is set right.
+//! code. For the ten that are numbers the fallback runs in its place. For the
+//! one that says what is captured, the root, nothing does: a row is never
+//! unwritten, so capture stops until the value is set right.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use superx_jeffe::value::{Number, RecordId, Value};
 use superx_jeffe::Kernel;
 
-use crate::line::Roles;
-use crate::transcript::Pattern;
 use crate::{Error, Result};
 
-/// Where Antigravity keeps its files. A leading `~` is the home folder of
-/// the user the adapter runs as.
-pub const ROOT_PARAM: &str = "attr_claude_code_root";
-const FALLBACK_ROOT: &str = "~/.gemini/antigravity-cli"; // skill-allow: §9-default — agent-format default; the operator overrides via attr_claude_code_root
-
-/// The transcript of a conversation, under the root; its `*` is the
-/// conversation id.
-pub const TRANSCRIPT_PARAM: &str = "attr_claude_code_transcript";
-/// What comes before and after the `*`: `brain/*/.system_generated/logs/transcript_full.jsonl`.
-const FALLBACK_TRANSCRIPT: (&str, &str) = ("brain", ".system_generated/logs/transcript_full.jsonl"); // skill-allow: §9-default — agent-format default; the operator overrides via attr_claude_code_transcript
-
-/// The role each line type is captured under; `*` is every other type.
-pub const ROLES_PARAM: &str = "attr_claude_code_roles";
-const FALLBACK_ROLES: [(&str, &str); 3] = [
-    ("USER_INPUT", "user"),
-    ("PLANNER_RESPONSE", "assistant"),
-    ("GENERIC", "tool"),
-];
-/// The fallback's role for every other type, its `*`.
-const FALLBACK_OTHER_ROLE: &str = "system";
+/// Where Claude Code keeps its projects: one folder, or a list of them. A
+/// leading `~` is the home folder of the user the adapter runs as.
+pub const ROOT_PARAM: &str = "attr_claude_code_projects_root";
+const FALLBACK_ROOT: &str = "~/.claude/projects"; // skill-allow: §9-default — agent-format default; the operator overrides via attr_claude_code_projects_root
 
 /// Seconds between passes; 0 pauses it.
 pub const POLL_SECS_PARAM: &str = "attr_claude_code_poll_secs";
-const FALLBACK_POLL_SECS: u64 = 5; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_poll_secs
+const FALLBACK_POLL_SECS: u64 = 2; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_poll_secs
 
 /// The most read from one transcript in one read, in bytes.
 pub const PASS_BYTES_PARAM: &str = "attr_claude_code_pass_bytes";
 const FALLBACK_PASS_BYTES: u64 = 8_388_608; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_pass_bytes
 
-/// The time limit of one look at a file or one read of it, and the wait of a
-/// paused pass, in seconds. The kernel limits its own calls.
+/// The time limit of one folder's listing, one look at a file or one read of
+/// it, and the wait of a paused pass, in seconds. The kernel limits its own calls.
 pub const CALL_SECS_PARAM: &str = "attr_claude_code_call_secs";
 const FALLBACK_CALL_SECS: u64 = 120; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_call_secs
 
@@ -70,6 +51,18 @@ const FALLBACK_LINE_BYTES: u64 = 16_777_216; // skill-allow: §9-const — boots
 /// The longest line that may be allowed: 20 MiB.
 const MOST_LINE_BYTES: u64 = 20 << 20; // skill-allow: §9-const — the bound three copies of a line need to stay under the client's 64 MiB, not a policy tunable
 
+/// The largest side file that is read and sent to the database, in bytes.
+pub const FILE_BYTES_PARAM: &str = "attr_claude_code_file_bytes_max";
+const FALLBACK_FILE_BYTES: u64 = 33_554_432; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_file_bytes_max
+
+/// The largest side file that may be allowed, 60 MiB: the one copy its row
+/// holds may be as large as the three copies of the longest line.
+const MOST_FILE_BYTES: u64 = MOST_LINE_BYTES * 3;
+
+/// The deepest folder looked into, counted from its project's.
+pub const FOLDER_DEPTH_PARAM: &str = "attr_claude_code_folder_depth_max";
+const FALLBACK_FOLDER_DEPTH: u64 = 16; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_folder_depth_max
+
 /// The pause between two passes while a transcript has bytes unread, in ms.
 pub const CATCHUP_PAUSE_PARAM: &str = "attr_claude_code_catchup_pause_ms";
 const FALLBACK_CATCHUP_PAUSE_MS: u64 = 100; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_catchup_pause_ms
@@ -78,58 +71,58 @@ const FALLBACK_CATCHUP_PAUSE_MS: u64 = 100; // skill-allow: §9-const — bootst
 pub const RETRY_MAX_PARAM: &str = "attr_claude_code_retry_max_secs";
 const FALLBACK_RETRY_MAX_SECS: u64 = 300; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_retry_max_secs
 
+/// The least time between two writes of what `status` shows, in seconds.
+pub const STATUS_SECS_PARAM: &str = "attr_claude_code_status_secs";
+const FALLBACK_STATUS_SECS: u64 = 10; // skill-allow: §9-const — bootstrap fallback, overridable by attr_claude_code_status_secs
+
 /// The operator's on/off switch, which every module has.
 pub const SWITCH: &str = "attr_module_status";
 
 /// Every parameter's name, in the order status lists them.
-pub const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 11] = [
     ROOT_PARAM,
-    TRANSCRIPT_PARAM,
-    ROLES_PARAM,
+    PARSED_DEPTH_PARAM,
     POLL_SECS_PARAM,
     PASS_BYTES_PARAM,
     CALL_SECS_PARAM,
-    PARSED_DEPTH_PARAM,
     LINE_BYTES_PARAM,
+    FILE_BYTES_PARAM,
+    FOLDER_DEPTH_PARAM,
     CATCHUP_PAUSE_PARAM,
     RETRY_MAX_PARAM,
+    STATUS_SECS_PARAM,
 ];
-
-/// What is captured, and as what.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Source {
-    /// The root, its `~` resolved.
-    pub root: PathBuf,
-    /// Where a conversation's transcript is, under the root.
-    pub transcript: Pattern,
-    /// The role each line type is captured under.
-    pub roles: Roles,
-}
 
 /// The parameters in force.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params {
-    /// What is captured, and as what: none while one of its three
-    /// parameters is refused, and then nothing is captured.
-    pub source: Option<Source>,
+    /// The folders the projects are in, `~` resolved, none twice: none while
+    /// the parameter is refused, and then nothing is captured.
+    pub roots: Option<Vec<PathBuf>>,
+    /// The deepest a line may nest and keep its parsed copy.
+    pub parsed_depth_max: u64,
     /// Seconds between passes; 0 pauses it.
     pub poll_secs: u64,
     /// The most read from one transcript in one read.
     pub pass_bytes: u64,
-    /// The time limit of one look at a file or one read, in seconds.
+    /// The time limit of one listing, one look or one read, in seconds.
     pub call_secs: u64,
-    /// The deepest a line may nest and keep its parsed copy.
-    pub parsed_depth_max: u64,
     /// The longest line that is read and sent.
     pub line_bytes_max: u64,
+    /// The largest side file that is read and sent.
+    pub file_bytes_max: u64,
+    /// The deepest folder looked into, counted from its project's.
+    pub folder_depth_max: u64,
     /// The pause between two passes while catching up, in ms.
     pub catchup_pause_ms: u64,
     /// The longest wait between two tries of what keeps failing.
     pub retry_max_secs: u64,
+    /// The least time between two writes of what status shows.
+    pub status_secs: u64,
 }
 
 impl Params {
-    /// The time limit of one look at a file or one read.
+    /// The time limit of one listing, one look or one read.
     #[must_use]
     pub fn call_limit(&self) -> Duration {
         Duration::from_secs(self.call_secs)
@@ -213,14 +206,17 @@ pub fn from_values(values: &HashMap<String, Value>, home: Option<&Path>) -> Reso
         settings: Vec::new(),
     };
     let params = Params {
-        source: r.source(home),
+        roots: r.roots(home),
+        parsed_depth_max: r.count(&PARSED_DEPTH),
         poll_secs: r.count(&POLL_SECS),
         pass_bytes: r.count(&PASS_BYTES),
         call_secs: r.count(&CALL_SECS),
-        parsed_depth_max: r.count(&PARSED_DEPTH),
         line_bytes_max: r.count(&LINE_BYTES),
+        file_bytes_max: r.count(&FILE_BYTES),
+        folder_depth_max: r.count(&FOLDER_DEPTH),
         catchup_pause_ms: r.count(&CATCHUP_PAUSE_MS),
         retry_max_secs: r.count(&RETRY_MAX_SECS),
+        status_secs: r.count(&STATUS_SECS),
     };
     Resolved {
         params,
@@ -242,16 +238,26 @@ fn text(v: &Value) -> Option<&str> {
     }
 }
 
-fn non_empty(v: &Value) -> Option<String> {
-    text(v).filter(|s| !s.is_empty()).map(str::to_string)
+/// `v` as the folders it names, as they are written: a text that is not empty,
+/// or a list of them that is not.
+fn folders(v: &Value) -> Option<Vec<String>> {
+    let one = |v: &Value| text(v).filter(|s| !s.is_empty()).map(str::to_string);
+    if let Value::Array(list) = v {
+        let all: Option<Vec<String>> = list.iter().map(one).collect();
+        return all.filter(|all| !all.is_empty());
+    }
+    one(v).map(|one| vec![one])
 }
 
-fn roles(v: &Value) -> Option<Roles> {
-    let Value::Object(o) = v else { return None };
-    o.iter()
-        .map(|(t, r)| text(r).map(|s| (t.clone(), s.to_string())))
-        .collect::<Option<BTreeMap<_, _>>>()
-        .and_then(Roles::new)
+/// The folders `named`, each once, `~` standing for `home`.
+fn resolved<'a>(named: impl Iterator<Item = &'a str>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for folder in named.map(|named| expand(named, home)) {
+        if !out.contains(&folder) {
+            out.push(folder);
+        }
+    }
+    out
 }
 
 /// `v` as the whole number, 0 or more, that it is. A number with a fraction
@@ -263,24 +269,15 @@ pub(crate) fn whole(v: &Value) -> Option<u64> {
     u64::try_from(*i).ok()
 }
 
-fn roles_as_set(roles: &Roles) -> serde_json::Value {
-    roles
-        .entries()
-        .into_iter()
-        .map(|(t, r)| (t, serde_json::Value::from(r)))
-        .collect()
-}
-
-/// Where transcripts are looked for, from the values shown for the root and
-/// the pattern: none when either is refused and none is in force.
+/// Where the projects are, from the value shown for the root: none when it is
+/// refused and none is in force.
 #[must_use]
-pub fn looked_for(
-    root: &serde_json::Value,
-    transcript: &serde_json::Value,
-    home: Option<&Path>,
-) -> Option<(PathBuf, Pattern)> {
-    let transcript = Pattern::parse(transcript.as_str()?)?;
-    Some((expand(root.as_str()?, home), transcript))
+pub fn looked_for(shown: &serde_json::Value, home: Option<&Path>) -> Option<Vec<PathBuf>> {
+    let list = shown
+        .as_array()
+        .map_or(std::slice::from_ref(shown), Vec::as_slice);
+    let named: Option<Vec<&str>> = list.iter().map(serde_json::Value::as_str).collect();
+    Some(resolved(named?.into_iter(), home))
 }
 
 /// `path` with a leading `~` standing for `home`; as given when there is no
@@ -344,6 +341,8 @@ const POLL_SECS: Count = Count::from(0, POLL_SECS_PARAM, FALLBACK_POLL_SECS);
 const PASS_BYTES: Count = Count::from(1, PASS_BYTES_PARAM, FALLBACK_PASS_BYTES);
 const CALL_SECS: Count = Count::from(1, CALL_SECS_PARAM, FALLBACK_CALL_SECS);
 const CATCHUP_PAUSE_MS: Count = Count::from(0, CATCHUP_PAUSE_PARAM, FALLBACK_CATCHUP_PAUSE_MS);
+const FOLDER_DEPTH: Count = Count::from(1, FOLDER_DEPTH_PARAM, FALLBACK_FOLDER_DEPTH);
+const STATUS_SECS: Count = Count::from(1, STATUS_SECS_PARAM, FALLBACK_STATUS_SECS);
 const RETRY_MAX_SECS: Count = Count::from(1, RETRY_MAX_PARAM, FALLBACK_RETRY_MAX_SECS);
 /// The most is what the kernel copies.
 const PARSED_DEPTH: Count = Count {
@@ -355,6 +354,11 @@ const LINE_BYTES: Count = Count {
     wanted: "a whole number, 1 to 20971520",
     most: MOST_LINE_BYTES,
     ..Count::from(1, LINE_BYTES_PARAM, FALLBACK_LINE_BYTES)
+};
+const FILE_BYTES: Count = Count {
+    wanted: "a whole number, 1 to 62914560",
+    most: MOST_FILE_BYTES,
+    ..Count::from(1, FILE_BYTES_PARAM, FALLBACK_FILE_BYTES)
 };
 
 /// Reads typed values out of the set parameters, noting how each stands.
@@ -394,43 +398,21 @@ impl Resolver<'_> {
         value
     }
 
-    /// The three that decide what is captured, or as what: none when one of
-    /// them is refused.
-    fn source(&mut self, home: Option<&Path>) -> Option<Source> {
-        let stops = |name, wanted| Shape {
-            name,
-            wanted,
+    /// Where the projects are: none when the value is refused.
+    fn roots(&mut self, home: Option<&Path>) -> Option<Vec<PathBuf>> {
+        let shape = Shape {
+            name: ROOT_PARAM,
+            wanted: "a text that is not empty, or a list of them that is not empty",
             refusal: Refusal::CaptureStops,
         };
-        let root = self.read(
-            &stops(ROOT_PARAM, "a non-empty string"),
-            FALLBACK_ROOT.to_string(),
-            non_empty,
-            |s| serde_json::Value::from(s.as_str()),
-        );
-        let transcript = self.read(
-            &stops(
-                TRANSCRIPT_PARAM,
-                "a relative path with exactly one *, which is a whole folder name",
-            ),
-            Pattern::around(FALLBACK_TRANSCRIPT.0, FALLBACK_TRANSCRIPT.1),
-            |v| text(v).and_then(Pattern::parse),
-            |p| serde_json::Value::from(p.as_str()),
-        );
-        let roles = self.read(
-            &stops(
-                ROLES_PARAM,
-                "an object of non-empty strings that holds the key *",
-            ),
-            Roles::fixed(&FALLBACK_ROLES, FALLBACK_OTHER_ROLE),
-            roles,
-            roles_as_set,
-        );
-        Some(Source {
-            root: expand(&root?, home),
-            transcript: transcript?,
-            roles: roles?,
-        })
+        let fallback = vec![FALLBACK_ROOT.to_string()];
+        // One folder is shown as it would be set alone, more as their list.
+        let show = |named: &Vec<String>| match named.as_slice() {
+            [one] => serde_json::Value::from(one.as_str()),
+            more => serde_json::Value::from(more),
+        };
+        let named = self.read(&shape, fallback, folders, show)?;
+        Some(resolved(named.iter().map(String::as_str), home))
     }
 
     /// The whole number `count` says.
@@ -467,40 +449,20 @@ mod tests {
     #[test]
     fn the_fallbacks_are_the_ones_the_spec_names() {
         let r = fallback(Some(Path::new("/h")));
-        let p = &r.params;
-        let source = p.source.as_ref().expect("the fallbacks capture");
-        assert_eq!(source.root, PathBuf::from("/h/.gemini/antigravity-cli"));
-        assert_eq!(
-            source.transcript.as_str(),
-            "brain/*/.system_generated/logs/transcript_full.jsonl"
-        );
-        assert_eq!(
-            Some(&source.transcript),
-            Pattern::parse("brain/*/.system_generated/logs/transcript_full.jsonl").as_ref()
-        );
-        let roles: Vec<(&str, &str)> = source.roles.entries().into_iter().collect();
-        assert_eq!(
-            roles,
-            [
-                ("*", "system"),
-                ("GENERIC", "tool"),
-                ("PLANNER_RESPONSE", "assistant"),
-                ("USER_INPUT", "user")
-            ]
-        );
-        assert_eq!(
-            (p.poll_secs, p.pass_bytes, p.call_secs),
-            (5, 8_388_608, 120)
-        );
-        assert_eq!(
-            (
-                p.parsed_depth_max,
-                p.line_bytes_max,
-                p.catchup_pause_ms,
-                p.retry_max_secs
-            ),
-            (15, 16_777_216, 100, 300)
-        );
+        let wanted = Params {
+            roots: Some(vec![PathBuf::from("/h/.claude/projects")]),
+            parsed_depth_max: 15,
+            poll_secs: 2,
+            pass_bytes: 8_388_608,
+            call_secs: 120,
+            line_bytes_max: 16_777_216,
+            file_bytes_max: 33_554_432,
+            folder_depth_max: 16,
+            catchup_pause_ms: 100,
+            retry_max_secs: 300,
+            status_secs: 10,
+        };
+        assert_eq!(r.params, wanted);
         assert_eq!(r.settings.iter().map(|s| s.name).collect::<Vec<_>>(), NAMES);
         assert!(r
             .settings
@@ -508,34 +470,33 @@ mod tests {
             .all(|s| !s.set && !s.refused && s.given.is_none()));
         assert_eq!(
             r.settings[0].value,
-            serde_json::json!("~/.gemini/antigravity-cli"), // skill-allow: §9-default — a test's own text of a path under a made-up home
+            serde_json::json!("~/.claude/projects"), // skill-allow: §9-default — a test's own text of a path under a made-up home
             "the root as it would be set"
         );
     }
 
-    fn wrong() -> HashMap<String, Value> {
-        named([
-            (ROOT_PARAM, string("")),
-            (TRANSCRIPT_PARAM, string("brain/*/*/t.jsonl")),
-            (ROLES_PARAM, string("USER_INPUT=user")),
-            (POLL_SECS_PARAM, number(-1)),
-            (PASS_BYTES_PARAM, number(0)),
-            (CALL_SECS_PARAM, string("120")),
-            (PARSED_DEPTH_PARAM, number(0)),
-            (LINE_BYTES_PARAM, number(0)),
-            (CATCHUP_PAUSE_PARAM, Value::Number(Number::Float(5.7))),
-            (RETRY_MAX_PARAM, number(0)),
-        ])
+    fn list(entries: impl IntoIterator<Item = Value>) -> Value {
+        Value::Array(entries.into_iter().collect::<Vec<_>>().into())
     }
 
     #[test]
     fn each_number_of_the_wrong_shape_is_refused_by_name_and_its_fallback_runs() {
-        let mut set = wrong();
-        set.retain(|name, _| ![ROOT_PARAM, TRANSCRIPT_PARAM, ROLES_PARAM].contains(&name.as_str()));
+        let set = named([
+            (PARSED_DEPTH_PARAM, number(0)),
+            (POLL_SECS_PARAM, number(-1)),
+            (PASS_BYTES_PARAM, number(0)),
+            (CALL_SECS_PARAM, string("120")),
+            (LINE_BYTES_PARAM, number(0)),
+            (FILE_BYTES_PARAM, list([number(5)])),
+            (FOLDER_DEPTH_PARAM, number(0)),
+            (CATCHUP_PAUSE_PARAM, Value::Number(Number::Float(5.7))),
+            (RETRY_MAX_PARAM, number(0)),
+            (STATUS_SECS_PARAM, number(0)),
+        ]);
         let r = from_values(&set, Some(Path::new("/h")));
         assert_eq!(
             r.refused().map(|s| s.name).collect::<Vec<_>>(),
-            NAMES[3..],
+            NAMES[1..],
             "each one refused by name"
         );
         assert_eq!(
@@ -549,23 +510,29 @@ mod tests {
     }
 
     #[test]
-    fn each_of_the_three_that_decide_what_is_captured_stops_it_when_refused() {
-        for name in [ROOT_PARAM, TRANSCRIPT_PARAM, ROLES_PARAM] {
-            let mut set = wrong();
-            set.retain(|n, _| n == name);
-            let r = from_values(&set, Some(Path::new("/h")));
-            assert_eq!(r.params.source, None, "{name}: no fallback runs");
+    fn a_root_of_the_wrong_shape_stops_capture_one_wrong_entry_of_a_list_too() {
+        for wrong in [
+            string(""),
+            number(7),
+            Value::None,
+            list([]),
+            list([string("/a"), number(7)]),
+            list([string("/a"), string("")]),
+        ] {
+            let r = from_values(&named([(ROOT_PARAM, wrong)]), Some(Path::new("/h")));
+            assert_eq!(r.params.roots, None, "no fallback runs");
             let refused: Vec<_> = r.refused().map(|s| (s.name, s.stops, &s.value)).collect();
-            assert_eq!(refused, [(name, true, &serde_json::Value::Null)]);
+            assert_eq!(refused, [(ROOT_PARAM, true, &serde_json::Value::Null)]);
         }
-        let all = from_values(&wrong(), None);
-        assert_eq!(all.refused().map(|s| s.name).collect::<Vec<_>>(), NAMES);
-        assert_eq!(all.refused().filter(|s| s.stops).count(), 3);
     }
 
     #[test]
     fn a_number_at_its_most_is_taken_and_one_over_it_refused() {
-        for (name, most) in [(PARSED_DEPTH_PARAM, 15), (LINE_BYTES_PARAM, 20_971_520)] {
+        for (name, most) in [
+            (PARSED_DEPTH_PARAM, 15),
+            (LINE_BYTES_PARAM, 20_971_520),
+            (FILE_BYTES_PARAM, 62_914_560),
+        ] {
             let r = from_values(&named([(name, number(most))]), None);
             assert_eq!(r.refused().count(), 0, "{name}");
             let r = from_values(&named([(name, number(most + 1))]), None);
@@ -591,17 +558,24 @@ mod tests {
     }
 
     #[test]
-    fn where_transcripts_are_looked_for_is_read_back_from_what_is_shown() {
-        let r = fallback(Some(Path::new("/h")));
-        let source = r.params.source.expect("the fallbacks capture");
-        let shown = |i: usize| &r.settings[i].value;
-        assert_eq!(
-            looked_for(shown(0), shown(1), Some(Path::new("/h"))),
-            Some((source.root, source.transcript))
-        );
-        let none = serde_json::Value::Null;
-        assert_eq!(looked_for(shown(0), &none, None), None);
-        assert_eq!(looked_for(&none, shown(1), None), None);
+    fn one_folder_or_a_list_of_them_each_once_and_read_back_from_what_is_shown() {
+        let home = Some(Path::new("/h"));
+        let two = list([string("/a"), string("/h/b"), string("~/b")]); // skill-allow: §9-default — a test's own text of a path under a made-up home
+        for (set, roots) in [
+            (string("/a"), vec!["/a"]),
+            (list([string("/a")]), vec!["/a"]),
+            (two, vec!["/a", "/h/b"]),
+        ] {
+            let r = from_values(&named([(ROOT_PARAM, set)]), home);
+            let roots: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
+            assert_eq!(r.refused().count(), 0);
+            assert_eq!(
+                looked_for(&r.settings[0].value, home).as_ref(),
+                Some(&roots)
+            );
+            assert_eq!(r.params.roots, Some(roots));
+        }
+        assert_eq!(looked_for(&serde_json::Value::Null, home), None);
     }
 
     #[test]
@@ -616,30 +590,6 @@ mod tests {
     }
 
     #[test]
-    fn roles_without_the_star_are_refused_and_a_set_value_runs() {
-        let mut roles = superx_jeffe::value::Object::new();
-        roles.insert("GENERIC".to_string(), string("assistant"));
-        let no_star = named([(ROLES_PARAM, Value::Object(roles.clone()))]);
-        assert_eq!(from_values(&no_star, None).refused().count(), 1);
-        roles.insert("*".to_string(), string("other"));
-        let set = named([
-            (ROLES_PARAM, Value::Object(roles)),
-            (ROOT_PARAM, string("/abs/root")),
-            (TRANSCRIPT_PARAM, string("convs/*/t.jsonl")),
-        ]);
-        let r = from_values(&set, Some(Path::new("/h")));
-        assert_eq!(r.refused().count(), 0);
-        let source = r.params.source.expect("every value is right");
-        assert_eq!(source.roles.role(Some("GENERIC")), "assistant");
-        assert_eq!(source.roles.role(Some("USER_INPUT")), "other");
-        assert_eq!(source.root, PathBuf::from("/abs/root"));
-        assert_eq!(
-            source.transcript.path(Path::new("/r"), "c".as_ref()),
-            PathBuf::from("/r/convs/c/t.jsonl")
-        );
-    }
-
-    #[test]
     fn a_leading_tilde_is_the_home_folder_and_stays_as_given_without_one() {
         assert_eq!(expand("~", Some(Path::new("/h"))), PathBuf::from("/h"));
         assert_eq!(
@@ -650,6 +600,6 @@ mod tests {
             expand("~other/a", Some(Path::new("/h"))),
             PathBuf::from("~other/a")
         );
-        assert_eq!(expand("~/a", None), PathBuf::from("~/a")); // skill-allow: §9-default — a test's own text of a path under a made-up home
+        assert_eq!(expand("~", None), PathBuf::from("~"));
     }
 }

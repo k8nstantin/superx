@@ -7,6 +7,7 @@
 //! database or a file is doing.
 
 use std::future::Future;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -16,9 +17,11 @@ use tokio::runtime::Runtime;
 use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::watch;
 
-use crate::capture::{Capture, InFlight};
+use crate::capture::Capture;
+use crate::carry;
 use crate::daemon::{stop_wait, PidFile};
-use crate::instance::{state_path, Instance};
+use crate::going::InFlight;
+use crate::instance::{carry_path, state_path, Instance};
 use crate::names::Names;
 use crate::params::{self, Params};
 use crate::report::{self, Cut, Outcome, Report};
@@ -39,7 +42,8 @@ const SHUTDOWN_PART: u32 = 6; // skill-allow: §9-const — a bound of stopping,
 pub struct Bounds {
     /// The most a pass still running is given once a stop comes.
     pub pass: Duration,
-    /// The most the mark that it stopped is given.
+    /// The most the mark that it stopped is given, and beside it what status
+    /// shows, written a last time.
     pub mark: Duration,
 }
 
@@ -54,9 +58,9 @@ impl Bounds {
     }
 }
 
-/// The most the runtime's shutdown is given, the pid file's removal before
-/// it included: a file read that never answers
-/// holds a thread of it that a drop would wait for without end.
+/// The most the runtime's shutdown is given, the pid file's removal before it
+/// included: a file read that never answers holds a thread of it that a drop
+/// would wait for without end.
 #[must_use]
 pub fn shutdown_bound() -> Duration {
     stop_wait() / SHUTDOWN_PART
@@ -113,7 +117,11 @@ async fn run_until(instance: &Instance, mut stop: watch::Receiver<bool>) -> Resu
     let kernel = reached.inspect_err(|why| log_not_started(instance, why))?;
     let pid = PidFile::at(instance.pid_path());
     let clock = move || started.elapsed();
-    let Some(mut capture) = start_up(&kernel, &pid, &mut stop, &clock)
+    let files = StartFiles {
+        pid: &pid,
+        carry: &carry_path(&instance.home),
+    };
+    let Some(mut capture) = start_up(&kernel, files, &mut stop, &clock)
         .await
         .inspect_err(|why| log_not_started(instance, why))?
     else {
@@ -140,21 +148,31 @@ async fn run_until(instance: &Instance, mut stop: watch::Receiver<bool>) -> Resu
     Ok(())
 }
 
-/// Registered and starting, active, and its pid file written: none when a stop
-/// came first. However it ends without running, the registry is told when the
-/// adapter's entity is known.
+/// The files a start reads or writes.
+#[derive(Debug, Clone, Copy)]
+pub struct StartFiles<'a> {
+    /// The pid file.
+    pub pid: &'a PidFile,
+    /// The positions handed over, when there are any.
+    pub carry: &'a Path,
+}
+
+/// Registered and starting, the positions handed over taken, active, and its
+/// pid file written: none when a stop came first. However it ends without
+/// running, the registry is told when the adapter's entity is known.
 ///
 /// # Errors
 ///
-/// A call of the start failed, or the pid file could not be written.
+/// A call of the start failed, the positions handed over could not be taken, or
+/// the pid file could not be written.
 pub async fn start_up(
     kernel: &Kernel,
-    pid: &PidFile,
+    files: StartFiles<'_>,
     stop: &mut watch::Receiver<bool>,
-    clock: &dyn Fn() -> Duration,
+    clock: &(dyn Fn() -> Duration + Sync),
 ) -> Result<Option<Capture>> {
     let mut known = None;
-    let begun = unless_stopped(stop, begin(kernel, pid, &mut known, clock)).await;
+    let begun = unless_stopped(stop, begin(kernel, files, &mut known, clock)).await;
     let (ended, entity) = match (begun, known) {
         (Some(Ok(capture)), _) => return Ok(Some(capture)),
         (Some(Err(why)), entity) => (Some(why), entity),
@@ -178,18 +196,19 @@ pub async fn start_up(
 
 async fn begin(
     kernel: &Kernel,
-    pid: &PidFile,
+    files: StartFiles<'_>,
     known: &mut Option<RecordId>,
-    clock: &dyn Fn() -> Duration,
+    clock: &(dyn Fn() -> Duration + Sync),
 ) -> Result<Capture> {
-    let names = Names::begin(kernel, known).await?;
+    let mut names = Names::begin(kernel, known).await?;
+    let limit = params::fallback(None).params.call_limit();
+    carry::take(kernel, &mut names, files.carry, limit, clock).await?;
     let startup = clock();
     kernel
         .mark(&names.entity, ADAPTER_NAME, &Lifecycle::Active { startup })
         .await?;
     let capture = Capture::new(kernel.clone(), names);
-    let limit = capture.params().call_limit();
-    within(limit, "writing the pid file", pid.write()).await?;
+    within(limit, "writing the pid file", files.pid.write()).await?;
     Ok(capture)
 }
 
@@ -266,7 +285,8 @@ pub enum Ending {
     Abandoned,
 }
 
-/// The loop until `stop`, then the registry told it stopped: returns no later
+/// The loop until `stop`, then the registry told it stopped and what status
+/// shows written a last time, both at once: returns no later
 /// than the sum of `bounds` after the stop. `clock` gives each pass its time.
 pub async fn serve(
     capture: &mut Capture,
@@ -276,7 +296,9 @@ pub async fn serve(
     clock: &dyn Fn() -> Duration,
 ) -> Ending {
     let ending = turns(capture, keeper, stop, bounds.pass, clock).await;
-    mark_stopped(capture.kernel(), capture.entity(), bounds.mark).await;
+    let telling = mark_stopped(capture.kernel(), capture.entity(), bounds.mark);
+    let noting = keeper.note_last(capture, clock(), bounds.mark);
+    tokio::join!(telling, noting);
     ending
 }
 
@@ -403,16 +425,18 @@ fn log_not_started(instance: &Instance, why: &Error) {
 }
 
 fn log_abandoned(doing: Option<&InFlight>, bound: Duration) {
-    let (what, on) = match doing {
-        Some(InFlight::Settings) => ("reading the parameters and the switch", None),
-        Some(InFlight::FirstSights) => ("asking for new transcripts' positions", None),
-        Some(InFlight::Listing) => ("listing the transcripts", None),
-        Some(InFlight::Transcript(place)) => ("a transcript", Some(place)),
-        None => ("writing down what status shows", None),
+    let (what, owner, file) = match doing {
+        Some(InFlight::Settings) => ("reading the parameters and the switch", None, None),
+        Some(InFlight::Listing) => ("looking at the files", None, None),
+        Some(InFlight::FirstSights) => ("asking for new sessions' positions", None, None),
+        Some(InFlight::Kept(owner)) => ("sending a batch again", Some(owner), None),
+        Some(InFlight::Transcript(at)) => ("a transcript", Some(&at.owner), Some(at.key())),
+        Some(InFlight::SideFiles(owner)) => ("side files", Some(owner), None),
+        None => ("writing down what status shows", None, None),
     };
-    let conversation = on.map(|p| p.conversation.as_str());
-    let file = on.map(|p| p.path.display().to_string());
-    tracing::warn!(target: ADAPTER_NAME, what, conversation, file, elapsed_ms = bound.as_millis(), "a pass held by a call at the stop is abandoned");
+    let session = owner.and_then(|owner| owner.session());
+    let file = file.map(tracing::field::display);
+    tracing::warn!(target: ADAPTER_NAME, what, session, file, elapsed_ms = bound.as_millis(), "a pass held by a call at the stop is abandoned");
 }
 
 fn log_failed_whole(e: &Error, wait: Duration) {
@@ -443,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_after_every_way_a_pass_can_go_with_the_poll_at_zero_and_at_five() {
+    fn the_wait_after_every_way_a_pass_can_go_with_the_poll_at_zero_and_at_two() {
         let ways = [
             Ended::RanWithMore,
             Ended::Ran,
@@ -457,16 +481,16 @@ mod tests {
         ];
         // skill-allow: §9-duration — the catch-up pause's fallback, a test's expected wait
         let pause = Duration::from_millis(100);
-        let five: Vec<Duration> = ways.iter().map(|&w| wait_after(w, &with(5))).collect();
+        let two: Vec<Duration> = ways.iter().map(|&w| wait_after(w, &with(2))).collect();
         assert_eq!(
-            five,
+            two,
             [
                 pause,
-                secs(5),
-                secs(5),
+                secs(2),
+                secs(2),
                 secs(120),
-                secs(5),
-                secs(5),
+                secs(2),
+                secs(2),
                 secs(80)
             ]
         );

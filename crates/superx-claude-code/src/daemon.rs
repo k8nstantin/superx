@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use superx_jeffe::log::{self, Log};
 
-use crate::instance::{lock_path, pid_path, Instance};
+use crate::instance::{carry_path, lock_path, pid_path, state_path, Instance};
 use crate::{Error, Result, ADAPTER_NAME, EXE_NAME};
 
 /// How long `start` waits for the process to write its pid file, and `stop`
@@ -85,17 +85,58 @@ fn is_ours(pid: u32) -> bool {
             .is_some_and(names_this_executable)
 }
 
+/// What a start does on an instance this adapter never ran on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstStart {
+    /// It goes on only when positions were handed over.
+    HandedOver,
+    /// It goes on: what has no position is read from its first line.
+    Fresh,
+}
+
+/// The option that says [`FirstStart::Fresh`].
+const FRESH: &str = "--fresh";
+
+/// Whether the adapter may start on the instance at `home`: it ran there
+/// before, or positions were handed over, or `first` says to go on without.
+/// Else every line another capture wrote there would be written again.
+///
+/// # Errors
+///
+/// It may not, or its folder cannot be looked at.
+pub fn may_start(home: &Path, first: FirstStart) -> Result<()> {
+    if first == FirstStart::Fresh {
+        return Ok(());
+    }
+    let (carry, state) = (carry_path(home), state_path(home));
+    for path in [&carry, &state] {
+        let there = path.try_exists().map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })?;
+        if there {
+            return Ok(());
+        }
+    }
+    Err(Error::Command(format!(
+        "the first start on this instance: there is neither {} nor {}. Where another program captured Claude Code before, its positions are handed over first (examples/handover.rs), or every line is written again. `{EXE_NAME} start {FRESH}` goes on without: a position that is in the database holds, and what has none is read from its first line",
+        carry.display(),
+        state.display()
+    )))
+}
+
 /// Start the adapter in the background, unless it is already running. A
 /// command of its own, outside any runtime.
 ///
 /// # Errors
 ///
-/// What kept it from starting: a log it cannot open, a spawn that failed, or
+/// It may not start ([`may_start`]), or what kept it from starting: a log it cannot open, a spawn that failed, or
 /// a process that exited, or was ended, before it wrote its pid file.
-pub fn start(instance: &Instance, exe: &Path) -> Result<String> {
+pub fn start(instance: &Instance, exe: &Path, first: FirstStart) -> Result<String> {
     if let Some(pid) = live_pid(&instance.home) {
         return Ok(format!("{EXE_NAME} is already running (pid {pid})\n"));
     }
+    may_start(&instance.home, first)?;
     let logs = instance.log_dir();
     std::fs::create_dir_all(&logs).map_err(|source| Error::Io {
         path: logs.clone(),
@@ -117,6 +158,7 @@ pub fn start(instance: &Instance, exe: &Path) -> Result<String> {
         .arg("--home")
         .arg(&instance.home)
         .arg("run")
+        .args((first == FirstStart::Fresh).then_some(FRESH))
         .stdin(Stdio::null())
         .stdout(open()?)
         .stderr(open()?);
@@ -257,18 +299,21 @@ pub fn lock(home: &Path) -> Result<File> {
 }
 
 /// What `run` needs before its runtime: it refuses while its pid file names
-/// a live one or another holds the lock, then opens its log.
+/// a live one, another holds the lock, or it may not start ([`may_start`]);
+/// then opens its log.
 ///
 /// # Errors
 ///
-/// It is already running, or its lock or its log cannot be opened.
-pub fn prepare(instance: &Instance) -> Result<Prepared> {
+/// It is already running or may not start, or its lock or its log cannot be
+/// opened.
+pub fn prepare(instance: &Instance, first: FirstStart) -> Result<Prepared> {
     if let Some(pid) = live_pid(&instance.home) {
         return Err(Error::Command(format!(
             "already running (pid {pid}): `{EXE_NAME} stop` first"
         )));
     }
     let lock = lock(&instance.home)?;
+    may_start(&instance.home, first)?;
     let log = log::start(&instance.log_dir(), EXE_NAME, &instance.log_filter, None)?;
     Ok(Prepared { _lock: lock, log })
 }
@@ -378,6 +423,24 @@ mod tests {
         assert!(elsewhere.is_ok(), "another instance has its own");
         drop(held);
         assert!(lock(&home.0).is_ok(), "free once the first is gone");
+    }
+
+    #[test]
+    fn a_first_start_needs_positions_handed_over_or_the_word_to_go_on_without() {
+        let home = Home(std::env::temp_dir().join(format!(
+            "superx-claude-code-first-{}",
+            superx_jeffe::value::Uuid::new_v7()
+        )));
+        let may = |first| may_start(&home.0, first).is_ok();
+        assert!(!may(FirstStart::HandedOver));
+        assert!(may(FirstStart::Fresh));
+        for path in [carry_path(&home.0), state_path(&home.0)] {
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+            std::fs::write(&path, b"{}").expect("write");
+            assert!(may(FirstStart::HandedOver), "{}", path.display());
+            std::fs::remove_file(&path).expect("remove");
+        }
+        assert!(!may(FirstStart::HandedOver), "neither is there again");
     }
 
     #[test]

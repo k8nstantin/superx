@@ -59,6 +59,13 @@ pub fn state_path(home: &Path) -> PathBuf {
     module_dir(home).join("state.json")
 }
 
+/// The positions the capture before this adapter handed over, in the instance
+/// at `home`.
+#[must_use]
+pub fn carry_path(home: &Path) -> PathBuf {
+    module_dir(home).join("carry.json")
+}
+
 /// One instance, as this executable finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance {

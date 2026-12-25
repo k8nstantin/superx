@@ -28,6 +28,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+superx-kernel = { path = "../superx-kernel" } # examples/handover.rs alone: the positions of the capture before
 surrealdb.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 tracing-subscriber.workspace = true
