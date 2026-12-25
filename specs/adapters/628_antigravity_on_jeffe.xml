@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SuperX, build spec: the Antigravity adapter on the new kernel. File version 1 (2026-12-25). One file, whole.
+  SuperX, build spec: the Antigravity adapter on the new kernel. File version 2 (2026-12-25). One file, whole.
+  Version 2, by the operator's yes after the review of pull request 629: a transcript that waits at a line too long is read again
+  also when its file is shorter or was gone (step 6 f, proof 14, choice 6); a restarted database is proved (proof 20).
   Its GitHub issue is 628: https://github.com/k8nstantin/superx/issues/628 ; the issue names this file.
   How a claim was checked is said by "proof": read (the code at origin/main 8ee2bd16), earlier (measured before, by the file
   named), worked out (from the figures named). Nothing here was read from the live database.
 -->
-<task id="a03" name="the Antigravity adapter on superx-jeffe" issue="628" issue-url="https://github.com/k8nstantin/superx/issues/628" plan="616" from="specs/adapters/tasks/578.xml" version="1" date="2026-12-25"
+<task id="a03" name="the Antigravity adapter on superx-jeffe" issue="628" issue-url="https://github.com/k8nstantin/superx/issues/628" plan="616" from="specs/adapters/tasks/578.xml" version="2" date="2026-12-25"
       program="superx-antigravity"
       builds="crates/superx-antigravity/ Cargo.toml Cargo.lock BLUEPRINT.md">
 
@@ -130,7 +132,7 @@
       <do n="c">Its size is under the offset held: transcript_replaced, with offset 0; then it is read from its start.</do>
       <do n="d">One read of at most attr_antigravity_pass_bytes from the offset held, and more only to finish the one line it began. Bytes behind the last newline wait.</do>
       <do n="e">Each line goes into the batch. When the kernel says the batch is full, it is written with the position after its last line, and the line given back begins the next. After the last line the rest is written. A read of blank lines alone is written as a position without rows.</do>
-      <do n="f">A line longer than attr_antigravity_line_bytes_max: those before it are written; then the try has failed, is recorded once, and the transcript waits, unread, until the parameter has another value.</do>
+      <do n="f">A line longer than attr_antigravity_line_bytes_max: those before it are written; then the try has failed, is recorded once, and the transcript waits, unread, until the parameter has another value, or its file is shorter than when it was last looked at, or was gone: then it is another file and is tried. While it waits its size is looked at each pass, as every other's: no read, no call.</do>
     </step>
     <step n="7">A stop, seen between two lines: the batch being filled is let go, not written. It is read again by the next start. No call is begun after a stop but the mark.</step>
     <step n="8">What status shows is written when it changed (the element status). One line in the log when anything was written or failed.</step>
@@ -247,13 +249,13 @@
     <prove n="11" of="failures">Each call of the element calls and each look at a file, made to fail and made never to answer: what the element failures says happens next, the others go on, and nothing is taken for "there is nothing". A position of a wrong shape: no row and no position is written for its session; put right, it goes on from there.</prove>
     <prove n="12" of="stopping">With each call held in turn, and with a file read held, the loop is done inside the bounds; their sum is under what stop waits. A stop in the middle of a batch writes nothing of it, and the next start has each line once.</prove>
     <prove n="13" of="parameters">Each value of a wrong shape, the two new upper ends among them: refused, named once, its fallback in force or capture stopped. Changed while it runs, the next pass follows it.</prove>
-    <prove n="14" of="step 6, memory">A line one byte over the limit: recorded once, not read again, captured whole when the limit is raised. A line longer than a read, and a file many times a read, captured whole. A last line without its newline waits and is captured once. Blank lines move the position and make no row.</prove>
+    <prove n="14" of="step 6, memory">A line one byte over the limit: recorded once, not read again, captured whole when the limit is raised; the file replaced by a shorter one, or gone and back, is read without a parameter changed. A line longer than a read, and a file many times a read, captured whole. A last line without its newline waits and is captured once. Blank lines move the position and make no row.</prove>
     <prove n="15" of="rows, no-copy">Nested 15 and 16 deep, too many parts: with and without the copy, the text always. A null and a number above i64 are kept in the copy.</prove>
     <prove n="16" of="nothing-dropped">Over many files and passes, a fixture of every kind: lines in the files, less the blank, are the rows of lines, one for one.</prove>
     <prove n="17" of="status">It shows what the running adapter holds, writes nothing in the database, and answers with no database there. A state file that is missing, half a JSON object, or older than a new transcript. A write of it that fails does not stop capture.</prove>
     <prove n="18" of="one-lock, command">With the lock held under the old adapter's name, run exits 1 and says so; it is free after a kill. start ends a child that is not running in time.</prove>
     <prove n="19" of="log">An idle pass is silent at info. Every line that names a failure has the fields the element log gives it. No line holds a fixture's text or the password.</prove>
-    <prove n="20" of="the real server" file="tests/killed.rs">The built program against a scratch SurrealDB 3.1.4 on disk that the test starts itself on a free port, with a made-up root of three conversations and 6,000 lines of 5 KB: killed ten times while it catches up and started again, and the server frozen once for longer than a call may take. After it every line is there once, in order. Without SUPERX_ANTIGRAVITY_TEST_SURREAL, the path of the server's program, it says that it proved nothing and passes: gate G4 is where it counts.</prove>
+    <prove n="20" of="the real server" file="tests/killed.rs">The built program against a scratch SurrealDB 3.1.4 on disk that the test starts itself on a free port, with a made-up root of three conversations and 6,000 lines of 5 KB: killed ten times while it catches up and started again, and the server frozen once for longer than a call may take; and, in a run of its own, the server killed while the adapter catches up, away for longer than a call may take, and restarted once more while the adapter has nothing to do. After it every line is there once, in order. Without SUPERX_ANTIGRAVITY_TEST_SURREAL, the path of the server's program, it says that it proved nothing and passes: gate G4 is where it counts.</prove>
     <not-tested>The live database, but by the live test. held-twice, case 3. The pages of the interface over the rows: the rows' fields are proved by prove 1, and the operator sees them in the live test.</not-tested>
   </tests>
 
@@ -293,7 +295,7 @@
     <choice n="3" at="kernel-limits">The kernel's limits run on its own fallbacks, with no settings file. When one has to change, it is a parameter then.</choice>
     <choice n="4" at="parameters">attr_antigravity_call_secs limits the files alone now. Two parameters get an upper end; a value over it that was set before would be refused, shown by status, and run on its fallback.</choice>
     <choice n="5" at="calls">A failure of the database's own is no longer written as a capture_error row: it would be written into the database that fails. Nor is one of a transcript never yet looked at, since the kernel writes an event of an adapter only with a session's position. The log and status say both.</choice>
-    <choice n="6" at="step 6 f">A line over 16 MiB stops its own transcript there until the parameter is raised. As today.</choice>
+    <choice n="6" at="step 6 f">A line over 16 MiB stops its own transcript there until the parameter is raised, as today, or its file is replaced by a shorter one, which the old adapter does not see.</choice>
     <choice n="7" at="contract">The contract binds the Claude Code adapter too: its events belong to the session, and it has no event beside each message. What that changes on the dashboard is in its own spec.</choice>
     <choice n="8" at="pr">The copied files bring their excusing markers with them, 46 lines in the old crate today. code.xml allows three new ones in a pull request without the operator's yes; approving this file is the yes for those copied, and no other.</choice>
     <choice n="9" at="live-test">The new adapter is tried on the live instance before the merge, and the old one is put back after it until the merge.</choice>

@@ -196,6 +196,8 @@ pub struct TooLong {
     pub offset: u64,
     /// The bytes of it seen.
     pub seen_bytes: u64,
+    /// The file's size when the read began.
+    pub file_bytes: u64,
 }
 
 /// What one read of a transcript holds: one buffer, and how much of it is
@@ -311,6 +313,7 @@ pub async fn read(path: &Path, from: u64, limits: Limits) -> std::io::Result<Rea
         .map(|seen_bytes| TooLong {
             offset: from.saturating_add(len64(taken_bytes)),
             seen_bytes,
+            file_bytes: size,
         });
     Ok(Read {
         buf,
@@ -590,7 +593,8 @@ mod tests {
             whole.too_long,
             Some(TooLong {
                 offset: 3,
-                seen_bytes: 50
+                seen_bytes: 50,
+                file_bytes: 57
             })
         );
         let unended = read(&path, 3, lim(4, 10))

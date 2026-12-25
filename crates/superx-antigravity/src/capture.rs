@@ -47,7 +47,7 @@ pub struct Progress {
     /// How far it is captured; none while that is not known.
     pub captured: Option<Reach>,
     /// Why its last try failed, and when it is tried again: none when it waits
-    /// for the parameter that bounds a line.
+    /// at a line too long.
     pub failed: Option<(String, Option<Duration>)>,
 }
 
@@ -283,7 +283,7 @@ impl Capture {
             if given.is_stopped() {
                 break;
             }
-            if self.waits.holds(&place.path, given.now, &self.params) {
+            if self.waits.holds(&place.path, given.now) {
                 report.found += 1;
                 continue;
             }
@@ -292,7 +292,10 @@ impl Capture {
                 Ok(None) if held.is_some_and(Held::is_owed_a_batch) => {
                     seen.push(Seen { place, size: None });
                 }
-                Ok(None) => {} // no transcript there: none to capture
+                Ok(None) => self.waits.end(&place.path), // no transcript there: none to capture
+                Ok(Some(size)) if self.waits.holds_at_line(&place.path, size, &self.params) => {
+                    report.found += 1;
+                }
                 Ok(size) => {
                     report.found += 1;
                     seen.push(Seen { place, size });
@@ -447,7 +450,7 @@ fn log_unsighted(transcripts: usize, e: &Error, wait: Option<Duration>) {
 }
 
 fn log_too_long(place: &Place, e: &Error) {
-    tracing::warn!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), error = %e, parameter = params::LINE_BYTES_PARAM, "a transcript waits at a line longer than the parameter allows, until the parameter changes");
+    tracing::warn!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), error = %e, parameter = params::LINE_BYTES_PARAM, "a transcript waits at a line longer than the parameter allows, until the parameter changes or its file is shorter");
 }
 
 fn log_unrecorded(place: &Place, e: &Error) {

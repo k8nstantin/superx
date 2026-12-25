@@ -1,7 +1,8 @@
 //! The built program against a real SurrealDB on disk that the test starts
 //! itself, on a free port: killed ten times while it catches up, the database
-//! frozen once for longer than a call may take, and stopped at last. Every
-//! line is there once, in order. It needs the path of the server's program in
+//! frozen once for longer than a call may take, and stopped at last; and the
+//! server itself killed and started again under it. Every line is there once,
+//! in order. It needs the path of the server's program in
 //! `SUPERX_ANTIGRAVITY_TEST_SURREAL`; without it, it says it proved nothing.
 #![cfg(test)]
 
@@ -39,19 +40,18 @@ impl Running {
         assert!(sent.expect("kill runs").success(), "{name}");
     }
 
-    fn kill(mut self) {
-        self.0.kill().expect("killed");
-        self.0.wait().expect("gone");
+    /// Killed, unless it is gone already.
+    fn end(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let ended = self.0.kill().and_then(|()| self.0.wait().map(drop));
+            assert!(ended.is_ok() || std::thread::panicking(), "{ended:?}");
+        }
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        // One that is gone already cannot be killed: that is what is wanted.
-        if matches!(self.0.try_wait(), Ok(None)) {
-            let ended = self.0.kill().and_then(|()| self.0.wait().map(drop));
-            assert!(ended.is_ok() || std::thread::panicking(), "{ended:?}");
-        }
+        self.end();
     }
 }
 
@@ -82,6 +82,18 @@ async fn connected(endpoint: &str) -> Surreal<Any> {
         }
         a_moment().await;
     }
+}
+
+fn endpoint(port: u16) -> String {
+    format!("ws://127.0.0.1:{port}")
+}
+
+/// The database of the server on `port`.
+async fn opened(port: u16) -> Surreal<Any> {
+    let db = connected(&endpoint(port)).await;
+    let named = db.use_ns("superx").use_db("kernel").await;
+    named.expect("its database");
+    db
 }
 
 /// How many messages there are.
@@ -162,66 +174,131 @@ async fn texts(db: &Surreal<Any>, conversation: &str) -> Vec<String> {
     all
 }
 
-#[tokio::test]
-async fn killed_ten_times_and_its_database_frozen_every_line_is_there_once_in_order() {
-    let Ok(program) = std::env::var(SERVER) else {
+/// The program of the server to test with; none when it is not named, and that
+/// is said.
+fn program() -> Option<String> {
+    let named = std::env::var(SERVER).ok();
+    if named.is_none() {
         let said = writeln!(
             std::io::stderr(),
             "{SERVER} is not set: nothing was proved here"
         );
         said.expect("said");
-        return;
-    };
-    let (home, root) = (Root::new(), Root::new());
-    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let port = free.local_addr().expect("its number").port();
-    drop(free);
-    let endpoint = format!("ws://127.0.0.1:{port}");
-    let params = format!("{{\"endpoint\":\"{endpoint}\"}}");
-    put(&home.0.join("params/superx.json"), params.as_bytes());
-    let instance = Instance::read(&home.0).expect("the instance");
-    assert_eq!(instance.endpoint, endpoint, "never the live one");
+    }
+    named
+}
 
-    let server = serve(&program, &root.0, port);
-    let db = connected(&endpoint).await;
-    let named = db.use_ns("superx").use_db("kernel").await;
-    named.expect("its database");
-    let schema = SCHEMA.replace("$SUPERX_KERNEL_PASSWORD", PASSWORD);
-    let applied = db.query(schema).await.expect("asked");
-    applied.check().expect("the schema");
-    set_up(&endpoint, &root.0).await;
-    let written = CONVERSATIONS.map(|conversation| {
-        let lines: String = (0..LINES).map(|i| line(conversation, i)).collect();
-        root.write(conversation, lines.as_bytes());
-        lines
-    });
+/// A server with the schema, three transcripts to catch up with, and an
+/// instance whose adapter has its parameters.
+struct Stage {
+    program: String,
+    home: Root,
+    root: Root,
+    port: u16,
+    server: Running,
+    db: Surreal<Any>,
+    written: [String; 3],
+}
 
+impl Stage {
+    async fn set(program: String) -> Self {
+        let (home, root) = (Root::new(), Root::new());
+        let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = free.local_addr().expect("its number").port();
+        drop(free);
+        let endpoint = endpoint(port);
+        let params = format!("{{\"endpoint\":\"{endpoint}\"}}");
+        put(&home.0.join("params/superx.json"), params.as_bytes());
+        let instance = Instance::read(&home.0).expect("the instance");
+        assert_eq!(instance.endpoint, endpoint, "never the live one");
+
+        let server = serve(&program, &root.0, port);
+        let db = opened(port).await;
+        let schema = SCHEMA.replace("$SUPERX_KERNEL_PASSWORD", PASSWORD);
+        let applied = db.query(schema).await.expect("asked");
+        applied.check().expect("the schema");
+        set_up(&endpoint, &root.0).await;
+        let written = CONVERSATIONS.map(|conversation| {
+            let lines: String = (0..LINES).map(|i| line(conversation, i)).collect();
+            root.write(conversation, lines.as_bytes());
+            lines
+        });
+        Self {
+            program,
+            home,
+            root,
+            port,
+            server,
+            db,
+            written,
+        }
+    }
+
+    /// The server killed, away for `away`, and there again with its data.
+    async fn restart_the_server(&mut self, away: Duration) {
+        self.server.end();
+        tokio::time::sleep(away).await; // real-time: a real server is away
+        self.server = serve(&self.program, &self.root.0, self.port);
+        self.db = opened(self.port).await;
+    }
+
+    /// The adapter stopped as asked, and every line there once, in order.
+    async fn ends_whole(&self, mut adapter: Running) {
+        adapter.signal("-INT");
+        let ended = adapter.0.wait().expect("ended");
+        assert!(ended.success(), "stopped as asked: {ended}");
+        let all: usize = self.written.iter().map(|lines| lines_of(lines).len()).sum();
+        let there = usize::try_from(captured(&self.db).await).expect("a count");
+        assert_eq!(there, all);
+        for (conversation, lines) in CONVERSATIONS.iter().zip(&self.written) {
+            let texts = texts(&self.db, conversation).await;
+            let count = texts.len();
+            assert!(texts == lines_of(lines), "{conversation}: {count} lines");
+        }
+    }
+}
+
+#[tokio::test]
+async fn killed_ten_times_and_its_database_frozen_every_line_is_there_once_in_order() {
+    let Some(program) = program() else { return };
+    let stage = Stage::set(program).await;
+    let (home, db) = (&stage.home.0, &stage.db);
     let mut there = 0;
     for kill in 1..=10 {
-        let adapter = run(&home.0);
-        there = until_captured(&db, there + 200).await;
-        adapter.kill();
-        there = captured(&db).await.max(there);
+        let adapter = run(home);
+        there = until_captured(db, there + 200).await;
+        drop(adapter);
+        there = captured(db).await.max(there);
         assert!(there < 3 * LINES, "still catching up at kill {kill}");
     }
-
-    let mut adapter = run(&home.0);
-    until_captured(&db, there + 200).await;
-    server.signal("-STOP");
+    let adapter = run(home);
+    until_captured(db, there + 200).await;
+    stage.server.signal("-STOP");
     tokio::time::sleep(Duration::from_secs(12)).await; // real-time: longer than the 10 s a call may take  // skill-allow: §9-duration — a test's own wait
-    server.signal("-CONT");
-    until_captured(&db, 3 * LINES).await;
-    adapter.signal("-INT");
-    let ended = adapter.0.wait().expect("ended");
-    assert!(ended.success(), "stopped as asked: {ended}");
+    stage.server.signal("-CONT");
+    until_captured(db, 3 * LINES).await;
+    stage.ends_whole(adapter).await;
+}
 
-    assert_eq!(captured(&db).await, 3 * LINES);
-    for (conversation, lines) in CONVERSATIONS.iter().zip(&written) {
-        let texts = texts(&db, conversation).await;
-        assert!(
-            texts == lines_of(lines),
-            "{conversation}: {} lines",
-            texts.len()
-        );
-    }
+/// The server killed in the middle of catching up, away for longer than a call
+/// may take; then restarted while the adapter has nothing to do. The adapter
+/// lives on and goes on by itself, and every line is there once.
+#[tokio::test]
+async fn its_database_restarted_under_it_it_goes_on_and_every_line_is_there_once_in_order() {
+    let Some(program) = program() else { return };
+    let mut stage = Stage::set(program).await;
+    let mut adapter = run(&stage.home.0);
+    until_captured(&stage.db, 600).await;
+    stage.restart_the_server(Duration::from_secs(12)).await; // skill-allow: §9-duration — a test's own wait
+    let there = captured(&stage.db).await;
+    assert!(there < 3 * LINES, "it was still catching up");
+    until_captured(&stage.db, 3 * LINES).await;
+
+    stage.restart_the_server(Duration::ZERO).await;
+    let more = line(CONVERSATIONS[0], LINES);
+    append(&stage.root.transcript(CONVERSATIONS[0]), more.as_bytes());
+    stage.written[0].push_str(&more);
+    until_captured(&stage.db, 3 * LINES + 1).await;
+    assert!(matches!(adapter.0.try_wait(), Ok(None)), "the same process");
+    stage.ends_whole(adapter).await;
 }

@@ -543,6 +543,57 @@ async fn a_line_longer_than_the_bound_waits_in_silence_until_the_bound_is_raised
     assert_eq!(rig.texts("conv-a").await, whole);
 }
 
+/// Waiting at a line too long, a transcript is read again without a parameter
+/// changed when its file is another than the one that held the line: shorter
+/// than it was, or gone and back. One that only grew still waits.
+#[tokio::test]
+async fn a_transcript_that_waits_at_a_line_is_read_again_once_its_file_is_another() {
+    let long = step(1, "GENERIC", &"z".repeat(3_000));
+    let short = steps(0, 1);
+    let cases = [
+        // What it is replaced by, whether it was gone between, the rows, the events.
+        (steps(0, 5), false, 4, 0),
+        ("{}\n".to_string(), false, 1, 1),
+        (steps(0, 60), true, 59, 0),
+    ];
+    for (now, gone, lines, replaced) in cases {
+        let rig = Rig::on_the_engine().await;
+        let path = rig
+            .root
+            .write("conv-a", format!("{short}{long}").as_bytes());
+        let mut capture = rig.begin().await;
+        rig.set(&capture, LINE_BYTES_PARAM, int(2_000)).await;
+        assert_eq!(pass_at(&mut capture, 0).await.failed, 1);
+        append(&path, steps(2, 1).as_bytes());
+        assert_eq!(pass_at(&mut capture, 5).await.read, 0, "it only grew");
+        if gone {
+            std::fs::remove_file(&path).expect("gone");
+            pass_at(&mut capture, 10).await;
+        }
+        put(&path, now.as_bytes());
+        let next = pass_at(&mut capture, 15).await;
+        assert_eq!((next.lines, next.failed), (lines, 0), "{} bytes", now.len());
+        assert_eq!(rig.position("conv-a").await.to.offset, len(&now));
+        assert_eq!(rig.events(TRANSCRIPT_EVENT).await.len(), replaced);
+    }
+}
+
+/// Waiting at a line too long, a transcript is tried once more when where
+/// transcripts are was changed.
+#[tokio::test]
+async fn a_transcript_that_waits_at_a_line_is_tried_again_when_the_pattern_changed() {
+    let rig = Rig::on_the_engine().await;
+    let long = step(0, "GENERIC", &"z".repeat(3_000));
+    rig.root.write("conv-a", long.as_bytes());
+    let mut capture = rig.begin().await;
+    rig.set(&capture, LINE_BYTES_PARAM, int(2_000)).await;
+    assert_eq!(pass_at(&mut capture, 0).await.failed, 1);
+    let same = string("brain/*/./.system_generated/logs/transcript_full.jsonl");
+    rig.set(&capture, TRANSCRIPT_PARAM, same).await;
+    assert_eq!(pass_at(&mut capture, 5).await.failed, 1, "tried");
+    assert_eq!(pass_at(&mut capture, 10).await.read, 0, "and waits again");
+}
+
 /// A file many times the read's size, with a line longer than a read, is
 /// captured whole over passes; every line that is not blank is one row.
 #[tokio::test]

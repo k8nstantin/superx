@@ -344,6 +344,7 @@ async fn read_on(on: &On<'_>, held: &mut Held, report: &mut Report) -> Result<()
             offset: long.offset,
             seen_bytes: long.seen_bytes,
             max_bytes: limits.line_bytes_max,
+            file_bytes: long.file_bytes,
         });
     }
     if read.more {

@@ -96,6 +96,8 @@ pub enum Error {
         seen_bytes: u64,
         /// `attr_antigravity_line_bytes_max` when it was seen.
         max_bytes: u64,
+        /// The file's size when it was seen.
+        file_bytes: u64,
     },
     /// A position in a shape the adapter never writes.
     #[error("the position {} holds no file with a whole offset and lines", id.to_sql())]

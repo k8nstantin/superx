@@ -307,3 +307,58 @@ async fn a_failure_whose_record_fails_is_not_recorded_again_and_holds_nothing_up
     pass_at(&mut capture, 1).await;
     assert_eq!(rig.events(CAPTURE_ERROR).await.len(), 0, "not sent again");
 }
+
+/// A batch landed and lost its answer, and then its file cannot be looked at:
+/// that failure writes no position, which would be the newest and behind the
+/// batch's own. So a restart finds nothing to do.
+#[tokio::test]
+async fn a_failure_while_a_batch_is_kept_writes_no_position_behind_it() {
+    let rig = Rig::on_the_engine().await;
+    let a = rig.root.write("conv-a", steps(0, 3).as_bytes());
+    let mut capture = rig.begin().await;
+    rig.gate.at(Call::Write, 2, Act::LoseAnswer);
+    assert_eq!(pass_at(&mut capture, 0).await.failed, 1);
+    let shut = Mode::set(a.parent().expect("its folder"), 0o000);
+    assert_eq!(pass_at(&mut capture, 5).await.failed, 1);
+    assert_eq!(rig.events(CAPTURE_ERROR).await.len(), 0);
+    drop(shut);
+    assert!(!pass_at(&mut rig.begin_as_it_is().await, 0).await.wrote());
+    assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 3)));
+}
+
+/// The event of a move is refused, and that failure is recorded: its position
+/// still names the file before, so a restart records the move.
+#[tokio::test]
+async fn a_move_refused_is_still_owed_after_a_restart() {
+    let rig = Rig::on_the_engine().await;
+    rig.root.write("conv-a", steps(0, 3).as_bytes());
+    let other = rig.root.0.join("brain/conv-a/other.jsonl");
+    put(&other, steps(10, 2).as_bytes());
+    let mut capture = rig.begin().await;
+    pass_at(&mut capture, 0).await;
+    let there = string("brain/*/other.jsonl");
+    rig.set(&capture, TRANSCRIPT_PARAM, there).await;
+    rig.gate.at(Call::Write, 1, Act::Refuse);
+    let refused = pass_at(&mut capture, 5).await;
+    assert_eq!((refused.failed, refused.events), (1, 1), "recorded");
+    assert_eq!(kinds(&rig).await.len(), 0);
+    pass_at(&mut rig.begin_as_it_is().await, 0).await;
+    assert_eq!(kinds(&rig).await, [MOVED]);
+}
+
+/// A transcript that grew, failed half-way, and is back at the size it was
+/// last read whole at: shorter than captured, so it was replaced.
+#[tokio::test]
+async fn a_transcript_back_at_its_old_size_is_still_seen_to_be_replaced() {
+    let rig = Rig::on_the_engine().await;
+    let before = format!("{}half", steps(0, 1));
+    let a = rig.root.write("conv-a", before.as_bytes());
+    let mut capture = rig.begin().await;
+    assert_eq!(pass_at(&mut capture, 0).await.lines, 1);
+    put(&a, steps(0, 1_200).as_bytes());
+    rig.gate.at(Call::Write, 2, Act::Conflict);
+    assert_eq!(pass_at(&mut capture, 5).await.failed, 1);
+    put(&a, before.as_bytes());
+    pass_at(&mut capture, 10).await;
+    assert_eq!(kinds(&rig).await, [REPLACED]);
+}

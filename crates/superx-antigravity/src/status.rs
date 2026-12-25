@@ -418,6 +418,7 @@ mod tests {
             offset: 7,
             seen_bytes: 9,
             max_bytes: 8,
+            file_bytes: 17,
         };
         let slow = Error::TimedOut {
             what: "reading a transcript",
