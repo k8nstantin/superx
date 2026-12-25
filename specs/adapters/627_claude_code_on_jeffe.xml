@@ -1,0 +1,362 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, build spec: the Claude Code adapter on the new kernel. File version 1 (2026-12-25). One file, whole.
+  Its GitHub issue is 627: https://github.com/k8nstantin/superx/issues/627 ; the issue names this file.
+  It replaces the draft 627_claude_code.xml of the branch docs/627-claude-code-adapter-spec, which asked for a change of the kernel.
+  How a claim was checked is said by "proof": read (the code at origin/main 5b879199; the old adapter, whose code left main, at
+  3fea05f5~1:crates/superx-kernel/src/adapters/claude_code.rs), run (on this machine, 2026-12-25, files read as counts, sizes and
+  shapes alone), earlier (measured before, by the file named), worked out (from the figures named). Nothing here was read from the
+  live database.
+-->
+<task id="a04" name="the Claude Code adapter on superx-jeffe" issue="627" issue-url="https://github.com/k8nstantin/superx/issues/627" plan="616" version="1" date="2026-12-25"
+      program="superx-claude-code"
+      builds="crates/superx-claude-code/ Cargo.toml Cargo.lock BLUEPRINT.md">
+
+  <start>Nothing is built before the operator has approved the issue, this file and version 2 of the contract. Then one branch, feat/627-claude-code-on-jeffe, cut from origin/main, and one pull request. The builder does not merge and does not install anything in ~/.local/bin. The live instance is touched by the element live-test and by nothing else. When something this file needs is missing, when two of its lines disagree, or when a verb of the kernel does not do what this file says of it, the builder stops and says what; it builds nothing around it.</start>
+
+  <!-- ============================================================ what binds -->
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">Both bind this file and the code: every group but "existing", with the values of the parameters element. The new crate switches on, for itself, every lint those rules name, as crates/superx-antigravity does.</code-rules>
+
+  <contract file="specs/adapters/contract.xml" version="2">Binds this adapter: the shape of every row, the same for every adapter, so that data is read across all of them. Version 2 comes with this file and is approved with it (choice 2). It adds a file kept whole beside the transcripts, and a file of no session. This file says only how Claude Code's files come into that shape.</contract>
+
+  <apply>The builder reads these files itself, by path, whole, in the run that builds, before the first change to any file.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code_skill.xml">How the code rules are applied: its steps 1 and 2, and of step 3 the work "writing or changing code".</file>
+    <file path=".claude/skills/zero-trust-execution/SKILL.md" full="/Users/calexander/gryphon/SuperX/.claude/skills/zero-trust-execution/SKILL.md">The mandates of this repository.</file>
+    <file path="specs/adapters/contract.xml" full="/Users/calexander/gryphon/SuperX/specs/adapters/contract.xml">What every adapter writes.</file>
+    <file path="specs/kernel/624_superx_jeffe.xml" full="/Users/calexander/gryphon/SuperX/specs/kernel/624_superx_jeffe.xml">The new kernel: its calls, their costs, its limits and verbs.</file>
+    <verify>From the root of the checkout; it prints "loaded" only when the five are there and are the ones this file was written against:
+      <cmd>test "$(grep -c '^### §' .claude/skills/zero-trust-execution/SKILL.md)" = 14 &amp;&amp; grep -q '&lt;rules product="SuperX" name="code" version="2"' specs/rules/code.xml &amp;&amp; test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;skill product="SuperX" name="code" rules="specs/rules/code.xml" version="1"' specs/rules/code_skill.xml &amp;&amp; grep -q '&lt;contract product="SuperX" name="what every adapter writes" version="2"' specs/adapters/contract.xml &amp;&amp; grep -q '&lt;task id="k01" name="superx-jeffe" issue="624"' specs/kernel/624_superx_jeffe.xml &amp;&amp; echo loaded</cmd>
+      When it does not print "loaded": stop, say which file and what was seen.</verify>
+    <also-read>crates/superx-antigravity/, whole: what is forked. specs/adapters/628_antigravity_on_jeffe.xml: why it is as it is. crates/superx-jeffe/, whole. The old adapter, by git show 3fea05f5~1:crates/superx-kernel/src/adapters/claude_code.rs, and the engine that drove it, crates/superx-kernel/src/capture.rs.</also-read>
+  </apply>
+
+  <!-- ============================================================ what it is -->
+  <what>The Claude Code adapter: a crate, a program and a process of its own, forked from the finished Antigravity adapter. It captures every line of every Claude Code transcript, and every file beside them, whole and once, and goes on from exactly where the capture inside superx stopped. The kernel is used as it is. The Antigravity adapter is not touched.</what>
+
+  <modular what="each file one job; each program alone">
+    <between-adapters>Nothing is shared with superx-antigravity but the contract. What is the same is copied, and lib.rs says in one comment from where and when. So a change for Claude Code touches this crate alone, and is tested and deployed alone.</between-adapters>
+    <inside>What knows Claude Code is in four files, tree.rs, line.rs, side.rs and names.rs. What knows the database's rows is in rows.rs. The rest knows neither: it moves lines and positions.</inside>
+    <the-hand-over>Everything that knows the old capture is in one program, examples/handover.rs. It is no part of the adapter and goes with the old kernel.</the-hand-over>
+  </modular>
+
+  <better what="what the operator gets that the capture inside superx does not give">
+    <gain n="1" proof="read">It is a process of its own: a hang or a crash in it reaches neither the dashboard nor another adapter, and theirs do not reach it.</gain>
+    <gain n="2" proof="read" at="capture.rs capture_pass, discover_one, capture_tick; claude_code.rs poll">A pass with nothing to do makes 1 call. The old one asks the kernel about 180 times in each pass with today's 22 projects (counted in the code), many of them looked up by name, which no index serves.</gain>
+    <gain n="3" proof="read" at="claude_code.rs capture_line, write_checkpoint">Rows and their position are one write. The old one writes row by row and the position once a project: killed in between, those lines are written again.</gain>
+    <gain n="4" proof="read" at="claude_code.rs capture_line">One row for a message and not two: the event message_captured, which holds nothing its message does not, is gone.</gain>
+    <gain n="5" proof="read" at="claude_code.rs poll">One file that cannot be read, or one line the database refuses, holds that file alone. In the old one it holds every later file of its project.</gain>
+    <gain n="6" proof="read" at="activity.rs:21">A line that is not JSON is seen in its session. Today it is seen only in the global feed.</gain>
+    <gain n="7">Its rows are held to one contract with every other adapter's.</gain>
+  </better>
+
+  <not-in-this-task>The dashboard's lamp "Capture complete" (the element lamp: a task of its own, and it comes before the switch for good). Claude Desktop and Gemini. Taking the old kernel away. Any change of the kernel, old or new, of the schema, or of another adapter.</not-in-this-task>
+
+  <!-- ============================================================ what Claude Code writes -->
+  <source proof="run read">
+    <root>A projects folder. The parameter names two on this machine; the second is empty today. Under a root is one folder for each project.</root>
+    <transcript>PROJECT/SESSION.jsonl, and every *.jsonl at any depth under PROJECT/SESSION/subagents/: a subagent's, a workflow agent's, a workflow's journal. JSON lines, appended.</transcript>
+    <session>The session is SESSION, from the path. 696,306 of today's 706,761 lines name their session themselves, and none names another than its path does; the others name none. So the path is asked and not the line; what the line says stays in raw and raw_text. The old one asked the line first: the same today for every line.</session>
+    <side-file>Every other regular file at any depth under a project's folder: saved tool results, subagents' descriptions, workflows, the project's memory. Written whole; some are changed later. Its session is SESSION when it lies under PROJECT/SESSION/ and SESSION has the shape of a UUID, as the names of all 110 transcripts and all 53 session folders have; else it has none. The old one asked whether SESSION.jsonl is there: the same for every file of today, but then a saved result that is seen before its transcript has another owner than afterwards, and would be written twice. The path alone never changes its answer.</side-file>
+    <links>A folder or a file that is a link is not followed. There is none today.</links>
+  </source>
+
+  <volume measured="2026-12-25" proof="run">
+    <now>22 projects, 110 sessions, 293 transcripts, 3.45 GB, 706,761 lines, 247,767 of them messages. The longest line is 6.0 MB; 224 are over 1 MiB; 2 nest deeper than 15. None is blank, not JSON, or ends in a carriage return; each is handled all the same. 1,412 side files, 212 MB, the largest 14.4 MB; 559 of them, 8 MB, have no session, 553 of those a project's memory. One session has up to 55 transcripts, another up to 139 side files.</now>
+    <growth>Over the last 30 days that have lines: 23 MB and 2,776 lines a day at the middle, 238 MB and 19,618 lines at the most. In the last day 10 transcripts and 71 side files changed; in the last seven, 65 files of memory.</growth>
+    <walk>All 1,705 files in 194 folders listed and looked at: 11 ms, by a Python script. The deepest folder is 4 below its project.</walk>
+    <first-run>On the live instance: what was written since the old capture was switched off. On an empty database all of it: about 710,000 rows and 3.5 GB, some minutes (worked out, 624 e9); it is not run, since that would be a copy of the operator's data.</first-run>
+    <cost-of-the-position proof="run">A session's position names each of its transcripts: 12 KB at the most, today; its side files are in a position of their own, 33 KB at the most, so that a transcript's batch does not write them. The files of no session: 88 KB, written when one of them changes, under 1 MB a day at last week's rate. Today's position names every transcript of the project, 23 KB for the largest, and is written as often.</cost-of-the-position>
+    <many-times-it>At a thousand times the files an idle pass is still one call; the walk is about 11 s, so passes come further apart, and capture goes on. No position grows with the number of sessions but that of the files of no session.</many-times-it>
+    <the-one-scan>The kernel reads every name once at the start, the whole state ledger. The Antigravity adapter does the same on this same database and was active 63 ms after its start on 2026-12-25 (run, its log). start waits 30 s.</the-one-scan>
+  </volume>
+
+  <!-- ============================================================ the fork -->
+  <fork from="crates/superx-antigravity" to="crates/superx-claude-code">
+    <names>
+      <same what="so that it is the one the database knows">The adapter adapter_claude_code, the agent claude_code, the sessions claude_code/SESSION, and the two parameters that are there: attr_claude_code_projects_root, attr_claude_code_parsed_depth_max. The operator's values of both are in force as they are.</same>
+      <new>The crate and the executable, superx-claude-code; the folder HOME/modules/adapter_claude_code/, not there today, with the lock superx-claude-code.lock, the pid file, state.json and logs/. The cursor types claude_code_transcript_offset ("Claude Code transcript read position (byte offset of each file of a session)") and claude_code_file_version ("Claude Code files beside the transcripts (size and modification time of each, when captured)"), category telemetry.</new>
+    </names>
+    <first-commit>The crate copied under the new names, compiling, its tests green, still reading Antigravity's files. The commits after it make the change. So the reviewer reads what changed.</first-commit>
+
+    <file name="main.rs, daemon.rs, instance.rs, report.rs" becomes="nearly as they are">The command line, start and stop, the home, what a pass did.</file>
+    <file name="waits.rs, serve.rs" becomes="nearly as they are">What waits and until when; the loop. A wait is now of a file or of an owner.</file>
+    <file name="params.rs" becomes="changed">The eleven parameters of the element parameters.</file>
+    <file name="names.rs" becomes="changed">Two cursor types.</file>
+    <file name="read.rs" becomes="out of transcript.rs">Complete lines out of a file, in pieces. As it is there.</file>
+    <file name="tree.rs" becomes="new, in place of transcript.rs' pattern">What is under a root: which file is a transcript, which a side file, and whose each is. It walks with a list of folders still to do, not by calling itself.</file>
+    <file name="line.rs" becomes="written anew">One line into a message, an event or nothing: Claude Code's roles and text.</file>
+    <file name="side.rs" becomes="new">One side file read whole into its event, and its version.</file>
+    <file name="owner.rs" becomes="new, out of follow.rs' Held">What is held of one owner: how far each of its transcripts is, which version of each side file, the batch kept.</file>
+    <file name="follow.rs, capture.rs, rows.rs" becomes="changed">One try of one file; one pass; the rows. An owner has many files where a conversation had one.</file>
+    <file name="carry.rs" becomes="new">The positions handed over by the old capture, taken once at the start (the element carry).</file>
+    <file name="state.rs, status.rs" becomes="changed">Many files: totals first, then what waits.</file>
+    <each>One job, under file-lines without its tests: capture.rs has 458 lines before the change, so what it gains goes into owner.rs and tree.rs.</each>
+    <dependencies>Those of superx-antigravity. For the example alone, as a dev-dependency, superx-kernel (choice 1). Nothing the workspace does not hold; Cargo.lock gains this crate alone.</dependencies>
+  </fork>
+
+  <!-- ============================================================ the rules of the design -->
+  <design>
+    <rule id="owner">An owner is a session, or the agent for the files that have no session. Every file has one owner, said by its path alone and for good (source). A position is an owner's, one of each cursor type, and holds all of its files of that type.</rule>
+    <rule id="held-moves-when-written">What is held of an owner moves only when the kernel says the batch is written. So a stop, a crash or a kill at any moment skips nothing and repeats nothing.</rule>
+    <rule id="one-file-a-batch">A batch of lines holds lines of one transcript, in the file's order, and the owner's position with that transcript moved behind them. A batch of side files holds an owner's side files that changed, and its position of versions.</rule>
+    <rule id="not-known-is-sent-again">A batch whose write failed for a cause that is not final (Failure::is_final) is kept as it is and is the first thing the next try of its owner sends. Meanwhile nothing else is written for that owner, of either type: a later position would name less than the kept one. The other owners go on.</rule>
+    <rule id="after-no-answer">A call whose outcome is not known ends the pass. The next one begins with Kernel::fork and drops the old connection.</rule>
+    <rule id="a-refused-batch-finds-its-line">A batch refused for good is let go: nothing of it was written. Until the transcript is past the place that batch reached, its lines go one to a batch. So every line before the refused one is captured and that transcript waits at it alone; the owner's other files go on. For side files the same: they go one to a batch, and the refused one waits alone. It is tried again at the growing waits, since a full disk is a refusal too, and ends.</rule>
+    <rule id="one-write-for-what-happened">transcript_replaced is written in a batch of its own with the position it leads to.</rule>
+    <rule id="first-sights-together">All owners seen for the first time in a pass are asked for as one set: their sessions, then their positions of each type. When the ask fails, that set waits; those known go on. A new file of a known owner needs no call: it is read from its start.</rule>
+    <rule id="a-path-is-a-file">A file is known by its full path. A project's folder that gets another name is new files, read from their start (held-twice 4). transcript_moved is never written: a session may have any number of files.</rule>
+    <rule id="one-seam-each">Every call to the database is the kernel's, behind its Substrate. The files are looked at by tree.rs, read.rs and side.rs alone.</rule>
+    <rule id="one-at-a-time">One call to the database at a time (shared-db-calls-at-once), one owner after the other in the order of their keys, one file after the other in the order of their paths, transcripts before side files. Lines stay in the file's order.</rule>
+    <rule id="turns-are-short">Between two lines the pass looks for a stop and lets the runtime go on (tokio's yield_now). Folders are listed and files looked at on tokio's blocking threads. The longest line there is, 6 MB, takes about 40 ms to parse and copy (worked out from 628's millisecond for 0.17 MB): over await-gap-us, once in 700,000 lines, and nothing else of this process waits for it but a stop.</rule>
+    <rule id="nothing-dropped">Every line that is not blank is one row, or its transcript waits at it and says so. Every version of a side file that a pass sees is one row, or the file waits and says so. Nothing is cut.</rule>
+    <rule id="claude-read-only">Files under the roots are opened for reading and nothing else.</rule>
+  </design>
+
+  <!-- ============================================================ one pass -->
+  <pass what="given the time now by its caller; it reads no clock">
+    <step n="1">When the last call got no answer: fork. When that fails, the pass has failed whole.</step>
+    <step n="2">The eleven parameters and the switch: one call. A refused value is named in the log once, when it appears.</step>
+    <step n="3">Switched off, paused (attr_claude_code_poll_secs 0), or a refused value that stops capture: the pass ends here.</step>
+    <step n="4">Every file under every root, each with its size and time. A root that is not there holds none. A root or a folder that cannot be listed, or not in time, or that lies deeper than attr_claude_code_folder_depth_max, has failed, alone, and waits; what is under it is not seen in this pass, and nothing is concluded from that. A file that is gone since it was listed is none.</step>
+    <step n="5">The owners not known yet, and those whose position could not be read and whose wait is over: Directory::sessions, then Kernel::positions for each type. A session's locator is PROJECT/SESSION.jsonl, whichever of its files was seen first. A position whose shape is not the adapter's: that owner has failed, and nothing at all is written for it, so the position stays as it was found. It is never taken for zero.</step>
+    <step n="6">Each owner in turn that is not waiting. First its kept batch, when it has one. Then each of its transcripts that is not waiting:
+      <do n="a">Its size is what it was when it was last read to its end: nothing to do, no read, no call.</do>
+      <do n="b">Its size is under the offset held: transcript_replaced, with offset 0; then it is read from its start.</do>
+      <do n="c">One read of at most attr_claude_code_pass_bytes from the offset held, and more only to finish the one line it began. Bytes behind the last newline wait.</do>
+      <do n="d">Each line goes into the batch. When the kernel says the batch is full, it is written with the position after its last line, and the line given back begins the next. After the last line the rest is written. A read of blank lines alone is written as a position without rows.</do>
+      <do n="e">A line longer than attr_claude_code_line_bytes_max: those before it are written; then the try has failed, is recorded once, and that transcript waits, unread, until the parameter has another value, or the file is shorter than when it was last looked at, or was gone.</do>
+    </step>
+    <step n="7">Then each side file of that owner whose size or time is not the version held: read whole and put into the batch, with the size and the time it had before it was read, so that a change during the read is seen by the next pass. One larger than attr_claude_code_file_bytes_max is recorded once and waits until its size or time or the parameter changes. When the last is in, the batch is written. A side file that is gone leaves the position the next time that is written.</step>
+    <step n="8">A stop, seen between two lines or two files: the batch being filled is let go, not written. The next start reads it again. No call is begun after a stop but the mark.</step>
+    <step n="9">What status shows is written (the element status). One line in the log when anything was written or failed.</step>
+    <held-twice what="the cases where a line can be there twice; there are no others">
+      <case n="1">A transcript that became shorter: it is read from its start, as today.</case>
+      <case n="2">A side file that changed: each version is a row, as today. That is not twice, but its older text is there too.</case>
+      <case n="3">A write that got no answer, which the database finishes only after the adapter was stopped or killed and its next start has read the position (624, e5).</case>
+      <case n="4">A project's folder, or a root, that was given another name.</case>
+      <case n="5">The old capture killed, not switched off, between its rows and its position, before the hand-over.</case>
+    </held-twice>
+    <not-seen>A transcript rewritten to the same size or longer cannot be told from one that grew. A side file that changed twice between two passes gives its last version.</not-seen>
+  </pass>
+
+  <!-- ============================================================ the rows -->
+  <rows what="Claude Code's lines in the contract's shape" proof="read, old claude_code.rs">
+    <row line="a JSON object whose type is user or assistant" is="a message">role: assistant for assistant; for user, the word user when origin.kind is human, else tool when message.content holds a block tool_result, else system. content: message.content when it is text; of a list, the text of each block text and each tool_result whose content is text, joined by a newline; else empty. raw: the parsed copy. raw_text: the line. seq: none, Claude Code gives none. emitted_at: timestamp when it is RFC 3339. All as today.</row>
+    <row line="any other JSON object" is="an event transcript_event">kind: its type, or empty when it has none; session, file, offset, raw_text; line: the parsed copy. As today, but for its subject, which is the session and not the project, and offset, which is new.</row>
+    <row line="anything else that is not blank" is="an event transcript_event, kind unparsed">session, file, offset, raw_text; lossy true when it is not UTF-8. Today it is an event transcript_raw with the text three times.</row>
+    <row line="a side file" is="an event transcript_event, kind file">session, when it has one; file; line: type "file", path from the project's folder, bytes, modified, content: its text, or its bytes when it is not UTF-8. As today, but for its subject: the session, or the agent when it has none.</row>
+    <row line="a file shorter than captured" is="an event transcript_event, kind transcript_replaced">session, file, saved_offset, size. New: today nothing says it.</row>
+    <row line="a failed try" is="an event capture_error">source: the owner's name; file; error.</row>
+    <gone what="what the old capture writes and this one does not">message_captured; transcript_raw; the entities of project folders and their positions. The rows that are there stay.</gone>
+    <no-copy>When parsed_copy gives none, the row has its text alone, and the log says why.</no-copy>
+    <position type="claude_code_transcript_offset">last_processed: the offset of the file the batch is of, as text. metadata.files: each full path, its offset and lines; also of a transcript that is gone, so that it is not read again when it comes back.</position>
+    <position type="claude_code_file_version">last_processed: the number of files it holds, as text. metadata.files: each full path, its bytes and modified.</position>
+    <fixed>The words user, assistant, human, tool_result, text and the folder subagents are Claude Code's format, not policy: they are constants of line.rs and tree.rs, as in the old adapter. A role here depends on what a line holds and not on its type alone, so a parameter that maps types to roles, as Antigravity's, could not say it.</fixed>
+  </rows>
+
+  <on-the-dashboard what="what the operator will see change" proof="read">
+    <change>A session's lines, messages, saved files and its export are found as before: a reader takes an event when its subject is the session or when agent and payload.session are its own, and takes one that is both once (activity.rs:13-19, export.rs:592, tally.rs actions).</change>
+    <change>A session's number of actions grows by one less for each message, since message_captured is gone.</change>
+    <change>A session is listed as soon as its transcript is there, and not at its first message. One of today's 110 has no message.</change>
+    <change>The number of sources of the agent claude_code stands still.</change>
+    <change>The lamp: the element lamp.</change>
+  </on-the-dashboard>
+
+  <lamp name="Capture complete" proof="read" at="completeness.rs:47-53, read_positions; Annunciator.tsx:68">
+    <problem>It reads the positions of project folders alone. From the switch on they stand still, so five minutes later (attr_ui_capture_stall_secs) it says capture is behind, and that is not so.</problem>
+    <task>One change in one file of superx-mod-ui, a task and a pull request of its own: it reads the position of a session as contract.xml has it, for every agent; and for a file that has none there, the old one. So it then speaks for Antigravity too.</task>
+    <order>It is merged, and superx is built from main with it, before the switch for good (the element deploy). During the live test the lamp is wrong for those minutes; superx-claude-code status is the one to ask.</order>
+  </lamp>
+
+  <!-- ============================================================ the hand-over -->
+  <carry what="how the new one goes on exactly where the old one stopped, and back">
+    <why>The old positions belong to project folders. The new kernel finds no name of a folder, and it is done. So the positions are handed over by a program that uses the old kernel, which knows them.</why>
+    <file path="HOME/modules/adapter_claude_code/carry.json">taken_at; transcripts: each full path with offset and lines; files: each full path with bytes and modified. No content.</file>
+    <program path="crates/superx-claude-code/examples/handover.rs" forms="take HOME | give HOME | check HOME">
+      <take>Old to new. It refuses unless, of the lines "capture paused by operator", "capture loop shutting down", "capture resumed by operator" and "capture loop starting" in HOME/logs/superx.log.*, the newest is one of the first two: the old loop writes the first only at the start of a pass, so nothing of it is under way (capture.rs, capture_pass). It reads the newest position of each source of adapter_claude_code, of both old types; a path in two of them has the newer one's. It counts the lines that are not blank up to each offset: that is lines. It writes carry.json, to a file beside it and then renamed. It writes nothing in the database.</take>
+      <give>New to old. It refuses while the adapter's lock is held. It reads the newest position of each session of claude_code and of the agent, and writes for each project folder one position of each old type in the old shape, by the old kernel's own verb write_cursor; a folder that has no source yet gets one, made as the old engine makes it. So the old capture goes on behind the last line of the new one.</give>
+      <check>Of status --json: for each transcript on disk, the lines that are not blank up to its offset are as many as lines says, and what is not captured is what was written since. It prints counts and exits 1 when one differs. It asks no database.</check>
+    </program>
+    <taking what="at the start of the adapter, after its names are known and before it is marked active">When carry.json is there: the owners of all its paths are asked for, and each gets its positions of both types as the file says, in place of what it had: one write for each owner and type, about 200 today (worked out: 110 sessions, those with side files, the agent). A side file that is no longer on disk is left out. When all are written the file is renamed carry.json.taken, and only then is a line captured. Ended in between, the next start does it again, with the same result, since nothing was captured. A carry.json that is not of this shape, or a write that fails: the start fails and says so, and the file stays.</taking>
+    <the-first-start>When neither carry.json nor state.json is there, start and run exit 1 and say so: from an instance where the old capture ran, going on would write 700,000 lines a second time, and nothing can be unwritten. start --fresh goes on: positions that are in the database hold, and what has none is read from its first line. That is for a new instance and for the tests.</the-first-start>
+  </carry>
+
+  <!-- ============================================================ the calls -->
+  <calls what="every call to the database, by the kernel's names; texts and costs are 624's" limits="connect 10 s, any other 10 s">
+    <call when="once, at start, in this order">connect. types. seed_types with the eleven parameters' types: no call when they are there; the first time a read and a write. names, in pages. register: a write, module_record, ledger. mark starting: a write. agent: no call, it is there. cursor_type, twice: a read each, and a write the first time. Then, only when carry.json is there: the writes of new sessions, positions for neither type, and one write for each owner and type. mark active: a write. Then the pid file.</call>
+    <call when="every pass">values: one call, one index entry for each of twelve values. An idle pass makes this one and no other, however many files there are: 43,200 a day at 2 s.</call>
+    <call when="owners are seen for the first time">write, one for every 166 new sessions, none when they are there; positions, one for every 500 owners, for each of two types. In the first pass on the live instance: two calls.</call>
+    <call when="a transcript has new lines">write, one for each batch.</call>
+    <call when="side files of an owner changed">write, one for each batch.</call>
+    <call when="a transcript was replaced">write, one.</call>
+    <call when="a try failed because of the file or the line">write, one: capture_error with the owner's position, of the type of that file, as it is held. As many as tries. Not made when the owner is not known, while a batch of it is kept, when its position is not readable, for a folder, or when the failure was the database's own: the log and status have those. It is not kept when it fails: it holds no line.</call>
+    <call when="after no answer">connect, by fork: once for a pass.</call>
+    <call when="at stop">write, one: mark disabled; or failed when it could not start and its entity is known.</call>
+    <call when="status, start, stop, handover check">None.</call>
+    <call when="handover take, give; by hand">The old kernel's: list_named_entities and latest_cursor, as the lamp makes them today at each poll; give also write_cursor, two for each project folder.</call>
+    <load-at-most>One call at a time, of at most 500 rows, about 16 MiB and 250,000 parts, the kernel's fallbacks; or one line or side file larger than that, alone. The client refuses a row over 64 MiB before it is sent (624, e4). While there is more to read, attr_claude_code_catchup_pause_ms between two passes. A batch of 500 rows of 2 KB takes 71 ms (624, e9); the average line here is 4.9 KB, so a full batch about 170 ms (worked out), under batch-target-secs.</load-at-most>
+    <memory>One read, 8 MiB, or a longer line and one read more; or one side file. One batch, held up to three times while it is sent. One kept batch for each owner that grew while the database did not answer. The table of files, under 1 MB today.</memory>
+  </calls>
+
+  <!-- ============================================================ parameters -->
+  <parameters on="the adapter's own entity" read="every pass, by index, one call for all" set="superx param set adapter_claude_code NAME JSON">
+    <param name="attr_claude_code_projects_root" fallback="~/.claude/projects" shape="a text that is not empty, or a list of them that is not empty; a leading ~ is the home folder" refused="stops capture">Where Claude Code keeps its projects. There today, with two folders. A folder named twice is one.</param>
+    <param name="attr_claude_code_parsed_depth_max" fallback="15" shape="1 to 15">There today. The deepest line that gets its parsed copy.</param>
+    <param name="attr_claude_code_poll_secs" fallback="2" shape="0 or more">Seconds between passes; 0 pauses. Two is the old capture's own.</param>
+    <param name="attr_claude_code_pass_bytes" fallback="8388608" shape="1 or more">The most read of one transcript at once.</param>
+    <param name="attr_claude_code_call_secs" fallback="120" shape="1 or more">The time limit of one folder's listing, one look at a file or one read of it, and the wait of a paused pass.</param>
+    <param name="attr_claude_code_line_bytes_max" fallback="16777216" shape="1 to 20971520">The longest line; 2.8 times the longest there is.</param>
+    <param name="attr_claude_code_file_bytes_max" fallback="33554432" shape="1 to 62914560">The largest side file; 2.3 times the largest there is. At the most, a file still goes under the client's 64 MiB.</param>
+    <param name="attr_claude_code_folder_depth_max" fallback="16" shape="1 or more">The deepest folder looked into, counted from the project's; four times the deepest there is.</param>
+    <param name="attr_claude_code_catchup_pause_ms" fallback="100" shape="0 or more">The pause between two passes while there is more to read.</param>
+    <param name="attr_claude_code_retry_max_secs" fallback="300" shape="1 or more">The longest wait before what keeps failing is tried again.</param>
+    <param name="attr_claude_code_status_secs" fallback="10" shape="1 or more">What status shows is written down no more often than this, and at every stop.</param>
+    <refused>A value of the wrong shape never reaches the code. A number runs on its fallback. The root stops capture until it is right: a row cannot be unwritten. That is stricter than the rule a-parameter-is-checked, as in the Antigravity adapter.</refused>
+    <switch>attr_module_status, in the same call: "disabled" captures nothing; "enabled", or none, captures. Any other value: the pass has failed whole.</switch>
+    <kernel-limits>The kernel's own fallbacks, no settings file, as the Antigravity adapter.</kernel-limits>
+  </parameters>
+
+  <!-- ============================================================ waits, failures, stopping -->
+  <waits what="after every way a pass can end: one function of its inputs, given no clock">
+    <wait after="it wrote and left more to read">attr_claude_code_catchup_pause_ms. The only wait that may be zero.</wait>
+    <wait after="any other pass that ran, one ended by a call without an answer among them">attr_claude_code_poll_secs, never under 1 s.</wait>
+    <wait after="switched off, or a refused value that stops capture">attr_claude_code_poll_secs, never under 1 s.</wait>
+    <wait after="paused, switched on or off">attr_claude_code_call_secs; then the parameters are read again.</wait>
+    <wait after="a pass that failed whole: the fork, the values or the switch">attr_claude_code_poll_secs, never under 1 s; doubled each time it fails again; never over attr_claude_code_retry_max_secs. A pass that does not fail whole ends it.</wait>
+    <wait of="one file, one folder, one owner, or a set of first sights that failed">The same, its own. The others go on.</wait>
+    <wait of="the file for status, when it cannot be written">The same, its own.</wait>
+    <no-spread>The waits have no random part (retry-jitter none): one process tries one thing at a time, and a test knows each time exactly.</no-spread>
+  </waits>
+
+  <failures what="each is one warning for each try: what, on what, why, and when it is tried again">
+    <failure of="a call of the start: refused, or no answer in 10 s; carry.json">Said, the process marks itself failed when its entity is known, and exits 1. start reports it.</failure>
+    <failure of="the values, by their call">The pass has failed whole.</failure>
+    <failure of="making new sessions, or reading positions">The set waits. The kernel keeps what may have been written and sends it first when asked again.</failure>
+    <failure of="a write: no answer, connection lost, another write came first">The batch is kept; its owner waits.</failure>
+    <failure of="a write: refused for good">a-refused-batch-finds-its-line.</failure>
+    <failure of="a root or a folder: it cannot be listed">It waits; every other folder is looked into.</failure>
+    <failure of="a file: it cannot be looked at or read, or not in time">It waits; its owner's others go on. One that is gone is none, and what was captured stays.</failure>
+    <failure of="a position in a shape the adapter never writes">The owner waits; its position is read again at each try.</failure>
+    <failure of="the file for status">Capture goes on; status says how old what it shows is.</failure>
+    <failure of="the mark at stop">Said. The process ends all the same.</failure>
+    <failure of="a crash or a kill">The next start goes on from the last position. The lock goes with the process.</failure>
+    <failure of="the old capture switched on again while this one runs">Each would write every line. Nothing in this program can see it: the two have different locks, and the old one takes none. The switch is one command of the live test and of the deploy, and after the deploy superx has no such code. The lamp and the hand-over both say in their text to look at it.</failure>
+  </failures>
+
+  <stopping>SIGINT or SIGTERM. A wait ends at once; a pass ends at the next line or file, or with the call in flight. Three bounds, parts of the 30 s that stop waits, written once: 10 s for the pass, then it is abandoned and that is said; 5 s for the mark; 5 s for the runtime, by shutdown_timeout, so that a read which never answers cannot hold the process. 20 s in all. A stop during the start ends it there: the mark is made when the entity is known.</stopping>
+
+  <!-- ============================================================ status -->
+  <status>
+    <why>As in the Antigravity adapter: the kernel has no verb that finds a name and makes nothing, so the running adapter writes down what it knows, and status asks no database.</why>
+    <file path="HOME/modules/adapter_claude_code/state.json" written="at the end of a pass in which what it says changed, no more often than attr_claude_code_status_secs, and at a stop; to a file beside it, then renamed">changed_at; the parameters as they stand; the last pass's failure when it failed whole; for each transcript its session, file, offset, lines, its error and when it is tried again; of the side files how many are captured and, one by one, those that wait or failed; the folders that failed. No line's text. About 100 KB today, so at the most 360 times an hour while there is work.</file>
+    <shows>Whether it runs and its pid. changed_at. The parameters. Then in one line each: sessions; transcripts, their bytes now, captured, not yet captured; lines captured; side files captured and waiting. Then only the transcripts that have bytes not captured, and everything that failed, each with why and when it is tried again. status --all names every transcript. It can be attr_claude_code_status_secs behind, and after a kill until the next start: it then says less is captured than is, never more.</shows>
+    <no-file>An adapter that never ran has none: status says so, and exits 1.</no-file>
+    <json>status --json: running, pid, changed_at, parameters, pass_error, transcripts, every one, with the same fields as the Antigravity adapter's; and side_files, folders. Exit 0, or 1 with running, pid and error when there is nothing to show.</json>
+  </status>
+
+  <command>
+    <form>superx-claude-code [--home HOME] start [--fresh] | stop | status [--all] [--json] | run [--fresh]. HOME, params/superx.json and the password are read as superx reads them, never written, never logged.</form>
+    <run>The lock, or exit 1. Its log. The calls of the start, carry among them. The pid file. Then the passes.</run>
+    <start>run in the background, in its own process group. Waits 30 s for the pid file; a child that has not written it by then is ended, and that is said.</start>
+    <stop>SIGINT to the pid, when that is this executable; then up to 30 s until it is gone.</stop>
+  </command>
+
+  <log>One line at info for a start, active, a stop; for the positions handed over: transcripts, files, owners, elapsed_ms; for a pass that wrote or failed: transcripts read, lines, blank, events, side_files, batches, bytes, failed, more, elapsed_ms. At debug, a pass that did nothing, and which: an idle adapter is silent at info. At info, a line kept as its text alone, a transcript replaced, a batch found written by an earlier try. At warn, each failed try with its error and retry_in_secs; a refused parameter once; a pass abandoned at a stop; and, at a stop, how many lines of the log were lost, when any were. One name for one thing everywhere: session, file, folder, offset, size, lines, rows, bytes, elapsed_ms, error, retry_in_secs. Never a line's text, a side file's content, or the password.</log>
+
+  <!-- ============================================================ the tests -->
+  <tests>The tests of superx-antigravity come with the fork and go on holding what they hold; one changes only where this file changes what it proves, and the pull request names each. Fixtures are made up, in a scratch folder a guard removes. No test sleeps. Two kinds, kept apart: on the in-memory engine, with the clock left alone; and, where time passes, on a Substrate of the test's own with no engine behind it, on tokio's paused clock.
+    <prove n="1" of="contract, rows">A fixture with every kind of line and of side file: each row written has every field of the contract, its value written out in the test, and no field the contract does not name. The four roles; the text of a list of blocks; a tool_result whose content is a list; a line without a type; not an object; not JSON; not UTF-8; blank; with a carriage return; a side file of text, of bytes, empty, with and without a session.</prove>
+    <prove n="2" of="source">Which file is a transcript, which a side file, which neither, and whose each is: at every place of the element source, *.jsonl outside subagents/ in a session's folder among them. A side file seen before its session's transcript is there once, and its session's. A link of either kind is not followed. A folder one deeper than allowed fails, alone. One session in two projects is one session with both files.</prove>
+    <prove n="3" of="carry, the taking">With a carry.json: each owner has its positions as the file says, only the lines behind the offsets are captured, a side file of the same version is not, and one that changed is. Ended after each write and started again: the same. The second time, with positions of its own already there, the file's are in force. A file of the wrong shape: exit 1, no row, and it stays. Neither file there: exit 1, no row; with --fresh all is captured.</prove>
+    <prove n="4" of="the hand-over" file="tests/handover.rs">On one in-memory database, with the old positions as the old adapter writes them (written out in the test, field for field): take, capture, give; the old shape after it names each offset and version reached, a new project folder has its source. take refuses while capture is on; give refuses while the lock is held; check finds one line missing and one too many.</prove>
+    <prove n="5" of="held-moves-when-written">Ended after each call in turn, and started anew: the rows are those of a run never ended, each line and each version once, in order.</prove>
+    <prove n="6" of="not-known-is-sent-again">A write that landed and lost its answer, and one that never landed, of lines and of side files: each once in both. Meanwhile the other owners are captured, and nothing else of this one is written, of either type.</prove>
+    <prove n="7" of="after-no-answer">A call without an answer ends the pass; the next one forks, once; the fork failing, that pass has failed whole and waits; the database answering again, capture goes on.</prove>
+    <prove n="8" of="a-refused-batch-finds-its-line">One line refused among many: those before it land, once; that transcript waits at it; the same session's other transcripts and side files go on. Accepted later, it and the rest land, once. The same with one side file refused among many.</prove>
+    <prove n="9" of="owner">Three transcripts of one session, each grown in one pass: after each batch the position names all three, each at what is written. A transcript that is gone stays in it and is not read again when it is back.</prove>
+    <prove n="10" of="one-write-for-what-happened, step 6 b">Replaced by a shorter file: the event once, also when the process ends right after it, and the lines from the start again.</prove>
+    <prove n="11" of="step 7">A side file that changes is there in each version seen; one that changes while it is read is read again by the next pass; one that is gone leaves the position.</prove>
+    <prove n="12" of="first-sights-together">A thousand new sessions: the number of calls the element calls gives. The set failing: those known go on, the set is tried again at its waits, and each session is there once.</prove>
+    <prove n="13" of="calls">Counted at the seam, exactly: the start, with and without carry.json; an idle pass, 1 call with one file and with a thousand; a pass over one that grew, 2; names is asked once in the life of a process; status none.</prove>
+    <prove n="14" of="waits">The wait after every way a pass can end, crossed with poll 0 and 2 and the switch on and off: under 1 s only after progress with more to do. What keeps failing is tried at 2, 4, 8, 16, 32, 64, 128, 256, 300, 300 s and at no other time, with as many warnings as tries; one success ends it.</prove>
+    <prove n="15" of="failures">Each call of the element calls, each listing and each look at a file, made to fail and made never to answer: what the element failures says happens next, the others go on, and nothing is taken for "there is nothing". A position of a wrong shape: no row and no position is written for its owner; put right, it goes on from there.</prove>
+    <prove n="16" of="stopping">With each call held in turn, and with a listing and a read held, the loop is done inside the bounds; their sum is under what stop waits. A stop in the middle of a batch writes nothing of it, and the next start has each line once.</prove>
+    <prove n="17" of="parameters">Each value of a wrong shape, the upper ends and a root list with one wrong entry among them: refused, named once, its fallback in force or capture stopped. Changed while it runs, the next pass follows it. One root as a text, two as a list, one that is not there.</prove>
+    <prove n="18" of="step 6 e, step 7, memory">A line and a side file one byte over their limits: recorded once, not read again, captured whole when the limit is raised; the same session's others go on. A line longer than a read, and a file many times a read, captured whole. A last line without its newline waits and is captured once. Blank lines move the position and make no row.</prove>
+    <prove n="19" of="no-copy">Nested 15 and 16 deep, too many parts: with and without the copy, the text always. A null and a number above i64 are kept in the copy.</prove>
+    <prove n="20" of="nothing-dropped">Over many files and passes, a fixture of every kind: lines in the files, less the blank, are the rows of lines, one for one.</prove>
+    <prove n="21" of="status">It shows what the running adapter holds, writes nothing in the database, and answers with no database there. Written no more often than its parameter, and at a stop. A state file that is missing, half a JSON object, or older than a new transcript. A write of it that fails does not stop capture.</prove>
+    <prove n="22" of="command">With the lock held, run exits 1 and says so; it is free after a kill. start ends a child that is not running in time.</prove>
+    <prove n="23" of="log">An idle pass is silent at info. Every line that names a failure has the fields the element log gives it. No line holds a fixture's text or the password.</prove>
+    <prove n="24" of="the real server" file="tests/killed.rs">The built program against a scratch SurrealDB 3.1.4 on disk that the test starts itself on a free port, with a made-up root: three sessions, each with subagents and side files, 6,000 lines of 5 KB. Killed ten times while it catches up and started again, and the server frozen once for longer than a call may take; and, in a run of its own, the server killed while the adapter catches up and restarted once more while it has nothing to do. After it every line and every side file is there once, in order. Without SUPERX_CLAUDE_CODE_TEST_SURREAL, the path of the server's program, it says that it proved nothing and passes: gate G4 is where it counts.</prove>
+    <not-tested>The live database, but by the live test. held-twice, case 3. The pages of the interface over the rows: the rows' fields are proved by prove 1, and the operator sees them in the live test. The old capture itself going on after give: in the test its position is read back; it is seen in the live test.</not-tested>
+  </tests>
+
+  <gates each="run on its own at the last commit, its exit code read on its own; those that do not depend on each other run at the same time">
+    <gate id="G1" proves="the code does what this file says"><cmd>cargo test --workspace</cmd></gate>
+    <gate id="G2" proves="it is clean"><cmd>cargo clippy --workspace --all-targets --all-features -- -D warnings</cmd><cmd>cargo fmt -p superx-claude-code --check</cmd><cmd>for f in crates/superx-claude-code/src/*.rs; do awk -v f="$f" '/^#\[cfg\(test\)\]/{exit} {n++} END{if (n&gt;500) {print f, n; exit 1}}' "$f" || exit 1; done</cmd></gate>
+    <gate id="G3" proves="the mandates and the code rules"><cmd>python3 tools/skill_audit.py</cmd> In a clean clone, not in a worktree, where it does not see every file. And every check of kind pattern of code.xml over the crate, those to-build included; the pull request has the table of hits.</gate>
+    <gate id="G4" proves="kills, a frozen server, and the engine the live instance runs"><cmd>SUPERX_CLAUDE_CODE_TEST_SURREAL=/opt/homebrew/bin/surreal cargo test -p superx-claude-code --test killed</cmd> SUPERX_KERNEL_PASSWORD is unset for it, and its params file names the scratch port before anything runs, since an empty home falls back to the live address.</gate>
+    <gate id="G5" proves="nothing else was touched"><cmd>git diff --exit-code origin/main...HEAD -- crates/superx-antigravity crates/superx-adapter-antigravity crates/superx-jeffe crates/superx-kernel crates/superx-mod-ui schema SUPERX_SCHEMA.md specs</cmd> And git diff --name-only origin/main...HEAD names only what the attribute builds lists.</gate>
+    <note>On this machine cargo is run as rustup run 1.95.0-aarch64-apple-darwin cargo with CARGO_TARGET_DIR=target/native: the default toolchain is Intel's, emulated.</note>
+  </gates>
+
+  <!-- ============================================================ on the live instance -->
+  <live-test when="G1 to G5 have passed, before the merge" order="the operator, 2026-12-25: stop old, start new; you can stop one to go to another, and back">
+    <step n="1">superx --home HOME modules disable capture. It takes effect while superx runs; the dashboard stays up. Wait for the line "capture paused by operator" in superx's log. From here on nothing of Claude Code, Claude Desktop or Gemini is captured; their files stay on disk.</step>
+    <step n="2">handover take HOME, from the build folder. It prints the transcripts, their bytes and lines, and the side files: the numbers all later steps are held against, kept.</step>
+    <step n="3">superx-claude-code --home HOME start, from the build folder; then status. The offsets are those of step 2 or, where a file grew, behind them. Lines that jump back to 0, or grow by more than the file did: stop it, give, switch the old one on, and say so.</step>
+    <step n="4">handover check HOME exits 0. The session this test is run from is itself being written: its newest lines, read back through the dashboard, are the file's, text for text, once and in order, as was done for Antigravity. The operator sees a session on the dashboard.</step>
+    <step n="5">Its log for the time it ran: no warning that is not explained.</step>
+    <step n="6">superx-claude-code stop. handover give HOME. superx --home HOME modules enable capture. The lamp "Capture complete" is on again, and in the session of step 4 no line is there twice and none is missing across both changes.</step>
+    <step n="7">Steps 1 to 3 once more, to see that it goes both ways, and then 6. What runs for good is what is built from main.</step>
+    <when-refused>When a check on this machine refuses the builder a step, the operator is given that one line to run.</when-refused>
+  </live-test>
+
+  <deploy by="the operator's word, after the merge of this and of the lamp's task">
+    <step n="1">superx-claude-code, built from main, is put in ~/.local/bin.</step>
+    <step n="2">The old capture is switched off and handed over: steps 1 and 2 of the live test.</step>
+    <step n="3">superx, built from main with the lamp's change, takes the place of the running one and is restarted. Main has no capture of its own since 2026-12-24, and no specs, entities or hello module either. The executable before it stays beside it, as each one has until now.</step>
+    <step n="4">superx-claude-code start; status; handover check; the lamp is on.</step>
+    <back>superx-claude-code stop; handover give; the executable before it, started, with capture switched on.</back>
+    <then>Claude Desktop's and Gemini's files are captured by nothing: the operator removed their adapters on 2026-12-24. One log file of Claude Desktop changed in the last 7 days, and 2 of Gemini's in the last 60 (run).</then>
+  </deploy>
+
+  <pr>
+    <body>Each gate with its command and exit code. The live test, step by step. For each line of this file which test holds it. Every check of kind review of code.xml, the group "existing" aside, answered yes or no with file and line. What is not tested. Each test of superx-antigravity that changed, and why. Every marker that is new, at most three beside those that came with the copied files (choice 8). What the builder made outside the diff and what became of it. The block CI reads, "## Skill compliance", its seven lines answered.</body>
+    <link>It names the issue and this file.</link>
+    <none>No attribution line, in it or in a commit. git add names each path.</none>
+  </pr>
+  <blueprint>One new row in BLUEPRINT.md, the next number free, G19 today: what this adapter is, that it runs on superx-jeffe, that it keeps specs/adapters/contract.xml, and this issue.</blueprint>
+  <forbid>crates/superx-kernel/**; crates/superx-jeffe/**; crates/superx-antigravity/**; crates/superx-adapter-antigravity/**; schema/**; SUPERX_SCHEMA.md; every other crate; anything under a Claude Code folder, but to read it; the live instance, but by the live test.</forbid>
+
+  <!-- ============================================================ for the operator -->
+  <choices what="decided here; each is the operator's to overturn">
+    <choice n="1" at="carry">The hand-over is a small program of its own beside the adapter, on the old kernel, that goes with the old kernel. It makes the switch exact in both directions. Without give, about 100 lines less, going back would write every line since the switch a second time. The other way is a verb in superx-jeffe that finds a project folder: a change of the kernel, which is done.</choice>
+    <choice n="2" at="contract">The contract becomes version 2: a file kept whole beside the transcripts, and files of no session, which belong to the agent. Nothing changes for Antigravity.</choice>
+    <choice n="3" at="rows, gone">message_captured is no longer written. A session's number of actions on the dashboard grows more slowly from then on. The contract said so already (628, choice 7).</choice>
+    <choice n="4" at="lamp">The lamp is changed first, as its own small task, and the switch for good waits for it. The other way is to switch at once and have a lamp that says "behind" until it is done.</choice>
+    <choice n="5" at="live-test">Switching the old capture off also switches off Claude Desktop and Gemini, since the old one has one switch for the three; the switch of adapter_claude_code alone would switch off the new one too.</choice>
+    <choice n="6" at="parameters">Every 2 seconds, as the old capture, and not 5 as Antigravity.</choice>
+    <choice n="7" at="step 6 e, step 7">A line over 16 MiB or a side file over 32 MiB holds itself alone until the parameter is raised. Nothing is cut.</choice>
+    <choice n="8" at="pr">The copied files bring their 44 excusing markers with them. Approving this file is the yes for those copied, and for no more than three new ones.</choice>
+    <choice n="9" at="the-first-start">A first start without carry.json is refused, unless --fresh is said: one condition, against 700,000 lines written twice.</choice>
+  </choices>
+
+  <spec-checks of="code.xml, every check of kind spec">
+    <check rule="policy-is-a-parameter">parameters; what is fixed and why: rows, fixed.</check>
+    <check rule="a-parameter-is-live-and-cheap">parameters: every pass, one call, by index.</check>
+    <check rule="no-turn-without-progress-or-a-wait">waits.</check>
+    <check rule="failure-backs-off">waits, failures.</check>
+    <check rule="every-call-is-named-and-costed">calls, the-one-scan.</check>
+    <check rule="the-database-is-shared">load-at-most.</check>
+    <check rule="batches-not-rows-not-everything">load-at-most. bulk-write says one row a call for want of a verb; superx-jeffe has the verb, and 624's choice 2 holds.</check>
+    <check rule="backfill-is-the-same-path">pass, volume (first-run): there is no other path.</check>
+    <check rule="independent-work-runs-together-under-a-limit">one-at-a-time.</check>
+    <check rule="a-test-for-every-behaviour">tests.</check>
+    <check rule="a-spec-is-walked-as-running-code">carry, the-first-start, two cursor types, the owner said by the path alone, attr_claude_code_status_secs and the newest line of the old log each came of it.</check>
+    <check rule="a-spec-states-volume">volume.</check>
+    <check rule="a-spec-leaves-no-choice-open">choices.</check>
+  </spec-checks>
+</task>

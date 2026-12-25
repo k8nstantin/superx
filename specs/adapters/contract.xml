@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SuperX: what every adapter writes. Version 1 (2026-12-25). One file, no generator.
+  SuperX: what every adapter writes. Version 2 (2026-12-25). One file, no generator.
   Each adapter is a program of its own, with code of its own. This file is the one thing they share, and it is not code:
   the shape of the rows. An adapter's build spec names this file as binding; an adapter's tests hold it to it.
-  How a claim was checked is said by "proof": read (at origin/main 8ee2bd16).
+  Version 2, for the Claude Code adapter (issue 627): a file kept whole beside the transcripts, and a file that belongs to no
+  session. Everything of version 1 stands as it was, so the Antigravity adapter keeps version 2 without a change.
+  How a claim was checked is said by "proof": read (at origin/main 5b879199).
 -->
-<contract product="SuperX" name="what every adapter writes" version="1" date="2026-12-25" issue="628">
+<contract product="SuperX" name="what every adapter writes" version="2" date="2026-12-25" issue="628 627">
 
   <why>The operator, 2026-12-25: each adapter is encapsulated and independent, and yet part of the whole, so that data is read across all of them. A reader (the interface, the export, recon) asks one question and has the answer for every agent. That holds only when every adapter puts the same thing in the same place.</why>
 
@@ -35,15 +37,15 @@
     </row>
 
     <row table="telemetry_stream" event="transcript_event" is="a line that is not a message, or something that happened to a transcript">
-      <field name="subject, agent">The session's entity and the agent's. Always both.</field>
-      <field name="payload.kind">What it is: the line's own type; unparsed for a line that is not a JSON object; transcript_replaced for a file found shorter than captured; transcript_moved for a session whose file is another one now.</field>
-      <field name="payload.session">The KEY of the session.</field>
+      <field name="subject, agent">The session's entity and the agent's. Always both. For a file of no session, the agent's entity is both.</field>
+      <field name="payload.kind">What it is: the line's own type; unparsed for a line that is not a JSON object; transcript_replaced for a file found shorter than captured; transcript_moved for a session whose file is another one now; file for a file beside the transcripts, kept whole.</field>
+      <field name="payload.session">The KEY of the session. Absent for a file of no session, and for nothing else.</field>
       <field name="payload.file">The full path of the file.</field>
       <field name="payload.offset">For a line: the byte it starts at.</field>
       <field name="payload.raw_text">For a line: its text, always. With payload.lossy true when it was not valid UTF-8.</field>
       <field name="payload.saved_offset, payload.size">For transcript_replaced: the offset that was captured, and the size the file has now.</field>
       <field name="payload.saved_file, payload.saved_offset">For transcript_moved: the file the position named, and its offset.</field>
-      <field name="payload.line">For a line that is JSON: its parsed copy, under the same terms as raw.</field>
+      <field name="payload.line">For a line that is JSON: its parsed copy, under the same terms as raw. For kind file: type, the word file; path, from its project's folder; bytes, its size; modified, its time; content, its text, or its bytes when it is not UTF-8. Such a row has no offset and no raw_text.</field>
       <note>A reader finds a whole line by raw_text or line being there. The export asks exactly that today. (proof: read, export.rs:84)</note>
     </row>
 
@@ -53,10 +55,10 @@
     </row>
 
     <row table="cursor" is="how far a session is captured">
-      <field name="subject">The session. Never a folder, a project or the adapter.</field>
-      <field name="cursor_type">AGENT_transcript_offset, category telemetry.</field>
+      <field name="subject">The session. Never a folder, a project or the adapter. For files of no session, the agent.</field>
+      <field name="cursor_type">AGENT_transcript_offset, category telemetry; and, only for an agent that has files kept whole, AGENT_file_version, category telemetry.</field>
       <field name="last_processed">The offset, as text.</field>
-      <field name="metadata">A session of one file: file, offset, lines. A session of several: files, a map of each full path to its offset and lines. offset is the byte after the last line captured; lines is how many rows that file has given.</field>
+      <field name="metadata">A session of one file: file, offset, lines. A session of several: files, a map of each full path to its offset and lines. offset is the byte after the last line captured; lines is how many rows that file has given. For AGENT_file_version: files, a map of each full path to its bytes and modified (nanoseconds since 1970), as they were when it was last captured; last_processed is then how many files the map holds.</field>
       <note>So what is not captured yet is asked the same way of every agent: the size of the file less its offset in the newest position of its session.</note>
     </row>
 
@@ -66,8 +68,8 @@
   </together>
 
   <today what="where the rows already in the database differ. They stay: nothing is rewritten" proof="read">
-    <differs agent="antigravity">Meets it, but for one field: its capture_error rows have no file. Written from task 628 on.</differs>
-    <differs agent="claude_code">What the old capture wrote: events whose subject is the project folder, a line that is not JSON as an event transcript_raw, positions by project folder, and beside each message an event message_captured. The new Claude Code adapter's spec (issue 627) says what becomes of each.</differs>
+    <differs agent="antigravity">Meets it. Its capture_error rows written before task 628 have no file.</differs>
+    <differs agent="claude_code">What the old capture wrote: events whose subject is the project folder, a line that is not JSON as an event transcript_raw, positions by project folder, and beside each message an event message_captured. The new Claude Code adapter's spec, 627_claude_code_on_jeffe.xml, says what becomes of each.</differs>
     <reader>The interface's lamp "Capture complete" knows one agent, by name, and its positions by project folder (completeness.rs:47-53). Reading every adapter's positions the one way above is a change of the interface, a task of its own.</reader>
   </today>
 
