@@ -6,7 +6,7 @@
 #[allow(dead_code)] // skill-allow: allow — each test file uses its own part of what is shared there
 mod common;
 
-use common::rig::{pass_at, try_pass_at, Rig};
+use common::rig::{pass_at, saved_at, try_pass_at, Rig};
 use common::*;
 use superx_antigravity::names::session_name;
 use superx_antigravity::params::{
@@ -14,7 +14,7 @@ use superx_antigravity::params::{
     ROLES_PARAM, ROOT_PARAM, SWITCH, TRANSCRIPT_PARAM,
 };
 use superx_antigravity::report::Outcome;
-use superx_antigravity::rows::{Saved, CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT, UNPARSED};
+use superx_antigravity::rows::{CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT, UNPARSED};
 use superx_antigravity::Error;
 use superx_jeffe::value::{Object, Value};
 use superx_jeffe::{Call, Reached};
@@ -63,7 +63,7 @@ async fn every_line_is_one_row_once_in_file_order_with_its_text_exact() {
     assert!(unparsed[0].get("lossy").is_none());
     assert_eq!(unparsed[1].get("lossy"), Some(&Value::Bool(true)));
     let end = u64::try_from(bytes.len()).expect("small");
-    assert_eq!(rig.position("conv-a").await, Saved::at(&path, end, 5));
+    assert_eq!(rig.position("conv-a").await, saved_at(&path, end, 5));
 }
 
 /// A line left waiting is captured once, whole, after its newline comes;
@@ -106,7 +106,7 @@ async fn a_restart_resumes_at_the_saved_offset() {
     append(&path, steps(3, 2).as_bytes());
     assert_eq!(pass_at(&mut rig.begin().await, 0).await.lines, 2);
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 5)));
-    assert_eq!(rig.position("conv-a").await.lines, 5);
+    assert_eq!(rig.position("conv-a").await.to.lines, 5);
 }
 
 /// A transcript that shrank is recorded and read again from its start.
@@ -126,7 +126,7 @@ async fn a_transcript_that_shrank_is_recorded_as_replaced_and_read_from_its_star
     assert_eq!(count_of(&replaced[0], "saved_offset"), int_len(&old));
     assert_eq!(count_of(&replaced[0], "size"), int_len(&new));
     assert_eq!(rig.texts("conv-a").await.last(), Some(&bare(&new)));
-    let expected = Saved::at(&path, len(&new), 1);
+    let expected = saved_at(&path, len(&new), 1);
     assert_eq!(rig.position("conv-a").await, expected);
 }
 
@@ -154,7 +154,7 @@ async fn a_cursor_that_names_another_file_is_recorded_as_moved_and_the_file_read
     assert_eq!(text_of(&moved[0], "file"), text(&other));
     assert_eq!(text_of(&moved[0], "saved_file"), text(&old));
     assert_eq!(count_of(&moved[0], "saved_offset"), int_len(&steps(0, 4)));
-    let expected = Saved::at(&other, len(&steps(10, 1)), 1);
+    let expected = saved_at(&other, len(&steps(10, 1)), 1);
     assert_eq!(rig.position("conv-a").await, expected);
 }
 
@@ -178,7 +178,7 @@ async fn a_pattern_changed_and_changed_back_writes_no_line_twice() {
     let third = pass_at(&mut capture, 10).await;
     assert_eq!((first.lines, second.lines, third.lines), (3, 5, 1));
     assert_eq!((third.events, third.batches), (1, 2));
-    let expected = Saved::at(&full, len(&steps(0, 4)), 4);
+    let expected = saved_at(&full, len(&steps(0, 4)), 4);
     assert_eq!(rig.position("conv-a").await, expected);
     let idle = pass_at(&mut capture, 15).await;
     let after = pass_at(&mut rig.begin().await, 20).await;
@@ -196,7 +196,7 @@ async fn a_move_to_an_empty_file_is_recorded_once_in_all_not_once_for_each_start
     pass_at(&mut capture, 0).await;
     put(&old, b"");
     pass_at(&mut capture, 5).await;
-    let emptied = Saved::at(&old, 0, 0);
+    let emptied = saved_at(&old, 0, 0);
     assert_eq!(rig.position("conv-a").await, emptied);
     let new = rig.root.0.join("brain/conv-a/other.jsonl");
     put(&new, b"");
@@ -211,7 +211,7 @@ async fn a_move_to_an_empty_file_is_recorded_once_in_all_not_once_for_each_start
     let moved = rig.events(TRANSCRIPT_EVENT).await;
     let kinds: Vec<_> = moved.iter().filter_map(|e| text_of(e, "kind")).collect();
     assert_eq!(kinds, [REPLACED, MOVED]);
-    assert_eq!(rig.position("conv-a").await, Saved::at(&new, 0, 0));
+    assert_eq!(rig.position("conv-a").await, saved_at(&new, 0, 0));
 }
 
 /// A position that holds no whole offset and lines is a failure of its
@@ -234,7 +234,7 @@ async fn a_cursor_in_a_shape_the_adapter_never_writes_fails_its_transcript() {
     let report = pass_at(&mut restarted, 0).await;
     assert_eq!((report.failed, report.lines), (1, 0));
     assert_eq!(rig.counts().await, before, "nothing written");
-    let right = Saved::at(&path, len(&steps(0, 2)), 2).reached();
+    let right = saved_at(&path, len(&steps(0, 2)), 2).reached();
     rig.set_position("conv-a", right).await;
     assert_eq!(pass_at(&mut restarted, 5).await.lines, 1);
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 3)));
@@ -250,8 +250,8 @@ async fn two_conversations_give_two_sessions_each_with_its_own_cursor() {
     let (sa, sb) = (rig.session("conv-a").await, rig.session("conv-b").await);
     assert_ne!(sa, sb);
     let (pa, pb) = (rig.position("conv-a").await, rig.position("conv-b").await);
-    assert_eq!(pa, Saved::at(&a, len(&steps(0, 2)), 2));
-    assert_eq!(pb, Saved::at(&b, len(&steps(0, 3)), 3));
+    assert_eq!(pa, saved_at(&a, len(&steps(0, 2)), 2));
+    assert_eq!(pb, saved_at(&b, len(&steps(0, 3)), 3));
     assert_eq!(rig.texts("conv-a").await.len(), 2);
     assert_eq!(rig.texts("conv-b").await.len(), 3);
 }
@@ -351,7 +351,7 @@ async fn a_line_of_too_many_parts_keeps_its_text_alone() {
     assert_eq!(messages.len(), 1);
     assert!(messages[0].get("raw").is_none());
     assert_eq!(rig.texts("conv-a").await, std::slice::from_ref(&many));
-    let expected = Saved::at(&path, len(&many) + 1, 1);
+    let expected = saved_at(&path, len(&many) + 1, 1);
     assert_eq!(rig.position("conv-a").await, expected);
 }
 
@@ -525,7 +525,7 @@ async fn a_line_longer_than_the_bound_waits_in_silence_until_the_bound_is_raised
     rig.set(&capture, LINE_BYTES_PARAM, int(bound)).await;
     let first = pass_at(&mut capture, 0).await;
     assert_eq!((first.lines, first.batches, first.failed), (1, 1, 1));
-    let before = Saved::at(&path, len(&short), 1);
+    let before = saved_at(&path, len(&short), 1);
     assert_eq!(rig.position("conv-a").await, before);
     let errors = rig.events(CAPTURE_ERROR).await;
     assert_eq!(errors.len(), 1);
@@ -567,7 +567,7 @@ async fn a_file_many_times_the_read_is_captured_whole_over_passes() {
     let messages = format!("{}{long}{}", steps(0, 40), steps(41, 9));
     for (conversation, path) in ["conv-a", "conv-b"].iter().zip(&paths) {
         assert_eq!(rig.texts(conversation).await, lines_of(&messages));
-        let expected = Saved::at(path, len(&bytes), 51);
+        let expected = saved_at(path, len(&bytes), 51);
         assert_eq!(rig.position(conversation).await, expected);
     }
     assert_eq!(rig.events(TRANSCRIPT_EVENT).await.len(), 2, "not json");

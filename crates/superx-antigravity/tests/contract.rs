@@ -7,11 +7,11 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::rig::{id_of, pass_at, Rig};
+use common::rig::{id_of, pass_at, saved_at, Rig};
 use common::*;
 use superx_antigravity::names::own_types;
 use superx_antigravity::params::{POLL_SECS_PARAM, ROLES_PARAM};
-use superx_antigravity::rows::{Saved, CAPTURE_ERROR, TRANSCRIPT_EVENT};
+use superx_antigravity::rows::{CAPTURE_ERROR, TRANSCRIPT_EVENT};
 use superx_jeffe::value::{Object, RecordId, ToSql, Value};
 use superx_jeffe::Table;
 
@@ -274,7 +274,7 @@ async fn it_goes_on_from_the_rows_of_the_old_adapter() {
     );
     assert_eq!(id_of(&messages[0], "agent"), id_of(&entities[1], "id"));
     let end = u64::try_from(steps(0, 5).len()).expect("small");
-    assert_eq!(rig.position("conv-a").await, Saved::at(&path, end, 5));
+    assert_eq!(rig.position("conv-a").await, saved_at(&path, end, 5));
 
     let now = rig.rows(Table::Cursor).await;
     let shape = |row: &Object| -> Vec<String> {

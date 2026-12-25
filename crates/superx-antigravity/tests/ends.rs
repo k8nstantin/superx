@@ -6,11 +6,11 @@
 mod common;
 
 use common::gate::Act;
-use common::rig::{pass_at, try_pass_at, Rig};
+use common::rig::{pass_at, saved_at, try_pass_at, Rig};
 use common::*;
 use superx_antigravity::params::{PASS_BYTES_PARAM, TRANSCRIPT_PARAM};
 use superx_antigravity::report::Cut;
-use superx_antigravity::rows::{Saved, CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT};
+use superx_antigravity::rows::{CAPTURE_ERROR, MOVED, REPLACED, TRANSCRIPT_EVENT};
 use superx_jeffe::Call;
 
 fn len(s: &str) -> u64 {
@@ -46,7 +46,7 @@ async fn much_to_do() -> Rig {
     pass_at(&mut capture, 0).await;
     rig.set(&capture, PASS_BYTES_PARAM, int(256)).await;
     put(&b, steps(9, 1).as_bytes());
-    let elsewhere = Saved::at(std::path::Path::new("made-up/other.jsonl"), 7, 1);
+    let elsewhere = saved_at(std::path::Path::new("made-up/other.jsonl"), 7, 1);
     rig.set_position("conv-c", elsewhere.reached()).await;
     rig.root.write("conv-a", steps(0, 6).as_bytes());
     rig
@@ -84,7 +84,7 @@ async fn each_is_there_once(rig: &Rig, nth: usize) {
     assert_eq!(rig.texts("conv-c").await, both(&two, &two), "{nth}");
     assert_eq!(kinds(rig).await, [REPLACED, MOVED], "{nth}");
     let a = rig.root.transcript("conv-a");
-    let at_end = Saved::at(&a, len(&steps(0, 6)), 6);
+    let at_end = saved_at(&a, len(&steps(0, 6)), 6);
     assert_eq!(rig.position("conv-a").await, at_end, "{nth}");
 }
 
@@ -129,7 +129,7 @@ async fn a_write_not_known_to_be_done_is_sent_again_first_and_its_lines_are_ther
         let made = rig.gate.made();
         assert_eq!(made, [Call::Values, Call::Write, Call::Write]);
         assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 4)));
-        assert_eq!(rig.position("conv-a").await.lines, 4);
+        assert_eq!(rig.position("conv-a").await.to.lines, 4);
         assert_eq!(rig.events(CAPTURE_ERROR).await.len(), 0);
     }
 }
@@ -182,7 +182,7 @@ async fn a_batch_kept_goes_before_the_file_the_pattern_names_now() {
         let texts = lines_of(&format!("{}{}", steps(0, 3), steps(10, 2)));
         assert_eq!(rig.texts("conv-a").await, texts);
         assert_eq!(kinds(&rig).await, [MOVED]);
-        let at_end = Saved::at(&other, len(&steps(10, 2)), 2);
+        let at_end = saved_at(&other, len(&steps(10, 2)), 2);
         assert_eq!(rig.position("conv-a").await, at_end);
         assert!(!pass_at(&mut rig.begin_as_it_is().await, 0).await.wrote());
     }
@@ -198,7 +198,7 @@ async fn a_write_that_fails_mid_read_resumes_at_the_line_that_failed() {
     rig.gate.at(Call::Write, 3, Act::Conflict);
     let failed = pass_at(&mut capture, 0).await;
     assert_eq!((failed.failed, failed.lines, failed.batches), (1, 500, 1));
-    let so_far = Saved::at(&path, len(&steps(0, 500)), 500);
+    let so_far = saved_at(&path, len(&steps(0, 500)), 500);
     assert_eq!(rig.position("conv-a").await, so_far);
     assert_eq!(pass_at(&mut capture, 5).await.lines, 700);
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 1_200)));
@@ -251,7 +251,7 @@ async fn a_batch_refused_for_good_is_narrowed_down_to_the_line_refused() {
     let second = pass_at(&mut capture, 5).await;
     assert_eq!((second.failed, second.lines, second.events), (1, 5, 1));
     assert_eq!(rig.texts("conv-a").await, lines_of(&steps(0, 5)));
-    let there = Saved::at(&a, len(&steps(0, 5)), 5);
+    let there = saved_at(&a, len(&steps(0, 5)), 5);
     assert_eq!(rig.position("conv-a").await, there);
     assert_eq!(pass_at(&mut capture, 10).await.failed, 0, "it waits");
     assert_eq!(pass_at(&mut capture, 15).await.lines, 0, "still refused");

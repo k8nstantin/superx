@@ -2,6 +2,7 @@
 //! its passes at times the test gives, its parameters set as the operator sets
 //! them, and what is in the database read back row by row.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use superx_antigravity::capture::Capture;
 use superx_antigravity::names::{session_name, Names, CURSOR_TYPE};
 use superx_antigravity::params::ROOT_PARAM;
 use superx_antigravity::report::Report;
-use superx_antigravity::rows::Saved;
+use superx_antigravity::rows::{Reach, Saved};
 use superx_jeffe::value::{Object, RecordId, SurrealValue, Value};
 use superx_jeffe::{Database, Kernel, Limits, MachineClock, Position, Reached, Substrate, Table};
 use surrealdb::engine::any::Any;
@@ -242,6 +243,11 @@ impl Rig {
         let newest = positions.iter().max_by_key(|p| p.valid_from);
         Saved::of(newest.expect("a position")).expect("one the adapter wrote")
     }
+}
+
+/// The transcript at `path` captured to `offset`, which gave `lines` rows.
+pub fn saved_at(path: &Path, offset: u64, lines: u64) -> Saved {
+    Saved::at(path, Reach { offset, lines })
 }
 
 fn object_of(value: Value) -> Object {

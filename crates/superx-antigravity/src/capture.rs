@@ -21,7 +21,7 @@ use crate::follow::{follow, record_failure, Held, On};
 use crate::names::Names;
 use crate::params::{self, Params, Resolved, Setting, Source};
 use crate::report::{Cut, Outcome, Report};
-use crate::rows::Saved;
+use crate::rows::{Reach, Saved};
 use crate::transcript::{self, Pattern, Place};
 use crate::waits::Waits;
 use crate::{Error, Result, ADAPTER_NAME};
@@ -44,9 +44,8 @@ pub enum InFlight {
 pub struct Progress {
     /// The transcript.
     pub place: Place,
-    /// The offset captured up to and the rows it gave; none while they are not
-    /// known.
-    pub captured: Option<(u64, u64)>,
+    /// How far it is captured; none while that is not known.
+    pub captured: Option<Reach>,
     /// Why its last try failed, and when it is tried again: none when it waits
     /// for the parameter that bounds a line.
     pub failed: Option<(String, Option<Duration>)>,

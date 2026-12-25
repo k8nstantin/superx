@@ -33,25 +33,31 @@ const OFFSET: &str = "offset";
 /// The rows a file has given since its offset was last 0, in a position.
 const LINES: &str = "lines";
 
+/// How far a transcript is captured.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reach {
+    /// The byte offset captured up to.
+    pub offset: u64,
+    /// The rows given since the offset was last 0.
+    pub lines: u64,
+}
+
 /// What a position this adapter wrote says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Saved {
     /// The transcript it was written for.
     pub file: String,
-    /// The byte offset captured up to.
-    pub offset: u64,
-    /// The lines captured.
-    pub lines: u64,
+    /// How far that was captured.
+    pub to: Reach,
 }
 
 impl Saved {
-    /// This place in the transcript at `path`.
+    /// The transcript at `path`, captured `to` there.
     #[must_use]
-    pub fn at(path: &Path, offset: u64, lines: u64) -> Self {
+    pub fn at(path: &Path, to: Reach) -> Self {
         Self {
             file: path.to_string_lossy().into_owned(),
-            offset,
-            lines,
+            to,
         }
     }
 
@@ -74,8 +80,7 @@ impl Saved {
         };
         Ok(Self {
             file: file.clone(),
-            offset,
-            lines,
+            to: Reach { offset, lines },
         })
     }
 
@@ -89,11 +94,11 @@ impl Saved {
     #[must_use]
     pub fn reached(&self) -> Reached {
         Reached {
-            last_processed: Some(self.offset.to_string()),
+            last_processed: Some(self.to.offset.to_string()),
             metadata: Some(object([
                 (FILE, Value::String(self.file.clone())),
-                (OFFSET, number(self.offset)),
-                (LINES, number(self.lines)),
+                (OFFSET, number(self.to.offset)),
+                (LINES, number(self.to.lines)),
             ])),
         }
     }
@@ -147,13 +152,10 @@ impl Whose<'_> {
         self.transcript_event(UNPARSED, fields)
     }
 
-    /// A transcript of `size` bytes, shorter than the `saved_offset` captured.
+    /// A transcript of `size` bytes, fewer than it `was` captured to.
     #[must_use]
-    pub fn replaced(&self, saved_offset: u64, size: u64) -> Line {
-        let fields = object([
-            ("saved_offset", number(saved_offset)),
-            ("size", number(size)),
-        ]);
+    pub fn replaced(&self, was: Reach, size: u64) -> Line {
+        let fields = object([("saved_offset", number(was.offset)), ("size", number(size))]);
         self.transcript_event(REPLACED, fields)
     }
 
@@ -162,7 +164,7 @@ impl Whose<'_> {
     pub fn moved(&self, was: &Saved) -> Line {
         let fields = object([
             ("saved_file", Value::String(was.file.clone())),
-            ("saved_offset", number(was.offset)),
+            ("saved_offset", number(was.to.offset)),
         ]);
         self.transcript_event(MOVED, fields)
     }

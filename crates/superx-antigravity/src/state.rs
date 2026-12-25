@@ -132,6 +132,13 @@ impl State {
     }
 }
 
+/// When it is written again after a failure, and the wait that came of it.
+#[derive(Debug, Clone, Copy)]
+struct Failing {
+    next: Duration,
+    wait: Duration,
+}
+
 /// Keeps the file as the adapter goes: written after a pass in which what it
 /// says changed. When that fails, capture goes on and it is tried again at
 /// growing waits.
@@ -141,8 +148,8 @@ pub struct Keeper {
     /// The time of day at which the passes' clock was at zero.
     zero: DateTime<Utc>,
     written: Option<State>,
-    /// When it is tried again after a failure, and the wait that came of it.
-    failing: Option<(Duration, Duration)>,
+    /// What a failure to write it left to wait for.
+    failing: Option<Failing>,
 }
 
 impl Keeper {
@@ -165,7 +172,7 @@ impl Keeper {
         pass_failed: Option<(String, Duration)>,
         now: Duration,
     ) {
-        if self.failing.is_some_and(|(next, _)| now < next) {
+        if self.failing.is_some_and(|failing| now < failing.next) {
             return;
         }
         let mut state = self.state_of(capture, pass_failed, now);
@@ -183,8 +190,11 @@ impl Keeper {
     }
 
     fn failed(&mut self, e: &Error, now: Duration, params: &Params) {
-        let wait = retry_wait(self.failing.map(|(_, wait)| wait), params);
-        self.failing = Some((now.saturating_add(wait), wait));
+        let wait = retry_wait(self.failing.map(|failing| failing.wait), params);
+        self.failing = Some(Failing {
+            next: now.saturating_add(wait),
+            wait,
+        });
         tracing::warn!(target: ADAPTER_NAME, file = %self.path.display(), error = %e, retry_in_secs = wait.as_secs(), "what status shows could not be written down; it is written after retry_in_secs");
     }
 
@@ -201,8 +211,8 @@ impl Keeper {
         let captured = |p: Progress| Captured {
             conversation: p.place.conversation,
             file: p.place.path.to_string_lossy().into_owned(),
-            offset: p.captured.map(|(offset, _)| offset),
-            lines: p.captured.map(|(_, lines)| lines),
+            offset: p.captured.map(|to| to.offset),
+            lines: p.captured.map(|to| to.lines),
             failed: p.failed.map(|(error, next)| trouble(error, next)),
         };
         State {

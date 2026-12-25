@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use crate::line::{self, Written};
 use crate::params::{Params, Source};
 use crate::report::Report;
-use crate::rows::{Saved, Whose};
+use crate::rows::{Reach, Saved, Whose};
 use crate::transcript::{self, Line, Place, Read};
 use crate::{within, Error, Result, ADAPTER_NAME};
 
@@ -33,8 +33,7 @@ enum What {
 struct Ready {
     batch: Batch,
     what: What,
-    offset: u64,
-    lines: u64,
+    to: Reach,
     /// The blank lines passed over: no row.
     blank: u64,
 }
@@ -43,10 +42,8 @@ struct Ready {
 pub struct Held {
     place: Place,
     session: RecordId,
-    /// The offset captured up to.
-    offset: u64,
-    /// The rows written since the offset was last 0.
-    lines: u64,
+    /// How far it is captured.
+    to: Reach,
     /// Whether where transcripts are was changed since the session's position
     /// was read, so that it may name another file now.
     stale: bool,
@@ -70,8 +67,7 @@ impl Held {
         let mut held = Self {
             place,
             session,
-            offset: 0,
-            lines: 0,
+            to: Reach::default(),
             stale: false,
             moved_from: None,
             kept: None,
@@ -79,7 +75,7 @@ impl Held {
             settled_bytes: None,
         };
         if let Some(own) = was.as_ref().filter(|was| was.names(&held.place.path)) {
-            (held.offset, held.lines) = (own.offset, own.lines);
+            held.to = own.to;
         }
         held.sighted(was);
         held
@@ -117,42 +113,40 @@ impl Held {
         &self.place
     }
 
-    /// The offset captured up to, and the rows written for it.
+    /// How far it is captured.
     #[must_use]
-    pub fn progress(&self) -> (u64, u64) {
-        (self.offset, self.lines)
+    pub fn progress(&self) -> Reach {
+        self.to
     }
 
     /// The position as it stands, for an event that moves nothing: while a
     /// move is not recorded, still the other file's.
     fn position(&self) -> Reached {
         self.moved_from.as_ref().map_or_else(
-            || Saved::at(&self.place.path, self.offset, self.lines).reached(),
+            || Saved::at(&self.place.path, self.to).reached(),
             Saved::reached,
         )
     }
 
-    fn ready(&self, on: &On<'_>, what: What, (offset, lines): (u64, u64)) -> Ready {
+    fn ready(&self, on: &On<'_>, what: What, to: Reach) -> Ready {
         Ready {
             batch: on
                 .kernel
                 .batch(&self.session, on.cursor_type, Reached::default()),
             what,
-            offset,
-            lines,
+            to,
             blank: 0,
         }
     }
 
     /// An empty batch of lines, from the offset held.
     fn lines_from_here(&self, on: &On<'_>) -> Ready {
-        self.ready(on, What::Lines, self.progress())
+        self.ready(on, What::Lines, self.to)
     }
 
     /// `ready` is in the database: what is held moves.
     fn landed(&mut self, ready: Ready, rows: u64, report: &mut Report) {
-        let before = self.offset;
-        (self.offset, self.lines) = (ready.offset, ready.lines);
+        let before = std::mem::replace(&mut self.to, ready.to);
         report.batches += 1;
         report.blank += ready.blank;
         match ready.what {
@@ -166,10 +160,10 @@ impl Held {
             What::Moved(was) => {
                 report.events += rows;
                 self.moved_from = None;
-                log_moved(&self.place, &was, self.offset);
+                log_moved(&self.place, &was, self.to);
             }
         }
-        self.one_by_one_to = self.one_by_one_to.filter(|to| self.offset < *to);
+        self.one_by_one_to = self.one_by_one_to.filter(|to| self.to.offset < *to);
     }
 }
 
@@ -218,22 +212,22 @@ pub async fn follow(
     };
     if let Some(was) = held.moved_from.clone() {
         let row = held.whose(on.agent).moved(&was);
-        let ready = held.ready(on, What::Moved(was), held.progress());
+        let ready = held.ready(on, What::Moved(was), held.to);
         happened(on, held, ready, row, report).await?;
     }
     if held.settled_bytes == Some(size) || on.is_stopped() {
         return Ok(());
     }
     held.settled_bytes = None;
-    if size < held.offset {
-        let row = held.whose(on.agent).replaced(held.offset, size);
-        let ready = held.ready(on, What::Replaced { size }, (0, 0));
+    if size < held.to.offset {
+        let row = held.whose(on.agent).replaced(held.to, size);
+        let ready = held.ready(on, What::Replaced { size }, Reach::default());
         happened(on, held, ready, row, report).await?;
     }
     if on.is_stopped() {
         return Ok(());
     }
-    if size > held.offset {
+    if size > held.to.offset {
         return read_on(on, held, report).await;
     }
     held.settled_bytes = Some(size);
@@ -291,7 +285,7 @@ pub async fn record_failure(
 /// to be sent again; refused for good, it is let go, and when it held more
 /// than one line those go one by one from the next try on.
 async fn send(on: &On<'_>, held: &mut Held, mut ready: Ready, report: &mut Report) -> Result<()> {
-    let to = Saved::at(&held.place.path, ready.offset, ready.lines);
+    let to = Saved::at(&held.place.path, ready.to);
     ready.batch.reached(to.reached());
     match on.kernel.write(&ready.batch).await {
         Ok(written) => {
@@ -305,8 +299,8 @@ async fn send(on: &On<'_>, held: &mut Held, mut ready: Ready, report: &mut Repor
             let e = Error::from(e);
             if !e.is_refusal() {
                 held.kept = Some(ready);
-            } else if ready.lines.saturating_sub(held.lines) > 1 {
-                held.one_by_one_to = Some(ready.offset);
+            } else if ready.to.lines.saturating_sub(held.to.lines) > 1 {
+                held.one_by_one_to = Some(ready.to.offset);
             }
             Err(e)
         }
@@ -328,7 +322,7 @@ async fn read_on(on: &On<'_>, held: &mut Held, report: &mut Report) -> Result<()
         chunk_bytes: on.params.pass_bytes,
         line_bytes_max: on.params.line_bytes_max,
     };
-    let from = held.offset;
+    let from = held.to.offset;
     let read = {
         let path = &held.place.path;
         let reading = async {
@@ -353,7 +347,7 @@ async fn read_on(on: &On<'_>, held: &mut Held, report: &mut Report) -> Result<()
         });
     }
     if read.more {
-        report.more |= held.offset > from;
+        report.more |= held.to.offset > from;
     } else {
         held.settled_bytes = Some(read.reached());
     }
@@ -380,11 +374,11 @@ async fn write_lines(
                 filling = held.lines_from_here(on);
                 filling.batch.push(*row); // an empty batch takes any row
             }
-            filling.lines += 1;
+            filling.to.lines += 1;
         } else {
             filling.blank += 1;
         }
-        filling.offset = line.end();
+        filling.to.offset = line.end();
         if held.one_by_one_to.is_some_and(|to| line.offset < to) {
             send(on, held, filling, report).await?;
             filling = held.lines_from_here(on);
@@ -394,7 +388,7 @@ async fn write_lines(
     if on.is_stopped() {
         return Ok(Lines::Stopped);
     }
-    if filling.offset > held.offset {
+    if filling.to.offset > held.to.offset {
         send(on, held, filling, report).await?;
     }
     Ok(Lines::All)
@@ -417,16 +411,16 @@ fn row_of(on: &On<'_>, held: &Held, line: Line<'_>) -> Option<Row> {
     }
 }
 
-fn log_moved(place: &Place, was: &Saved, offset: u64) {
-    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_file = %was.file, saved_offset = was.offset, offset, "the session's position named another file: this one is read from offset on");
+fn log_moved(place: &Place, was: &Saved, to: Reach) {
+    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_file = %was.file, saved_offset = was.to.offset, offset = to.offset, "the session's position named another file: this one is read from offset on");
 }
 
-fn log_replaced(place: &Place, saved_offset: u64, size: u64) {
-    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_offset, size, "the transcript is shorter than captured: read from the start");
+fn log_replaced(place: &Place, was: Reach, size: u64) {
+    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_offset = was.offset, size, "the transcript is shorter than captured: read from the start");
 }
 
 fn log_there_already(place: &Place, to: &Saved, rows: usize) {
-    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), offset = to.offset, rows, "a batch that got no answer had been written: it is there once");
+    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), offset = to.to.offset, rows, "a batch that got no answer had been written: it is there once");
 }
 
 fn log_text_alone(place: &Place, offset: u64, why: superx_jeffe::NoCopy) {
