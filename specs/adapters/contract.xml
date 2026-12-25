@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX: what every adapter writes. Version 1 (2026-12-25). One file, no generator.
+  Each adapter is a program of its own, with code of its own. This file is the one thing they share, and it is not code:
+  the shape of the rows. An adapter's build spec names this file as binding; an adapter's tests hold it to it.
+  How a claim was checked is said by "proof": read (at origin/main 8ee2bd16).
+-->
+<contract product="SuperX" name="what every adapter writes" version="1" date="2026-12-25" issue="628">
+
+  <why>The operator, 2026-12-25: each adapter is encapsulated and independent, and yet part of the whole, so that data is read across all of them. A reader (the interface, the export, recon) asks one question and has the answer for every agent. That holds only when every adapter puts the same thing in the same place.</why>
+
+  <independent what="what no adapter does">
+    <rule id="own-program">An adapter is its own crate, its own executable and its own process. It is linked into nothing and no crate depends on it. It uses the kernel, superx-jeffe, as a library, by its public verbs, and nothing else of SuperX.</rule>
+    <rule id="own-code">It shares no code with another adapter. What two need, each has. So a change for one agent touches one crate, and is tested and deployed alone.</rule>
+    <rule id="own-data">It writes rows of its own agent and its own sessions alone, and reads back nothing but its own names, parameters and positions. It never reads what another adapter wrote.</rule>
+    <rule id="own-failure">It stops, fails and restarts without another noticing.</rule>
+  </independent>
+
+  <together what="the rows, the same for every adapter">
+    <names>
+      <name of="the adapter">adapter_AGENT, a module of kind adapter. It registers when it starts and marks itself starting, active, failed or disabled.</name>
+      <name of="the agent">AGENT, one word in lower case: antigravity, claude_code.</name>
+      <name of="a session">AGENT/KEY, KEY being the agent's own id for the conversation. Its descriptor holds name, session (the KEY) and locator (the file of its main transcript). The kernel writes it.</name>
+      <name of="a parameter">attr_AGENT_WHAT, on the adapter's own entity, with a fallback in its code. The switch is attr_module_status, for all.</name>
+    </names>
+
+    <row table="message" is="a line of the conversation: something said, thought, called or answered">
+      <field name="session, agent">The two entities. Every message has both.</field>
+      <field name="role">One of four words, for every agent: user, the operator's own words; assistant, the model; tool, what a tool answered; system, everything else. An adapter turns its agent's words into these.</field>
+      <field name="content">The readable text; empty when the line has none. Never shortened.</field>
+      <field name="raw">The parsed copy, with the agent's own field names, untouched. Absent when the engine would not take it; then the text alone stands.</field>
+      <field name="raw_text">The line exactly as the agent wrote it, without its newline. Always there.</field>
+      <field name="seq">The agent's own number for the line, when it gives one.</field>
+      <field name="emitted_at">The agent's own time for the line, when it gives one that is a time.</field>
+    </row>
+
+    <row table="telemetry_stream" event="transcript_event" is="a line that is not a message, or something that happened to a transcript">
+      <field name="subject, agent">The session's entity and the agent's. Always both.</field>
+      <field name="payload.kind">What it is: the line's own type; unparsed for a line that is not a JSON object; transcript_replaced for a file found shorter than captured; transcript_moved for a session whose file is another one now.</field>
+      <field name="payload.session">The KEY of the session.</field>
+      <field name="payload.file">The full path of the file.</field>
+      <field name="payload.offset">For a line: the byte it starts at.</field>
+      <field name="payload.raw_text">For a line: its text, always. With payload.lossy true when it was not valid UTF-8.</field>
+      <field name="payload.saved_offset, payload.size">For transcript_replaced: the offset that was captured, and the size the file has now.</field>
+      <field name="payload.saved_file, payload.saved_offset">For transcript_moved: the file the position named, and its offset.</field>
+      <field name="payload.line">For a line that is JSON: its parsed copy, under the same terms as raw.</field>
+      <note>A reader finds a whole line by raw_text or line being there. The export asks exactly that today. (proof: read, export.rs:84)</note>
+    </row>
+
+    <row table="telemetry_stream" event="capture_error" is="a try that failed because of the file or the line">
+      <field name="subject, agent">The session's entity and the agent's.</field>
+      <field name="payload.source, payload.file, payload.error">The session's name, the file, and why. Never a line's text.</field>
+    </row>
+
+    <row table="cursor" is="how far a session is captured">
+      <field name="subject">The session. Never a folder, a project or the adapter.</field>
+      <field name="cursor_type">AGENT_transcript_offset, category telemetry.</field>
+      <field name="last_processed">The offset, as text.</field>
+      <field name="metadata">A session of one file: file, offset, lines. A session of several: files, a map of each full path to its offset and lines. offset is the byte after the last line captured; lines is how many rows that file has given.</field>
+      <note>So what is not captured yet is asked the same way of every agent: the size of the file less its offset in the newest position of its session.</note>
+    </row>
+
+    <rule id="whole-and-once">Every line of every transcript is one row, whole, once, in the file's order. The cases where a line can be there twice are named in the adapter's own spec.</rule>
+    <rule id="rows-and-position-together">The rows and the position after them are one write of the kernel: both or neither.</rule>
+    <rule id="nothing-parsed-away">An adapter does not count, sum up, join or leave out. What the agents' own fields mean is the reader's to know.</rule>
+  </together>
+
+  <today what="where the rows already in the database differ. They stay: nothing is rewritten" proof="read">
+    <differs agent="antigravity">Meets it, but for one field: its capture_error rows have no file. Written from task 628 on.</differs>
+    <differs agent="claude_code">What the old capture wrote: events whose subject is the project folder, a line that is not JSON as an event transcript_raw, positions by project folder, and beside each message an event message_captured. The new Claude Code adapter's spec (issue 627) says what becomes of each.</differs>
+    <reader>The interface's lamp "Capture complete" knows one agent, by name, and its positions by project folder (completeness.rs:47-53). Reading every adapter's positions the one way above is a change of the interface, a task of its own.</reader>
+  </today>
+
+  <held-by>Each adapter has one test that captures a fixture with every kind of line and holds every row written to the fields above, and says a field this file does not name as a fault. The test is written in each crate; it is not shared.</held-by>
+  <change>By the operator alone. The version goes up, and the adapters it touches are named.</change>
+</contract>
