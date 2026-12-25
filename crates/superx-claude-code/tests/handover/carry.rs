@@ -162,11 +162,7 @@ async fn ended_at_any_call_of_the_taking_the_next_start_takes_it_again_to_the_sa
     };
     // The first call is made as the kernel connects.
     let cases = (2..=calls).flat_map(|nth| [(nth, Act::Hold), (nth, Act::HoldAnswer)]);
-    let cases = cases.map(|(nth, act)| goes_on_after_the_end_at(nth, act));
-    let mut running: tokio::task::JoinSet<()> = cases.collect();
-    while let Some(done) = running.join_next().await {
-        done.expect("the case holds");
-    }
+    all_of(cases.map(|(nth, act)| goes_on_after_the_end_at(nth, act))).await;
 }
 
 async fn goes_on_after_the_end_at(nth: usize, act: Act) {

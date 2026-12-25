@@ -193,3 +193,23 @@ pub fn count_of(o: &Object, key: &str) -> Option<i64> {
         }
     })
 }
+
+/// Every one of `cases`, each a task of its own, as many at a time as the
+/// machine has cores.
+pub async fn all_of<F>(cases: impl IntoIterator<Item = F>)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let most = std::thread::available_parallelism().expect("cores").get();
+    let mut running = tokio::task::JoinSet::new();
+    for case in cases {
+        if running.len() == most {
+            let done = running.join_next().await.expect("one runs");
+            done.expect("the case holds");
+        }
+        running.spawn(case);
+    }
+    while let Some(done) = running.join_next().await {
+        done.expect("the case holds");
+    }
+}

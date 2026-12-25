@@ -69,16 +69,6 @@ async fn much_to_do() -> Rig {
     rig
 }
 
-/// Every one of `cases`, each a task of its own and all at once.
-async fn all<F: std::future::Future<Output = ()> + Send + 'static>(
-    cases: impl IntoIterator<Item = F>,
-) {
-    let mut running: tokio::task::JoinSet<()> = cases.into_iter().collect();
-    while let Some(done) = running.join_next().await {
-        done.expect("the case holds");
-    }
-}
-
 /// The process ended by `act` at the `nth` call of its life, then started
 /// anew: the rows are those of a life never ended.
 async fn ended_at(nth: usize, act: Act) {
@@ -131,7 +121,7 @@ async fn ended_at_any_call_the_next_start_has_each_line_and_event_once() {
     let calls = rig.gate.made().len();
     assert!(calls > 12, "{calls} calls in a life");
     let cases = (1..=calls).flat_map(|nth| [(nth, Act::Hold), (nth, Act::HoldAnswer)]);
-    all(cases.map(|(nth, act)| ended_at(nth, act))).await;
+    all_of(cases.map(|(nth, act)| ended_at(nth, act))).await;
 }
 
 /// A write that landed and lost its answer, one that never landed, and one
@@ -390,7 +380,7 @@ async fn that_a_transcript_was_replaced_is_recorded_once_whatever_its_write_does
         assert_eq!(rig.texts("conv-b").await.len(), 3 + 1);
     }
     let acts = [Act::Conflict, Act::LoseAnswer, Act::Lose, Act::Refuse];
-    all(acts.map(at_first)).await;
+    all_of(acts.map(at_first)).await;
 }
 
 /// A capture_error that cannot be written holds nothing up and is not sent
