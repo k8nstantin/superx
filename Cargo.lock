@@ -3804,12 +3804,11 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
- "superx-kernel",
+ "superx-jeffe",
  "surrealdb",
  "thiserror",
  "tokio",
  "tracing",
- "tracing-appender",
  "tracing-subscriber",
 ]
 

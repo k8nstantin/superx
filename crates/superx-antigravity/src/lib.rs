@@ -1,27 +1,24 @@
 //! The Antigravity capture adapter (#628): its own executable,
-//! `superx-antigravity`, beside the `superx` daemon and independent
-//! of it. It follows the text transcript Antigravity (Google's terminal
-//! agent, `agy`) writes for each conversation and captures every line, whole
-//! and once, into the kernel's `message` and `telemetry_stream` tables
-//! through the kernel's public verbs.
+//! `superx-antigravity`, on the kernel `superx-jeffe`. It follows the text
+//! transcript Antigravity (Google's terminal agent, `agy`) writes for each
+//! conversation and captures every line, whole and once, as rows of the shape
+//! every adapter writes (`specs/adapters/contract.xml`).
 //!
-//! Forked from `crates/superx-adapter-antigravity` on 2026-12-25 (#628), which
-//! stays as it is until the operator takes it away.
+//! Forked on 2026-12-25 from `crates/superx-adapter-antigravity`, which runs on
+//! the old kernel and stays until the operator takes it away: the names in the
+//! database, the parameters and the saved positions are the same, so either
+//! goes on where the other stopped. No crate depends on this one, and it shares
+//! no code with another adapter.
 //!
-//! It is in no kernel list (`ADAPTERS`, `KERNEL_MODULES`) and no crate
-//! depends on it: a hang, a crash or an error in it cannot reach capture or
-//! another adapter, and it is added and removed without touching the kernel.
-//!
-//! - [`transcript`] finds transcripts and cuts complete lines;
-//! - [`line`] turns one line into what is written;
-//! - [`store`] is every call to the database;
-//! - [`capture`] is one pass, [`follow`] one try of one transcript,
-//!   [`report`] what a pass did;
-//! - [`params`] the parameters, [`registry`] the registry order,
-//!   [`instance`] the instance;
+//! - [`transcript`] finds transcripts and cuts complete lines; [`line`] says
+//!   what one line is; [`rows`] what is written for it;
+//! - [`capture`] is one pass, [`follow`] one try of one transcript, [`waits`]
+//!   what failed and is left alone for a while, [`report`] what a pass did;
+//! - [`names`] what the adapter is called in the database, and its start;
+//!   [`params`] its parameters; [`instance`] the instance;
 //! - [`serve`] the running process: its loop, its waits and its stop;
 //!   [`daemon`] starting and stopping it from outside;
-//! - [`status`] status.
+//! - [`state`] what the running adapter writes down for [`status`] to show.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -32,29 +29,22 @@ pub mod daemon;
 pub mod follow;
 pub mod instance;
 pub mod line;
+pub mod names;
 pub mod params;
-pub mod registry;
 pub mod report;
+pub mod rows;
 pub mod serve;
+pub mod state;
 pub mod status;
-pub mod store;
 pub mod transcript;
+pub mod waits;
+
+use superx_jeffe::value::{RecordId, ToSql};
+use superx_jeffe::{Failure, KernelError, Outcome};
 
 /// The adapter's registry name, the name of its folder in the instance, and
 /// the target of its log lines.
 pub const ADAPTER_NAME: &str = "adapter_antigravity";
-
-/// The agent it captures: a session is named `antigravity/<conversation id>`.
-pub const AGENT_NAME: &str = "antigravity";
-
-/// The cursor type of a transcript's read position.
-pub const CURSOR_TYPE: &str = "antigravity_transcript_offset";
-
-/// The cursor type's category, as every capture cursor's.
-pub const CURSOR_CATEGORY: &str = "telemetry";
-
-/// What the cursor type records.
-pub const CURSOR_DESCRIPTION: &str = "Antigravity transcript read position (byte offset)";
 
 /// The executable's name, as the system reports a running one.
 pub const EXE_NAME: &str = "superx-antigravity";
@@ -66,17 +56,9 @@ pub const LOCK_FILE: &str = "superx-adapter-antigravity.lock";
 /// What went wrong. Each kind is a value; none is matched by its text.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The kernel refused or could not answer.
+    /// A call of the kernel failed; it says which, on what and why.
     #[error(transparent)]
-    Kernel(#[from] superx_kernel::KernelError),
-    /// The instance's database refused the connection.
-    #[error("cannot reach the substrate at {endpoint}: {source}")]
-    Unreachable {
-        /// Where the instance says its database is.
-        endpoint: String,
-        /// Why it could not be reached.
-        source: Box<superx_kernel::KernelError>,
-    },
+    Kernel(#[from] KernelError),
     /// A file or folder could not be read or written.
     #[error("{}: {source}", path.display())]
     Io {
@@ -85,15 +67,16 @@ pub enum Error {
         /// Why it could not.
         source: std::io::Error,
     },
-    /// The instance's params file is not the JSON `superx` writes.
+    /// A file of the instance is not the JSON it should be.
     #[error("{}: {source}", path.display())]
-    ParamsFile {
-        /// The params file.
+    NotJson {
+        /// The file.
         path: PathBuf,
         /// What is wrong with it.
         source: serde_json::Error,
     },
-    /// A call ran past its time limit (`attr_antigravity_call_secs`).
+    /// A look at a file or a read of one ran past its time limit
+    /// (`attr_antigravity_call_secs`).
     #[error("{what} took longer than {limit_ms} ms")]
     TimedOut {
         /// What was being done.
@@ -114,12 +97,15 @@ pub enum Error {
         /// `attr_antigravity_line_bytes_max` when it was seen.
         max_bytes: u64,
     },
-    /// A cursor in a shape the adapter never writes.
-    #[error("cursor {id:?} holds no file with a whole offset and lines")]
-    BadCursor {
-        /// The cursor's row.
-        id: Box<superx_kernel::types::RecordId>,
+    /// A position in a shape the adapter never writes.
+    #[error("the position {} holds no file with a whole offset and lines", id.to_sql())]
+    BadPosition {
+        /// The position's row.
+        id: Box<RecordId>,
     },
+    /// The operator's on/off switch holds a value that is neither.
+    #[error("the adapter's switch holds neither \"enabled\" nor \"disabled\"")]
+    BadSwitch,
     /// A command could not do what it was asked: said to the operator.
     #[error("{0}")]
     Command(String),
@@ -131,10 +117,12 @@ impl Error {
     #[must_use]
     pub fn what_failed(&self) -> &'static str {
         match self {
-            Self::Kernel(_) | Self::Unreachable { .. } => "database",
+            Self::Kernel(KernelError::Log(_)) => "log",
+            Self::Kernel(_) => "database",
             Self::TimedOut { .. } => "timed out",
-            Self::Io { .. } | Self::ParamsFile { .. } => "file",
-            Self::BadCursor { .. } => "cursor",
+            Self::Io { .. } | Self::NotJson { .. } => "file",
+            Self::BadPosition { .. } => "position",
+            Self::BadSwitch => "switch",
             Self::LineTooLong { .. } => "line",
             Self::Command(_) => "command",
         }
@@ -145,19 +133,27 @@ impl Error {
     pub fn said(&self) -> String {
         format!("{}: {self}", self.what_failed())
     }
-}
 
-/// The name of `conversation`'s session, as the kernel's capture makes it.
-#[must_use]
-pub fn session_name(conversation: &str) -> String {
-    format!("{AGENT_NAME}/{conversation}")
+    /// Whether a call of the kernel got no answer, so that what it did is not
+    /// known and its connection is not to be used again.
+    #[must_use]
+    pub fn is_unanswered(&self) -> bool {
+        matches!(self, Self::Kernel(e) if e.outcome() == Some(Outcome::NotKnown))
+    }
+
+    /// Whether the kernel refused a write for its own sake: sent again as it
+    /// is, it would be refused again.
+    #[must_use]
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, Self::Kernel(e) if e.failure().is_some_and(Failure::is_final))
+    }
 }
 
 /// The crate's result.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// `step`, unless it runs past `limit`: every call to the database and every
-/// file read goes through here.
+/// `step`, unless it runs past `limit`: every look at a file and every read of
+/// one goes through here. The kernel limits its own calls.
 ///
 /// # Errors
 ///

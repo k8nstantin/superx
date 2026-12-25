@@ -1,4 +1,4 @@
-//! What the adapter is tuned by (spec step 11). Every tunable is a parameter
+//! What the adapter is tuned by. Every tunable is a parameter
 //! on its registry entity, set with `superx param set adapter_antigravity
 //! <name> <json>`, and runs on the fallback below until it is set (§9). The
 //! fallbacks are written here and nowhere else.
@@ -9,16 +9,16 @@
 //! as what (the root, the transcript's pattern, the roles), nothing does: a
 //! row is never unwritten, so capture stops until the value is set right.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use superx_kernel::types::{Number, RecordId, Value};
+use superx_jeffe::value::{Number, RecordId, Value};
+use superx_jeffe::Kernel;
 
 use crate::line::Roles;
-use crate::store::Store;
 use crate::transcript::Pattern;
-use crate::{within, Result};
+use crate::{Error, Result};
 
 /// Where Antigravity keeps its files. A leading `~` is the home folder of
 /// the user the adapter runs as.
@@ -49,7 +49,8 @@ const FALLBACK_POLL_SECS: u64 = 5; // skill-allow: §9-const — bootstrap fallb
 pub const PASS_BYTES_PARAM: &str = "attr_antigravity_pass_bytes";
 const FALLBACK_PASS_BYTES: u64 = 8_388_608; // skill-allow: §9-const — bootstrap fallback, overridable by attr_antigravity_pass_bytes
 
-/// The time limit of one call to the database or one file read, in seconds.
+/// The time limit of one look at a file or one read of it, and the wait of a
+/// paused pass, in seconds. The kernel limits its own calls.
 pub const CALL_SECS_PARAM: &str = "attr_antigravity_call_secs";
 const FALLBACK_CALL_SECS: u64 = 120; // skill-allow: §9-const — bootstrap fallback, overridable by attr_antigravity_call_secs
 
@@ -59,13 +60,15 @@ const FALLBACK_PARSED_DEPTH: u64 = 15; // skill-allow: §9-const — bootstrap f
 
 /// The longest line that is read and sent to the database, in bytes.
 ///
-/// One message's call holds its line up to three times (its text, its
-/// content, its parsed copy), and the database's client refuses a call over
-/// 64 MiB: three times the fallback is under that. A line that is nothing
-/// but small numbers or objects grows more than that when parsed, and can
-/// still be refused: it then fails and is tried again as any other.
+/// One message holds its line up to three times (its text, its content, its
+/// parsed copy), and a byte that is not UTF-8 is written as three. The
+/// database's client sends no more than 64 MiB: three times the most is under
+/// that. A copy that would bring a row over it is left out by the kernel.
 pub const LINE_BYTES_PARAM: &str = "attr_antigravity_line_bytes_max";
 const FALLBACK_LINE_BYTES: u64 = 16_777_216; // skill-allow: §9-const — bootstrap fallback, overridable by attr_antigravity_line_bytes_max
+
+/// The longest line that may be allowed: 20 MiB.
+const MOST_LINE_BYTES: u64 = 20 << 20; // skill-allow: §9-const — the bound three copies of a line need to stay under the client's 64 MiB, not a policy tunable
 
 /// The pause between two passes while a transcript has bytes unread, in ms.
 pub const CATCHUP_PAUSE_PARAM: &str = "attr_antigravity_catchup_pause_ms";
@@ -74,6 +77,9 @@ const FALLBACK_CATCHUP_PAUSE_MS: u64 = 100; // skill-allow: §9-const — bootst
 /// The longest wait between two tries of what keeps failing, in seconds.
 pub const RETRY_MAX_PARAM: &str = "attr_antigravity_retry_max_secs";
 const FALLBACK_RETRY_MAX_SECS: u64 = 300; // skill-allow: §9-const — bootstrap fallback, overridable by attr_antigravity_retry_max_secs
+
+/// The operator's on/off switch, which every module has.
+pub const SWITCH: &str = "attr_module_status";
 
 /// Every parameter's name, in the order status lists them.
 pub const NAMES: [&str; 10] = [
@@ -110,7 +116,7 @@ pub struct Params {
     pub poll_secs: u64,
     /// The most read from one transcript in one read.
     pub pass_bytes: u64,
-    /// The time limit of one call or one file read, in seconds.
+    /// The time limit of one look at a file or one read, in seconds.
     pub call_secs: u64,
     /// The deepest a line may nest and keep its parsed copy.
     pub parsed_depth_max: u64,
@@ -123,7 +129,7 @@ pub struct Params {
 }
 
 impl Params {
-    /// The time limit of one call or one file read.
+    /// The time limit of one look at a file or one read.
     #[must_use]
     pub fn call_limit(&self) -> Duration {
         Duration::from_secs(self.call_secs)
@@ -166,21 +172,27 @@ impl Resolved {
     }
 }
 
-/// The parameters as they stand on the registry entity: one call for each,
-/// each read by an index, each under `limit`. Reads only.
+/// The parameters as they stand on the adapter's entity, and whether the
+/// operator's switch is on: one call for all of them, each by its index.
 ///
 /// # Errors
 ///
-/// A call failed or ran past `limit`.
-pub async fn resolve(store: &dyn Store, entity: &RecordId, limit: Duration) -> Result<Resolved> {
-    let mut values = BTreeMap::new();
-    for name in NAMES {
-        if let Some(v) = within(limit, "reading a parameter", store.parameter(entity, name)).await?
-        {
-            values.insert(name, v);
-        }
+/// The call failed, or the switch holds neither of its two values.
+pub async fn resolve(kernel: &Kernel, entity: &RecordId) -> Result<(Resolved, bool)> {
+    let mut names = NAMES.to_vec();
+    names.push(SWITCH);
+    let values = kernel.values(entity, &names).await?;
+    let on = switched_on(values.get(SWITCH))?;
+    Ok((from_values(&values, home().as_deref()), on))
+}
+
+/// Whether the switch is on: it is when nobody ever set it.
+fn switched_on(switch: Option<&Value>) -> Result<bool> {
+    match switch.map(text) {
+        None | Some(Some("enabled")) => Ok(true),
+        Some(Some("disabled")) => Ok(false),
+        Some(Some(_) | None) => Err(Error::BadSwitch),
     }
-    Ok(from_values(&values, home().as_deref()))
 }
 
 /// The home folder of the user the adapter runs as.
@@ -195,20 +207,20 @@ pub fn home() -> Option<PathBuf> {
 /// leading `~`. A value not set is its fallback; one of the wrong shape is
 /// refused, and what runs in its place depends on what it decides.
 #[must_use]
-pub fn from_values(values: &BTreeMap<&'static str, Value>, home: Option<&Path>) -> Resolved {
+pub fn from_values(values: &HashMap<String, Value>, home: Option<&Path>) -> Resolved {
     let mut r = Resolver {
         values,
         settings: Vec::new(),
     };
     let params = Params {
         source: r.source(home),
-        poll_secs: r.count(POLL_SECS_PARAM, 0, FALLBACK_POLL_SECS),
-        pass_bytes: r.count(PASS_BYTES_PARAM, 1, FALLBACK_PASS_BYTES),
-        call_secs: r.count(CALL_SECS_PARAM, 1, FALLBACK_CALL_SECS),
-        parsed_depth_max: r.count(PARSED_DEPTH_PARAM, 1, FALLBACK_PARSED_DEPTH),
-        line_bytes_max: r.count(LINE_BYTES_PARAM, 1, FALLBACK_LINE_BYTES),
-        catchup_pause_ms: r.count(CATCHUP_PAUSE_PARAM, 0, FALLBACK_CATCHUP_PAUSE_MS),
-        retry_max_secs: r.count(RETRY_MAX_PARAM, 1, FALLBACK_RETRY_MAX_SECS),
+        poll_secs: r.count(&POLL_SECS),
+        pass_bytes: r.count(&PASS_BYTES),
+        call_secs: r.count(&CALL_SECS),
+        parsed_depth_max: r.count(&PARSED_DEPTH),
+        line_bytes_max: r.count(&LINE_BYTES),
+        catchup_pause_ms: r.count(&CATCHUP_PAUSE_MS),
+        retry_max_secs: r.count(&RETRY_MAX_SECS),
     };
     Resolved {
         params,
@@ -219,7 +231,7 @@ pub fn from_values(values: &BTreeMap<&'static str, Value>, home: Option<&Path>) 
 /// Every parameter its fallback.
 #[must_use]
 pub fn fallback(home: Option<&Path>) -> Resolved {
-    from_values(&BTreeMap::new(), home)
+    from_values(&HashMap::new(), home)
 }
 
 fn text(v: &Value) -> Option<&str> {
@@ -259,6 +271,18 @@ fn roles_as_set(roles: &Roles) -> serde_json::Value {
         .collect()
 }
 
+/// Where transcripts are looked for, from the values shown for the root and
+/// the pattern: none when either is refused and none is in force.
+#[must_use]
+pub fn looked_for(
+    root: &serde_json::Value,
+    transcript: &serde_json::Value,
+    home: Option<&Path>,
+) -> Option<(PathBuf, Pattern)> {
+    let transcript = Pattern::parse(transcript.as_str()?)?;
+    Some((expand(root.as_str()?, home), transcript))
+}
+
 /// `path` with a leading `~` standing for `home`; as given when there is no
 /// home to stand for it.
 fn expand(path: &str, home: Option<&Path>) -> PathBuf {
@@ -287,9 +311,55 @@ struct Shape {
     refusal: Refusal,
 }
 
+/// A parameter that is a whole number: the least and the most it may be, and
+/// what it is when it is not set.
+struct Count {
+    name: &'static str,
+    wanted: &'static str,
+    least: u64,
+    most: u64,
+    fallback: u64,
+}
+
+const ZERO_OR_MORE: &str = "a whole number, 0 or more";
+const ONE_OR_MORE: &str = "a whole number, 1 or more";
+
+impl Count {
+    const fn from(least: u64, name: &'static str, fallback: u64) -> Self {
+        Self {
+            name,
+            wanted: if least == 0 {
+                ZERO_OR_MORE
+            } else {
+                ONE_OR_MORE
+            },
+            least,
+            most: u64::MAX,
+            fallback,
+        }
+    }
+}
+
+const POLL_SECS: Count = Count::from(0, POLL_SECS_PARAM, FALLBACK_POLL_SECS);
+const PASS_BYTES: Count = Count::from(1, PASS_BYTES_PARAM, FALLBACK_PASS_BYTES);
+const CALL_SECS: Count = Count::from(1, CALL_SECS_PARAM, FALLBACK_CALL_SECS);
+const CATCHUP_PAUSE_MS: Count = Count::from(0, CATCHUP_PAUSE_PARAM, FALLBACK_CATCHUP_PAUSE_MS);
+const RETRY_MAX_SECS: Count = Count::from(1, RETRY_MAX_PARAM, FALLBACK_RETRY_MAX_SECS);
+/// The most is what the kernel copies.
+const PARSED_DEPTH: Count = Count {
+    wanted: "a whole number, 1 to 15",
+    most: 15,
+    ..Count::from(1, PARSED_DEPTH_PARAM, FALLBACK_PARSED_DEPTH)
+};
+const LINE_BYTES: Count = Count {
+    wanted: "a whole number, 1 to 20971520",
+    most: MOST_LINE_BYTES,
+    ..Count::from(1, LINE_BYTES_PARAM, FALLBACK_LINE_BYTES)
+};
+
 /// Reads typed values out of the set parameters, noting how each stands.
 struct Resolver<'a> {
-    values: &'a BTreeMap<&'static str, Value>,
+    values: &'a HashMap<String, Value>,
     settings: Vec<Setting>,
 }
 
@@ -363,20 +433,18 @@ impl Resolver<'_> {
         })
     }
 
-    /// A whole number, `min` or more.
-    fn count(&mut self, name: &'static str, min: u64, fallback: u64) -> u64 {
+    /// The whole number `count` says.
+    fn count(&mut self, count: &Count) -> u64 {
         let shape = Shape {
-            name,
-            wanted: if min == 0 {
-                "a whole number, 0 or more"
-            } else {
-                "a whole number, 1 or more"
-            },
+            name: count.name,
+            wanted: count.wanted,
             refusal: Refusal::FallbackRuns,
         };
-        let parse = |v: &Value| whole(v).filter(|&i| i >= min);
-        self.read(&shape, fallback, parse, |&n| serde_json::Value::from(n))
-            .unwrap_or(fallback)
+        let parse = |v: &Value| whole(v).filter(|n| (count.least..=count.most).contains(n));
+        self.read(&shape, count.fallback, parse, |&n| {
+            serde_json::Value::from(n)
+        })
+        .unwrap_or(count.fallback)
     }
 }
 
@@ -385,11 +453,15 @@ mod tests {
     use super::*;
 
     fn number(i: i64) -> Value {
-        Value::Number(superx_kernel::types::Number::Int(i))
+        Value::Number(Number::Int(i))
     }
 
     fn string(s: &str) -> Value {
         Value::String(s.to_string())
+    }
+
+    fn named<const N: usize>(values: [(&str, Value); N]) -> HashMap<String, Value> {
+        values.map(|(name, v)| (name.to_string(), v)).into()
     }
 
     #[test]
@@ -441,8 +513,8 @@ mod tests {
         );
     }
 
-    fn wrong() -> BTreeMap<&'static str, Value> {
-        BTreeMap::from([
+    fn wrong() -> HashMap<String, Value> {
+        named([
             (ROOT_PARAM, string("")),
             (TRANSCRIPT_PARAM, string("brain/*/*/t.jsonl")),
             (ROLES_PARAM, string("USER_INPUT=user")),
@@ -459,7 +531,7 @@ mod tests {
     #[test]
     fn each_number_of_the_wrong_shape_is_refused_by_name_and_its_fallback_runs() {
         let mut set = wrong();
-        set.retain(|name, _| ![ROOT_PARAM, TRANSCRIPT_PARAM, ROLES_PARAM].contains(name));
+        set.retain(|name, _| ![ROOT_PARAM, TRANSCRIPT_PARAM, ROLES_PARAM].contains(&name.as_str()));
         let r = from_values(&set, Some(Path::new("/h")));
         assert_eq!(
             r.refused().map(|s| s.name).collect::<Vec<_>>(),
@@ -480,7 +552,7 @@ mod tests {
     fn each_of_the_three_that_decide_what_is_captured_stops_it_when_refused() {
         for name in [ROOT_PARAM, TRANSCRIPT_PARAM, ROLES_PARAM] {
             let mut set = wrong();
-            set.retain(|n, _| *n == name);
+            set.retain(|n, _| n == name);
             let r = from_values(&set, Some(Path::new("/h")));
             assert_eq!(r.params.source, None, "{name}: no fallback runs");
             let refused: Vec<_> = r.refused().map(|s| (s.name, s.stops, &s.value)).collect();
@@ -492,8 +564,49 @@ mod tests {
     }
 
     #[test]
+    fn a_number_at_its_most_is_taken_and_one_over_it_refused() {
+        for (name, most) in [(PARSED_DEPTH_PARAM, 15), (LINE_BYTES_PARAM, 20_971_520)] {
+            let r = from_values(&named([(name, number(most))]), None);
+            assert_eq!(r.refused().count(), 0, "{name}");
+            let r = from_values(&named([(name, number(most + 1))]), None);
+            let refused: Vec<_> = r.refused().map(|s| (s.name, s.stops)).collect();
+            assert_eq!(refused, [(name, false)]);
+            assert_eq!(r.params, fallback(None).params, "{name}: its fallback runs");
+        }
+        assert_eq!(
+            superx_jeffe::MOST_LEVELS,
+            15,
+            "the most the kernel copies is the most that may be asked"
+        );
+    }
+
+    #[test]
+    fn the_switch_is_on_until_it_says_disabled_and_any_other_value_is_an_error() {
+        assert!(switched_on(None).expect("never set"));
+        assert!(switched_on(Some(&string("enabled"))).expect("on"));
+        assert!(!switched_on(Some(&string("disabled"))).expect("off"));
+        for wrong in [string("off"), number(0), Value::None] {
+            assert!(matches!(switched_on(Some(&wrong)), Err(Error::BadSwitch)));
+        }
+    }
+
+    #[test]
+    fn where_transcripts_are_looked_for_is_read_back_from_what_is_shown() {
+        let r = fallback(Some(Path::new("/h")));
+        let source = r.params.source.expect("the fallbacks capture");
+        let shown = |i: usize| &r.settings[i].value;
+        assert_eq!(
+            looked_for(shown(0), shown(1), Some(Path::new("/h"))),
+            Some((source.root, source.transcript))
+        );
+        let none = serde_json::Value::Null;
+        assert_eq!(looked_for(shown(0), &none, None), None);
+        assert_eq!(looked_for(&none, shown(1), None), None);
+    }
+
+    #[test]
     fn zero_pauses_and_a_zero_catch_up_pause_are_values_not_refusals() {
-        let set = BTreeMap::from([
+        let set = named([
             (POLL_SECS_PARAM, number(0)),
             (CATCHUP_PAUSE_PARAM, number(0)),
         ]);
@@ -504,12 +617,12 @@ mod tests {
 
     #[test]
     fn roles_without_the_star_are_refused_and_a_set_value_runs() {
-        let mut roles = superx_kernel::types::Object::new();
+        let mut roles = superx_jeffe::value::Object::new();
         roles.insert("GENERIC".to_string(), string("assistant"));
-        let no_star = BTreeMap::from([(ROLES_PARAM, Value::Object(roles.clone()))]);
+        let no_star = named([(ROLES_PARAM, Value::Object(roles.clone()))]);
         assert_eq!(from_values(&no_star, None).refused().count(), 1);
         roles.insert("*".to_string(), string("other"));
-        let set = BTreeMap::from([
+        let set = named([
             (ROLES_PARAM, Value::Object(roles)),
             (ROOT_PARAM, string("/abs/root")),
             (TRANSCRIPT_PARAM, string("convs/*/t.jsonl")),

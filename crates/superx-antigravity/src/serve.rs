@@ -1,30 +1,34 @@
-//! `run` (spec step 10): registered and active, then a pass and a wait,
-//! until SIGINT or SIGTERM; and stopping, bounded as a whole.
+//! `run`: registered and active, then a pass and a wait, until SIGINT or
+//! SIGTERM; and stopping, bounded as a whole.
 //!
-//! From a stop to the end of the process there are three bounds, each a
-//! part of `stop`'s own wait: the pass in flight, `mark_disabled`, and the
+//! From a stop to the end of the process there are three bounds, each a part
+//! of `stop`'s own wait: the pass in flight, the mark that it stopped, and the
 //! runtime's shutdown. Their sum is under `stop`'s wait whatever the
 //! database or a file is doing.
 
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-use superx_kernel::Kernel;
+use chrono::Utc;
+use superx_jeffe::value::RecordId;
+use superx_jeffe::{Kernel, Lifecycle};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::watch;
 
-use crate::capture::{retry_wait, Capture, InFlight, MIN_WAIT};
+use crate::capture::{Capture, InFlight};
 use crate::daemon::{stop_wait, PidFile};
-use crate::instance::Instance;
+use crate::instance::{state_path, Instance};
+use crate::names::Names;
 use crate::params::{self, Params};
-use crate::report::{self, Outcome, Report};
-use crate::store::Store;
-use crate::{registry, within, Error, Result, ADAPTER_NAME};
+use crate::report::{self, Cut, Outcome, Report};
+use crate::state::Keeper;
+use crate::waits::{retry_wait, MIN_WAIT};
+use crate::{within, Error, Result, ADAPTER_NAME};
 
 /// The part of `stop`'s wait a pass in flight is given.
 const PASS_PART: u32 = 3; // skill-allow: §9-const — a bound of stopping, 10 s of stop's 30, not a policy tunable
-/// The part of `stop`'s wait `mark_disabled` is given.
+/// The part of `stop`'s wait the mark that it stopped is given.
 const MARK_PART: u32 = 6; // skill-allow: §9-const — a bound of stopping, 5 s of stop's 30, not a policy tunable
 /// The part of `stop`'s wait the runtime's shutdown is given.
 const SHUTDOWN_PART: u32 = 6; // skill-allow: §9-const — a bound of stopping, 5 s of stop's 30, not a policy tunable
@@ -35,7 +39,7 @@ const SHUTDOWN_PART: u32 = 6; // skill-allow: §9-const — a bound of stopping,
 pub struct Bounds {
     /// The most a pass still running is given once a stop comes.
     pub pass: Duration,
-    /// The most `mark_disabled` is given.
+    /// The most the mark that it stopped is given.
     pub mark: Duration,
 }
 
@@ -65,14 +69,13 @@ pub fn stopping_bound() -> Duration {
     bounds.pass + bounds.mark + shutdown_bound()
 }
 
-/// The process itself, in the order the kernel's boot starts a module:
-/// registered and starting; active; served until asked to stop; then
-/// stopped. A stop that comes while it starts ends it there.
+/// The process itself: registered and starting; active; served until asked to
+/// stop; then stopped. A stop that comes while it starts ends it there.
 ///
 /// # Errors
 ///
-/// The stop signals cannot be watched, the substrate cannot be reached, or
-/// it could not start.
+/// The stop signals cannot be watched, the database cannot be reached, or it
+/// could not start.
 pub async fn run(instance: &Instance) -> Result<()> {
     let (mut interrupt, mut terminate) = (
         watched(SignalKind::interrupt())?,
@@ -100,38 +103,33 @@ fn watched(kind: SignalKind) -> Result<Signal> {
 }
 
 async fn run_until(instance: &Instance, mut stop: watch::Receiver<bool>) -> Result<()> {
-    let started = Instant::now();
+    let (started, zero) = (Instant::now(), Utc::now());
     let limit = params::fallback(None).params.call_limit();
-    let bounds = Bounds::of_stopping();
     log_starting(instance);
     let Some(reached) = unless_stopped(&mut stop, instance.connect(limit)).await else {
-        log_stopped(instance, "a stop came before it reached the substrate");
+        log_stopped(instance, "a stop came before it reached the database");
         return Ok(());
     };
     let kernel = reached.inspect_err(|why| log_not_started(instance, why))?;
     let pid = PidFile::at(instance.pid_path());
-    let starting = start_up(&kernel, &pid, started);
-    let Some(up) = unless_stopped(&mut stop, starting).await else {
-        mark_stopped(&kernel, bounds.mark).await;
+    let clock = move || started.elapsed();
+    let Some(mut capture) = start_up(&kernel, &pid, &mut stop, &clock)
+        .await
+        .inspect_err(|why| log_not_started(instance, why))?
+    else {
         log_stopped(instance, "a stop came while it started");
         return Ok(());
     };
-    let mut capture = match up {
-        Ok(capture) => capture,
-        Err(why) => {
-            log_not_started(instance, &why);
-            let text = why.to_string();
-            let telling = registry::failed(&kernel, &text, limit);
-            // A stop ends this wait too: the registry then keeps `starting`.
-            if let Some(Err(e)) = unless_stopped(&mut stop, telling).await {
-                log_untold(&e, "failed");
-            }
-            return Err(why);
-        }
-    };
-    log_active(instance, started.elapsed());
-    let clock = move || started.elapsed();
-    let ending = serve(&mut capture, &kernel, stop, bounds, &clock).await;
+    log_active(instance, clock());
+    let mut keeper = Keeper::new(state_path(&instance.home), zero);
+    let ending = serve(
+        &mut capture,
+        &mut keeper,
+        stop,
+        Bounds::of_stopping(),
+        &clock,
+    )
+    .await;
     log_stopped(
         instance,
         match ending {
@@ -142,18 +140,73 @@ async fn run_until(instance: &Instance, mut stop: watch::Receiver<bool>) -> Resu
     Ok(())
 }
 
-/// Registered and starting, the agent and the cursor type made, active,
-/// and its pid file written.
-async fn start_up(kernel: &Kernel, pid: &PidFile, started: Instant) -> Result<Capture> {
-    let capture = Capture::begin(kernel).await?;
-    let limit = capture.params().call_limit();
-    let startup_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    if let Err(e) = registry::active(kernel, startup_ms, limit).await {
-        log_untold(&e, "active");
-        return Err(e);
+/// Registered and starting, active, and its pid file written: none when a stop
+/// came first. However it ends without running, the registry is told when the
+/// adapter's entity is known.
+///
+/// # Errors
+///
+/// A call of the start failed, or the pid file could not be written.
+pub async fn start_up(
+    kernel: &Kernel,
+    pid: &PidFile,
+    stop: &mut watch::Receiver<bool>,
+    clock: &dyn Fn() -> Duration,
+) -> Result<Option<Capture>> {
+    let mut known = None;
+    let begun = unless_stopped(stop, begin(kernel, pid, &mut known, clock)).await;
+    let (ended, entity) = match (begun, known) {
+        (Some(Ok(capture)), _) => return Ok(Some(capture)),
+        (Some(Err(why)), entity) => (Some(why), entity),
+        (None, entity) => (None, entity),
+    };
+    if let Some(entity) = &entity {
+        match &ended {
+            // A stop ends this wait too: the registry then keeps `starting`.
+            Some(why) => {
+                let said = Lifecycle::Failed {
+                    error: why.to_string(),
+                    failed_during: "startup".to_string(),
+                };
+                unless_stopped(stop, mark(kernel, entity, &said)).await;
+            }
+            None => mark_stopped(kernel, entity, Bounds::of_stopping().mark).await,
+        }
     }
+    ended.map_or(Ok(None), Err)
+}
+
+async fn begin(
+    kernel: &Kernel,
+    pid: &PidFile,
+    known: &mut Option<RecordId>,
+    clock: &dyn Fn() -> Duration,
+) -> Result<Capture> {
+    let names = Names::begin(kernel, known).await?;
+    let startup = clock();
+    kernel
+        .mark(&names.entity, ADAPTER_NAME, &Lifecycle::Active { startup })
+        .await?;
+    let capture = Capture::new(kernel.clone(), names);
+    let limit = capture.params().call_limit();
     within(limit, "writing the pid file", pid.write()).await?;
     Ok(capture)
+}
+
+/// Tells the registry `state`. When it cannot be told, that is said.
+async fn mark(kernel: &Kernel, entity: &RecordId, state: &Lifecycle) {
+    if let Err(e) = kernel.mark(entity, ADAPTER_NAME, state).await {
+        log_untold(&e.into(), state);
+    }
+}
+
+/// The registry told it stopped, inside `bound`. When it cannot be, that is
+/// said and the process ends all the same.
+async fn mark_stopped(kernel: &Kernel, entity: &RecordId, bound: Duration) {
+    let telling = kernel.mark(entity, ADAPTER_NAME, &Lifecycle::Disabled);
+    if let Err(e) = within(bound, "saying it stopped", telling).await {
+        log_untold(&e, &Lifecycle::Disabled);
+    }
 }
 
 /// How a pass ended, for the wait after it.
@@ -179,7 +232,7 @@ pub enum Ended {
 impl Ended {
     fn of(report: &Report) -> Self {
         match report.outcome {
-            Outcome::Ran if report.more => Self::RanWithMore,
+            Outcome::Ran if report.more && report.cut != Some(Cut::NoAnswer) => Self::RanWithMore,
             Outcome::Ran => Self::Ran,
             Outcome::Disabled => Self::Disabled,
             Outcome::Paused => Self::Paused,
@@ -188,7 +241,7 @@ impl Ended {
     }
 }
 
-/// The wait after a pass (spec step 10), in one place: the catch-up pause
+/// The wait after a pass, in one place: the catch-up pause
 /// after a pass that moved an offset and left bytes unread, the only wait
 /// that may be zero; else never less than a second.
 #[must_use]
@@ -213,26 +266,26 @@ pub enum Ending {
     Abandoned,
 }
 
-/// The loop until `stop`, then the registry told it stopped: returns no later than the sum of `bounds` after the stop.
-/// `clock` gives each pass its time.
+/// The loop until `stop`, then the registry told it stopped: returns no later
+/// than the sum of `bounds` after the stop. `clock` gives each pass its time.
 pub async fn serve(
     capture: &mut Capture,
-    store: &dyn Store,
+    keeper: &mut Keeper,
     stop: watch::Receiver<bool>,
     bounds: Bounds,
     clock: &dyn Fn() -> Duration,
 ) -> Ending {
-    let ending = passes(capture, store, stop, bounds.pass, clock).await;
-    mark_stopped(store, bounds.mark).await;
+    let ending = turns(capture, keeper, stop, bounds.pass, clock).await;
+    mark_stopped(capture.kernel(), capture.entity(), bounds.mark).await;
     ending
 }
 
-/// A pass at `clock()`, then the wait after it, until `stop`. A stop during
-/// the wait ends it at once; during a pass, the pass ends at its next line,
-/// and is given `bound` before it is abandoned.
-async fn passes(
+/// A turn, then the wait after it, until `stop`. A stop during the wait ends
+/// it at once; during a pass, the pass ends at its next line, and is given
+/// `bound` before it is abandoned.
+async fn turns(
     capture: &mut Capture,
-    store: &dyn Store,
+    keeper: &mut Keeper,
     mut stop: watch::Receiver<bool>,
     bound: Duration,
     clock: &dyn Fn() -> Duration,
@@ -243,24 +296,12 @@ async fn passes(
         if *stop.borrow() {
             return Ending::Stopped;
         }
-        let started = clock();
-        let Some(passed) = bounded_pass(capture, store, started, &mut stop, bound).await else {
+        let watching = stop.clone();
+        let turning = turn(capture, keeper, &mut failing, &watching, clock);
+        let Some(wait) = unless_held(&mut stop, bound, turning).await else {
             log_abandoned(capture.in_flight(), bound);
             return Ending::Abandoned;
         };
-        let ended = match &passed {
-            Ok(done) => {
-                report::log(done, clock().saturating_sub(started));
-                Ended::of(done)
-            }
-            Err(_) => Ended::Failed { before: failing },
-        };
-        let wait = wait_after(ended, capture.params());
-        failing = None;
-        if let Err(e) = &passed {
-            log_failed_whole(e, wait);
-            failing = Some(wait);
-        }
         if unless_stopped(&mut stop, tokio::time::sleep(wait))
             .await
             .is_none()
@@ -270,43 +311,62 @@ async fn passes(
     }
 }
 
-/// One pass, raced against the stop: `None` when it was still running
-/// `bound` after the stop came.
-async fn bounded_pass(
+/// One pass, its line of the log, and what status shows written down: the wait
+/// after it. `failing` is the wait after the pass before, when that failed
+/// whole.
+async fn turn(
     capture: &mut Capture,
-    store: &dyn Store,
-    now: Duration,
-    stop: &mut watch::Receiver<bool>,
-    bound: Duration,
-) -> Option<Result<Report>> {
-    let watching = stop.clone();
-    let pass = capture.pass(store, now, &watching);
-    tokio::pin!(pass);
-    if let Some(passed) = unless_stopped(stop, &mut pass).await {
-        return Some(passed);
-    }
-    let Ok(passed) = tokio::time::timeout(bound, &mut pass).await else {
-        return None;
+    keeper: &mut Keeper,
+    failing: &mut Option<Duration>,
+    stop: &watch::Receiver<bool>,
+    clock: &dyn Fn() -> Duration,
+) -> Duration {
+    let started = clock();
+    let passed = capture.pass(started, stop).await;
+    let ended = clock();
+    let how = match &passed {
+        Ok(done) => {
+            report::log(done, ended.saturating_sub(started));
+            Ended::of(done)
+        }
+        Err(_) => Ended::Failed { before: *failing },
     };
-    Some(passed)
+    let wait = wait_after(how, capture.params());
+    let mut pass_failed = None;
+    *failing = None;
+    if let Err(e) = &passed {
+        log_failed_whole(e, wait);
+        pass_failed = Some((e.said(), ended.saturating_add(wait)));
+        *failing = Some(wait);
+    }
+    keeper.note(capture, pass_failed, ended).await;
+    wait
 }
 
-/// `step`, unless a stop comes first: then `None`.
+/// `step`, given `bound` once a stop came: `None` when it was still running
+/// then.
+async fn unless_held<T>(
+    stop: &mut watch::Receiver<bool>,
+    bound: Duration,
+    step: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::pin!(step);
+    if let Some(out) = unless_stopped(stop, &mut step).await {
+        return Some(out);
+    }
+    tokio::time::timeout(bound, step).await.ok()
+}
+
+/// `step`, unless a stop comes first: then `None`. The stop is looked at
+/// first, so that nothing of `step` is begun once it is there.
 async fn unless_stopped<T>(
     stop: &mut watch::Receiver<bool>,
     step: impl Future<Output = T>,
 ) -> Option<T> {
     tokio::select! {
-        out = step => Some(out),
+        biased;
         _ = stop.wait_for(|stopped| *stopped) => None,
-    }
-}
-
-/// The registry told it stopped, inside `bound`. When it cannot be, that is
-/// said and the process ends all the same.
-async fn mark_stopped(store: &dyn Store, bound: Duration) {
-    if let Err(e) = registry::stopped(store, bound).await {
-        log_untold(&e, "stopped");
+        out = step => Some(out),
     }
 }
 
@@ -345,9 +405,10 @@ fn log_not_started(instance: &Instance, why: &Error) {
 fn log_abandoned(doing: Option<&InFlight>, bound: Duration) {
     let (what, on) = match doing {
         Some(InFlight::Settings) => ("reading the parameters and the switch", None),
+        Some(InFlight::FirstSights) => ("asking for new transcripts' positions", None),
         Some(InFlight::Listing) => ("listing the transcripts", None),
         Some(InFlight::Transcript(place)) => ("a transcript", Some(place)),
-        None => ("nothing", None),
+        None => ("writing down what status shows", None),
     };
     let conversation = on.map(|p| p.conversation.as_str());
     let file = on.map(|p| p.path.display().to_string());
@@ -358,8 +419,8 @@ fn log_failed_whole(e: &Error, wait: Duration) {
     tracing::warn!(target: ADAPTER_NAME, error = %e, retry_in_secs = wait.as_secs(), "a pass failed whole; the next runs after retry_in_secs");
 }
 
-fn log_untold(e: &Error, state: &str) {
-    tracing::warn!(target: ADAPTER_NAME, state, error = %e, "the registry was not told the adapter's state");
+fn log_untold(e: &Error, state: &Lifecycle) {
+    tracing::warn!(target: ADAPTER_NAME, ?state, error = %e, "the registry was not told the adapter's state");
 }
 
 fn log_pid_file_left(e: &Error) {
@@ -477,7 +538,7 @@ mod tests {
     fn the_pid_file_is_gone_once_the_process_shut_down_and_one_never_written_is_no_fault() {
         let folder = Scratch(std::env::temp_dir().join(format!(
             "superx-antigravity-serve-{}",
-            superx_kernel::types::Uuid::new_v7()
+            superx_jeffe::value::Uuid::new_v7()
         )));
         std::fs::create_dir_all(&folder.0).expect("scratch");
         let path = folder.0.join("adapter.pid");

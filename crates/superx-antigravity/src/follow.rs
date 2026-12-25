@@ -1,227 +1,237 @@
-//! One try of one transcript (spec steps 7 and 8): its first sight, its
-//! read, its lines written in file order, its events and its cursor.
+//! One try of one transcript: the batch kept from before, what happened to
+//! the file, then one read of it, its lines written in file order.
 //!
-//! Rows are written first, then the cursor. When a write fails the cursor
-//! is written for the lines already written, so the next try starts at the
-//! line that failed and writes none twice; when the cursor's own write
-//! fails the cursor is owed, and the next try writes it before anything
-//! else and reads no line again.
+//! The rows and the position after them are one write of the kernel. What is
+//! held of a transcript moves only when the kernel says that write is there,
+//! so nothing is skipped and nothing is written twice, however a try ends. A
+//! write not known to be done is kept as it is and is the first thing the next
+//! try sends. One refused for good is let go, and its lines go one to a batch
+//! until past its end, so that every line before the refused one is captured.
 
-use std::path::Path;
-use std::time::Duration;
-
-use superx_kernel::message::{nesting_depth, parsed_copy};
-use superx_kernel::types::{Object, RecordId, Value};
-use superx_kernel::{Cursor, NewMessage};
+use superx_jeffe::value::RecordId;
+use superx_jeffe::{Batch, Kernel, Landed, Line as Row, Pushed, Reached};
 use tokio::sync::watch;
 
 use crate::line::{self, Written};
-use crate::params::{whole, Params, Source};
+use crate::params::{Params, Source};
 use crate::report::Report;
-use crate::store::Store;
+use crate::rows::{Saved, Whose};
 use crate::transcript::{self, Line, Place, Read};
 use crate::{within, Error, Result, ADAPTER_NAME};
 
-/// The telemetry event of a line that is not a message, or of a transcript
-/// replaced or moved.
-pub const TRANSCRIPT_EVENT: &str = "transcript_event";
-/// The kind of a line that is not a JSON object.
-pub const UNPARSED: &str = "unparsed";
-/// The kind of a transcript found shorter than the offset captured.
-pub const REPLACED: &str = "transcript_replaced";
-/// The kind of a transcript whose newest cursor names another file.
-pub const MOVED: &str = "transcript_moved";
-
-/// The cursor's metadata, and the events': the transcript's path.
-const FILE: &str = "file";
-/// The cursor's metadata, and the events': a byte offset.
-const OFFSET: &str = "offset";
-/// The cursor's metadata: the rows written since the offset was last 0.
-const LINES: &str = "lines";
-
-/// What a cursor this adapter wrote says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Saved {
-    /// The transcript it was written for.
-    pub file: String,
-    /// The byte offset captured up to.
-    pub offset: u64,
-    /// The lines captured.
-    pub lines: u64,
+/// What a batch is of.
+enum What {
+    /// Lines of the transcript.
+    Lines,
+    /// The transcript was found with this many bytes, fewer than captured.
+    Replaced { size: u64 },
+    /// The session's position was this one, in another file.
+    Moved(Saved),
 }
 
-/// What `cursor` says.
-///
-/// # Errors
-///
-/// [`Error::BadCursor`] when its metadata holds no file with a whole offset
-/// and lines: a cursor the adapter never writes, never taken for zero.
-pub fn saved(cursor: &Cursor) -> Result<Saved> {
-    let field = |name: &str| cursor.metadata.as_ref().and_then(|m| m.get(name));
-    let (Some(Value::String(file)), Some(offset), Some(lines)) = (
-        field(FILE),
-        field(OFFSET).and_then(whole),
-        field(LINES).and_then(whole),
-    ) else {
-        return Err(Error::BadCursor {
-            id: Box::new(cursor.id.clone()),
-        });
-    };
-    Ok(Saved {
-        file: file.clone(),
-        offset,
-        lines,
-    })
+/// A batch, and what is held of its transcript once it is written.
+struct Ready {
+    batch: Batch,
+    what: What,
+    offset: u64,
+    lines: u64,
+    /// The blank lines passed over: no row.
+    blank: u64,
 }
 
-/// What is known of a session's newest cursor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sight {
-    /// Nothing yet: it is read, and says where to start.
-    None,
-    /// It was read, but where transcripts are was changed since, so it may
-    /// name another file now: it is read again, and what is held stands.
-    Stale,
-    /// It names this file, or there is none.
-    Read,
-}
-
-/// What the adapter holds of one transcript while the process lives.
+/// What the adapter holds of one transcript for as long as it lives.
 pub struct Held {
+    place: Place,
     session: RecordId,
-    /// What is known of the session's newest cursor.
-    sight: Sight,
     /// The offset captured up to.
     offset: u64,
-    /// The offset the newest cursor in the database says.
-    saved: u64,
     /// The rows written since the offset was last 0.
     lines: u64,
-    /// Whether a cursor is owed whatever the offsets say: after a move or a
-    /// replacement, at offset 0.
-    owed: bool,
+    /// Whether where transcripts are was changed since the session's position
+    /// was read, so that it may name another file now.
+    stale: bool,
+    /// The session's newest position, when it names another file and that is
+    /// not written yet.
+    moved_from: Option<Saved>,
+    /// A batch sent and not known to be written.
+    kept: Option<Ready>,
+    /// Lines that start before this offset go one to a batch: a batch that
+    /// reached it was refused.
+    one_by_one_to: Option<u64>,
     /// The file's size when the last read reached its end.
     settled_bytes: Option<u64>,
-    /// `attr_antigravity_line_bytes_max` when a line was found longer.
-    too_long_at_bytes: Option<u64>,
 }
 
 impl Held {
-    /// A transcript whose session was just made or found.
+    /// A transcript seen for the first time: gone on with where `was` says
+    /// when that names this file, else read from its start.
     #[must_use]
-    pub fn new(session: RecordId) -> Self {
-        Self {
+    pub fn new(place: Place, session: RecordId, was: Option<Saved>) -> Self {
+        let mut held = Self {
+            place,
             session,
-            sight: Sight::None,
             offset: 0,
-            saved: 0,
             lines: 0,
-            owed: false,
+            stale: false,
+            moved_from: None,
+            kept: None,
+            one_by_one_to: None,
             settled_bytes: None,
-            too_long_at_bytes: None,
+        };
+        if let Some(own) = was.as_ref().filter(|was| was.names(&held.place.path)) {
+            (held.offset, held.lines) = (own.offset, own.lines);
         }
+        held.sighted(was);
+        held
     }
 
-    /// Its session entity.
-    #[must_use]
-    pub fn session(&self) -> &RecordId {
-        &self.session
+    /// The session's newest position was read: `was`. What is held stands;
+    /// when `was` names another file, that is recorded by the next try.
+    pub fn sighted(&mut self, was: Option<Saved>) {
+        self.stale = false;
+        self.moved_from = was.filter(|was| !was.names(&self.place.path));
     }
 
-    /// Whether it waits at a line longer than the bound while the bound is
-    /// `line_bytes_max`, the value it failed at.
-    #[must_use]
-    pub fn waits_at_a_long_line(&self, line_bytes_max: u64) -> bool {
-        self.too_long_at_bytes == Some(line_bytes_max)
-    }
-
-    /// Where transcripts are was changed: the session's newest cursor is
-    /// read again before anything else, and a line that waited is tried.
+    /// Where transcripts are was changed.
     pub fn look_again(&mut self) {
-        if self.sight == Sight::Read {
-            self.sight = Sight::Stale;
+        self.stale = true;
+    }
+
+    /// Whether the session's position is to be read before this transcript is
+    /// read on. Not while a batch is kept: that one may be the newest.
+    #[must_use]
+    pub fn asks_for_its_position(&self) -> bool {
+        self.stale && self.kept.is_none()
+    }
+
+    /// Whether it holds a batch not known to be written: that is sent even when
+    /// the file is gone, and before anything else of its session.
+    #[must_use]
+    pub fn is_owed_a_batch(&self) -> bool {
+        self.kept.is_some()
+    }
+
+    /// The transcript.
+    #[must_use]
+    pub fn place(&self) -> &Place {
+        &self.place
+    }
+
+    /// The offset captured up to, and the rows written for it.
+    #[must_use]
+    pub fn progress(&self) -> (u64, u64) {
+        (self.offset, self.lines)
+    }
+
+    /// The position as it stands, for an event that moves nothing: while a
+    /// move is not recorded, still the other file's.
+    fn position(&self) -> Reached {
+        self.moved_from.as_ref().map_or_else(
+            || Saved::at(&self.place.path, self.offset, self.lines).reached(),
+            Saved::reached,
+        )
+    }
+
+    fn ready(&self, on: &On<'_>, what: What, (offset, lines): (u64, u64)) -> Ready {
+        Ready {
+            batch: on
+                .kernel
+                .batch(&self.session, on.cursor_type, Reached::default()),
+            what,
+            offset,
+            lines,
+            blank: 0,
         }
-        self.too_long_at_bytes = None;
     }
 
-    fn owes_cursor(&self) -> bool {
-        self.owed || self.offset != self.saved
+    /// An empty batch of lines, from the offset held.
+    fn lines_from_here(&self, on: &On<'_>) -> Ready {
+        self.ready(on, What::Lines, self.progress())
     }
 
-    /// Read again from the first byte, with a cursor that says so owed.
-    fn start_over(&mut self) {
-        (self.offset, self.lines, self.owed) = (0, 0, true);
+    /// `ready` is in the database: what is held moves.
+    fn landed(&mut self, ready: Ready, rows: u64, report: &mut Report) {
+        let before = self.offset;
+        (self.offset, self.lines) = (ready.offset, ready.lines);
+        report.batches += 1;
+        report.blank += ready.blank;
+        match ready.what {
+            What::Lines => report.lines += rows,
+            What::Replaced { size } => {
+                report.events += rows;
+                self.one_by_one_to = None;
+                self.settled_bytes = None;
+                log_replaced(&self.place, before, size);
+            }
+            What::Moved(was) => {
+                report.events += rows;
+                self.moved_from = None;
+                log_moved(&self.place, &was, self.offset);
+            }
+        }
+        self.one_by_one_to = self.one_by_one_to.filter(|to| self.offset < *to);
     }
 }
 
 /// What a try works with.
 pub struct On<'a> {
     /// The database.
-    pub store: &'a dyn Store,
+    pub kernel: &'a Kernel,
+    /// The cursor type of the adapter's positions.
+    pub cursor_type: &'a RecordId,
+    /// The agent's entity.
+    pub agent: &'a RecordId,
     /// The parameters of this pass.
     pub params: &'a Params,
     /// What is captured this pass, and as what.
     pub source: &'a Source,
-    /// The agent entity.
-    pub agent: &'a RecordId,
-    /// The transcript.
-    pub place: &'a Place,
     /// The stop, honoured between lines.
     pub stop: &'a watch::Receiver<bool>,
 }
 
 impl On<'_> {
-    fn limit(&self) -> Duration {
-        self.params.call_limit()
-    }
-
-    /// One `transcript_event` of `kind` about this transcript, with
-    /// `fields` beside the ones every such event holds.
-    async fn event<const N: usize>(
-        &self,
-        held: &Held,
-        kind: &str,
-        fields: [(&str, Value); N],
-    ) -> Result<()> {
-        let mut payload = object([
-            ("kind", Value::String(kind.to_string())),
-            ("session", Value::String(self.place.conversation.clone())),
-            (FILE, path_value(&self.place.path)),
-        ]);
-        payload.extend(object(fields));
-        within(
-            self.limit(),
-            "writing a transcript event",
-            self.store
-                .event(TRANSCRIPT_EVENT, payload, &held.session, self.agent),
-        )
-        .await
+    fn is_stopped(&self) -> bool {
+        *self.stop.borrow()
     }
 }
 
-/// One try: what `size` says the transcript holds past the offset held,
-/// then its cursor. What it wrote is in `report`, a failed try's included.
-/// A transcript wholly captured is neither read nor asked about.
+/// One try of the transcript `held`, which has `size` bytes now; none when the
+/// file is gone and only the batch kept is left to send. What it wrote is in
+/// `report`, a failed try's included. A transcript captured whole costs no
+/// read and no call.
 ///
 /// # Errors
 ///
-/// A call or the read failed, or a line is longer than the bound: the try
-/// has failed.
-pub async fn follow(on: &On<'_>, held: &mut Held, size: u64, report: &mut Report) -> Result<()> {
-    if held.sight != Sight::Read {
-        first_sight(on, held, size, report).await?;
+/// A write or the read failed, or a line is longer than the bound: the try has
+/// failed.
+pub async fn follow(
+    on: &On<'_>,
+    held: &mut Held,
+    size: Option<u64>,
+    report: &mut Report,
+) -> Result<()> {
+    if let Some(kept) = held.kept.take() {
+        send(on, held, kept, report).await?;
     }
-    if held.owes_cursor() {
-        write_cursor(on, held, report).await?;
+    let Some(size) = size.filter(|_| !held.stale && !on.is_stopped()) else {
+        return Ok(());
+    };
+    if let Some(was) = held.moved_from.clone() {
+        let row = held.whose(on.agent).moved(&was);
+        let ready = held.ready(on, What::Moved(was), held.progress());
+        happened(on, held, ready, row, report).await?;
     }
-    if held.settled_bytes == Some(size) {
+    if held.settled_bytes == Some(size) || on.is_stopped() {
         return Ok(());
     }
     held.settled_bytes = None;
-    held.too_long_at_bytes = None;
     if size < held.offset {
-        replaced(on, held, size, report).await?;
-        write_cursor(on, held, report).await?;
+        let row = held.whose(on.agent).replaced(held.offset, size);
+        let ready = held.ready(on, What::Replaced { size }, (0, 0));
+        happened(on, held, ready, row, report).await?;
+    }
+    if on.is_stopped() {
+        return Ok(());
     }
     if size > held.offset {
         return read_on(on, held, report).await;
@@ -230,55 +240,77 @@ pub async fn follow(on: &On<'_>, held: &mut Held, size: u64, report: &mut Report
     Ok(())
 }
 
-/// The first sight of a transcript: its session's newest cursor, which is
-/// this transcript's only when it names this file. What was captured of this
-/// file while the process lived is held, and is not read again: a cursor
-/// that came to name another file since is answered with one for this file,
-/// at the offset held.
-async fn first_sight(on: &On<'_>, held: &mut Held, size: u64, report: &mut Report) -> Result<()> {
-    let cursor = within(
-        on.limit(),
-        "reading the cursor",
-        on.store.latest_cursor(&held.session),
-    )
-    .await?;
-    if let Some(cursor) = cursor {
-        let was = saved(&cursor)?;
-        let ours = was.file == on.place.path.to_string_lossy();
-        if ours && held.sight == Sight::None {
-            (held.offset, held.saved, held.lines) = (was.offset, was.offset, was.lines);
-        } else if !ours {
-            let fields = [
-                ("saved_file", Value::String(was.file.clone())),
-                ("saved_offset", number(was.offset)),
-            ];
-            on.event(held, MOVED, fields).await?;
-            report.events += 1;
-            if held.sight == Sight::None {
-                log_moved(on.place, &was, size);
-                held.start_over();
-            } else {
-                log_back(on.place, held.offset, &was, size);
-                held.owed = true;
-            }
+impl Held {
+    fn whose<'a>(&'a self, agent: &'a RecordId) -> Whose<'a> {
+        Whose {
+            place: &self.place,
+            session: &self.session,
+            agent,
         }
     }
-    held.sight = Sight::Read;
+}
+
+/// Writes what happened to a transcript, `row`, with the position it leads to.
+async fn happened(
+    on: &On<'_>,
+    held: &mut Held,
+    mut ready: Ready,
+    row: Row,
+    report: &mut Report,
+) -> Result<()> {
+    ready.batch.push(row); // an empty batch takes any row
+    send(on, held, ready, report).await
+}
+
+/// Records a try that failed because of the file or the line, with the
+/// position as it stands. Its own failure loses no line, so it is not sent
+/// again. Not made while a batch is kept or the position is not known.
+///
+/// # Errors
+///
+/// The write failed.
+pub async fn record_failure(
+    on: &On<'_>,
+    held: &Held,
+    error: &Error,
+    report: &mut Report,
+) -> Result<()> {
+    if held.kept.is_some() || held.stale {
+        return Ok(());
+    }
+    let mut batch = on
+        .kernel
+        .batch(&held.session, on.cursor_type, held.position());
+    batch.push(held.whose(on.agent).capture_error(error));
+    on.kernel.write(&batch).await?;
+    report.events += 1;
     Ok(())
 }
 
-/// A transcript found shorter than the offset captured: recorded, and read
-/// again from its start.
-async fn replaced(on: &On<'_>, held: &mut Held, size: u64, report: &mut Report) -> Result<()> {
-    let fields = [
-        ("saved_offset", number(held.offset)),
-        ("size", number(size)),
-    ];
-    on.event(held, REPLACED, fields).await?;
-    report.events += 1;
-    log_replaced(on.place, held.offset, size);
-    held.start_over();
-    Ok(())
+/// One write. What is held moves when it is there; not known to be, it is kept
+/// to be sent again; refused for good, it is let go, and when it held more
+/// than one line those go one by one from the next try on.
+async fn send(on: &On<'_>, held: &mut Held, mut ready: Ready, report: &mut Report) -> Result<()> {
+    let to = Saved::at(&held.place.path, ready.offset, ready.lines);
+    ready.batch.reached(to.reached());
+    match on.kernel.write(&ready.batch).await {
+        Ok(written) => {
+            if written.landed == Landed::Before {
+                log_there_already(&held.place, &to, written.rows);
+            }
+            held.landed(ready, crate::len64(written.rows), report);
+            Ok(())
+        }
+        Err(e) => {
+            let e = Error::from(e);
+            if !e.is_refusal() {
+                held.kept = Some(ready);
+            } else if ready.lines.saturating_sub(held.lines) > 1 {
+                held.one_by_one_to = Some(ready.offset);
+            }
+            Err(e)
+        }
+    }
 }
 
 /// How the lines of a read ended when none failed.
@@ -286,43 +318,34 @@ async fn replaced(on: &On<'_>, held: &mut Held, size: u64, report: &mut Report) 
 enum Lines {
     /// Every one is written.
     All,
-    /// A stop came before the last.
+    /// A stop came before the last: those not yet sent are let go.
     Stopped,
 }
 
-/// One read from the offset held, its lines written, then their cursor.
+/// One read from the offset held, and its lines written.
 async fn read_on(on: &On<'_>, held: &mut Held, report: &mut Report) -> Result<()> {
     let limits = transcript::Limits {
         chunk_bytes: on.params.pass_bytes,
         line_bytes_max: on.params.line_bytes_max,
     };
-    let path = &on.place.path;
-    let reading = async {
-        let read = transcript::read(path, held.offset, limits).await;
-        read.map_err(|source| Error::Io {
-            path: path.clone(),
-            source,
-        })
+    let from = held.offset;
+    let read = {
+        let path = &held.place.path;
+        let reading = async {
+            let read = transcript::read(path, from, limits).await;
+            read.map_err(|source| Error::Io {
+                path: path.clone(),
+                source,
+            })
+        };
+        within(on.params.call_limit(), "reading a transcript", reading).await?
     };
-    let read = within(on.limit(), "reading a transcript", reading).await?;
     report.read += 1;
     report.bytes += read.read_bytes();
-    let from = held.offset;
-    let wrote = write_lines(on, held, &read, report).await;
-    if held.owes_cursor() {
-        if let Err(cursor) = write_cursor(on, held, report).await {
-            // The line's failure is the one that ended the try; the cursor
-            // stays owed, so its own failure loses nothing.
-            let Err(line) = wrote else { return Err(cursor) };
-            log_cursor_owed(on.place, held.offset, &cursor);
-            return Err(line);
-        }
-    }
-    if wrote? == Lines::Stopped {
+    if write_lines(on, held, &read, report).await? == Lines::Stopped {
         return Ok(());
     }
     if let Some(long) = read.too_long {
-        held.too_long_at_bytes = Some(limits.line_bytes_max);
         return Err(Error::LineTooLong {
             offset: long.offset,
             seen_bytes: long.seen_bytes,
@@ -337,132 +360,75 @@ async fn read_on(on: &On<'_>, held: &mut Held, report: &mut Report) -> Result<()
     Ok(())
 }
 
-/// The lines of `read` written in file order, the offset held moved past
-/// each one written. A stop ends it before the next line.
+/// The lines of `read` in file order, as many to a batch as the kernel's
+/// limits allow. Between two lines a stop is looked for and the runtime let go
+/// on.
 async fn write_lines(
     on: &On<'_>,
     held: &mut Held,
     read: &Read,
     report: &mut Report,
 ) -> Result<Lines> {
+    let mut filling = held.lines_from_here(on);
     for line in read.lines() {
-        if *on.stop.borrow() {
-            report.stopped = true;
+        if on.is_stopped() {
             return Ok(Lines::Stopped);
         }
-        match line::read(line.bytes, &on.source.roles) {
-            Written::Nothing => report.blank += 1,
-            Written::Message(m) => {
-                write_message(on, held, line, m).await?;
-                held.lines += 1;
-                report.lines += 1;
+        if let Some(row) = row_of(on, held, line) {
+            if let Pushed::Full(row) = filling.batch.push(row) {
+                send(on, held, filling, report).await?;
+                filling = held.lines_from_here(on);
+                filling.batch.push(*row); // an empty batch takes any row
             }
-            Written::Unparsed(u) => {
-                write_unparsed(on, held, line, u).await?;
-                held.lines += 1;
-                report.lines += 1;
-            }
+            filling.lines += 1;
+        } else {
+            filling.blank += 1;
         }
-        held.offset = line.end();
+        filling.offset = line.end();
+        if held.one_by_one_to.is_some_and(|to| line.offset < to) {
+            send(on, held, filling, report).await?;
+            filling = held.lines_from_here(on);
+        }
+        tokio::task::yield_now().await;
+    }
+    if on.is_stopped() {
+        return Ok(Lines::Stopped);
+    }
+    if filling.offset > held.offset {
+        send(on, held, filling, report).await?;
     }
     Ok(Lines::All)
 }
 
-/// A line that is not a JSON object, whole.
-async fn write_unparsed(on: &On<'_>, held: &Held, line: Line<'_>, u: line::Unparsed) -> Result<()> {
-    let (offset, text) = (
-        (OFFSET, number(line.offset)),
-        ("raw_text", Value::String(u.text)),
-    );
-    if u.lossy {
-        let lossy = ("lossy", Value::Bool(true));
-        on.event(held, UNPARSED, [offset, text, lossy]).await
-    } else {
-        on.event(held, UNPARSED, [offset, text]).await
+/// What `line` is written as; none for a blank one.
+fn row_of(on: &On<'_>, held: &Held, line: Line<'_>) -> Option<Row> {
+    let whose = held.whose(on.agent);
+    match line::read(line.bytes, &on.source.roles) {
+        Written::Nothing => None,
+        Written::Message(m) => {
+            let depth_max = usize::try_from(on.params.parsed_depth_max).unwrap_or(usize::MAX);
+            let (row, why_no_copy) = whose.message(m, depth_max);
+            if let Some(why) = why_no_copy {
+                log_text_alone(&held.place, line.offset, why);
+            }
+            Some(row)
+        }
+        Written::Unparsed(u) => Some(whose.unparsed(u, line.offset)),
     }
 }
 
-/// A message, its parsed copy kept only when it nests no deeper than
-/// `attr_antigravity_parsed_depth_max`; its text is kept whole always.
-async fn write_message(on: &On<'_>, held: &Held, line: Line<'_>, m: line::Message) -> Result<()> {
-    let depth_max = usize::try_from(on.params.parsed_depth_max).unwrap_or(usize::MAX);
-    let raw = parsed_copy(&m.object, depth_max);
-    if raw.is_none() {
-        log_text_alone(on.place, line.offset, nesting_depth(&m.object), depth_max);
-    }
-    // Held once while the row is written: its parsed copy is in the row.
-    drop(m.object);
-    let message = NewMessage {
-        session: held.session.clone(),
-        agent: on.agent.clone(),
-        role: m.role,
-        content: m.content,
-        raw,
-        seq: m.seq,
-        emitted_at: m.emitted_at,
-    };
-    within(
-        on.limit(),
-        "writing a message",
-        on.store.message(message, m.text),
-    )
-    .await
+fn log_moved(place: &Place, was: &Saved, offset: u64) {
+    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_file = %was.file, saved_offset = was.offset, offset, "the session's position named another file: this one is read from offset on");
 }
 
-/// The session's cursor at the offset held.
-async fn write_cursor(on: &On<'_>, held: &mut Held, report: &mut Report) -> Result<()> {
-    let metadata = object([
-        (FILE, path_value(&on.place.path)),
-        (OFFSET, number(held.offset)),
-        (LINES, number(held.lines)),
-    ]);
-    within(
-        on.limit(),
-        "writing the cursor",
-        on.store
-            .cursor(&held.session, held.offset.to_string(), metadata),
-    )
-    .await?;
-    (held.saved, held.owed) = (held.offset, false);
-    report.cursors += 1;
-    Ok(())
+fn log_replaced(place: &Place, saved_offset: u64, size: u64) {
+    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_offset, size, "the transcript is shorter than captured: read from the start");
 }
 
-/// An object of `fields`.
-pub(crate) fn object<const N: usize>(fields: [(&str, Value); N]) -> Object {
-    let mut out = Object::new();
-    for (k, v) in fields {
-        out.insert(k.to_string(), v);
-    }
-    out
+fn log_there_already(place: &Place, to: &Saved, rows: usize) {
+    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), offset = to.offset, rows, "a batch that got no answer had been written: it is there once");
 }
 
-/// A count as the database holds one. A file's size is an i64 to every
-/// system this runs on, so none is ever cut to the bound.
-fn number(n: u64) -> Value {
-    Value::Number(i64::try_from(n).unwrap_or(i64::MAX).into())
-}
-
-fn path_value(path: &Path) -> Value {
-    Value::String(path.to_string_lossy().into_owned())
-}
-
-fn log_moved(place: &Place, was: &Saved, size: u64) {
-    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_file = %was.file, offset = was.offset, size, "the cursor names another file: read from the start");
-}
-
-fn log_back(place: &Place, offset: u64, was: &Saved, size: u64) {
-    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), saved_file = %was.file, offset, size, "the cursor names another file: this one is read on from where it was left");
-}
-
-fn log_replaced(place: &Place, offset: u64, size: u64) {
-    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), offset, size, "the transcript is shorter than captured: read from the start");
-}
-
-fn log_cursor_owed(place: &Place, offset: u64, e: &Error) {
-    tracing::debug!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), offset, error = %e, "the cursor of the lines before the one that failed was not written either: it is owed");
-}
-
-fn log_text_alone(place: &Place, offset: u64, depth: usize, depth_max: usize) {
-    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), offset, depth, depth_max, "line kept as its text alone: nested deeper than the parsed copy allows");
+fn log_text_alone(place: &Place, offset: u64, why: superx_jeffe::NoCopy) {
+    tracing::info!(target: ADAPTER_NAME, conversation = %place.conversation, file = %place.path.display(), offset, %why, "line kept as its text alone");
 }

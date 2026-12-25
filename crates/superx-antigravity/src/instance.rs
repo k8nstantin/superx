@@ -1,16 +1,15 @@
-//! The SuperX instance this executable belongs to, read exactly as
-//! superx-recon reads it (`crates/superx-mod-recon/src/instance.rs`, written
-//! again here, not imported): the connection from
+//! The SuperX instance this executable belongs to, read as `superx` reads it:
+//! the connection from
 //! `<home>/params/superx.json`, the service password from
 //! `SUPERX_KERNEL_PASSWORD` or the credentials file beside the datastore. It
-//! reads them and never writes there. What is its own, its pid file and its
-//! logs, lives under `<home>/modules/adapter_antigravity/`.
+//! reads them and never writes there. What is its own (its pid file, its lock,
+//! its logs and what it writes down for status) lives under `<home>/modules/adapter_antigravity/`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
-use superx_kernel::Kernel;
+use superx_jeffe::{Kernel, Limits, Password, Place};
 
 use crate::{within, Error, Result, ADAPTER_NAME, EXE_NAME, LOCK_FILE};
 
@@ -54,6 +53,12 @@ pub fn lock_path(home: &Path) -> PathBuf {
     module_dir(home).join(LOCK_FILE)
 }
 
+/// What a running adapter writes down for `status`, in the instance at `home`.
+#[must_use]
+pub fn state_path(home: &Path) -> PathBuf {
+    module_dir(home).join("state.json")
+}
+
 /// One instance, as this executable finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance {
@@ -83,7 +88,7 @@ impl Instance {
         // bounded-by: the instance's params file, a few hundred bytes `superx` writes.
         let params = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<Params>(&text)
-                .map_err(|source| Error::ParamsFile { path, source })?,
+                .map_err(|source| Error::NotJson { path, source })?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Params::default(),
             Err(source) => return Err(Error::Io { path, source }),
         };
@@ -130,13 +135,12 @@ impl Instance {
         Some(text.trim_end_matches(['\r', '\n']).to_string()).filter(|s| !s.is_empty())
     }
 
-    /// Connect to the instance's substrate as its service account, within
-    /// `limit`.
+    /// Connect to the instance's database as its service account, reading the
+    /// password within `limit`. The kernel's own limits hold for its calls.
     ///
     /// # Errors
     ///
-    /// No credentials, a substrate that refused, or one that did not answer
-    /// within `limit`.
+    /// No credentials, or a database that refused or did not answer.
     pub async fn connect(&self, limit: Duration) -> Result<Kernel> {
         let reading = async { Ok::<_, Error>(self.password().await) };
         let Some(password) = within(limit, "reading the service password", reading).await? else {
@@ -144,20 +148,13 @@ impl Instance {
                 "no credentials: export {PASSWORD_ENV} or run `superx --initialize` first"
             )));
         };
-        let connecting = Kernel::connect_service_with_password(
-            &self.endpoint,
-            &self.namespace,
-            &self.database,
-            &password,
-        );
-        let reaching = async {
-            connecting.await.map_err(|source| Error::Unreachable {
-                endpoint: self.endpoint.clone(),
-                source: Box::new(source),
-            })
+        let place = Place {
+            endpoint: self.endpoint.clone(),
+            namespace: self.namespace.clone(),
+            database: self.database.clone(),
+            password: Password::new(password),
         };
-        let kernel = within(limit, "reaching the substrate", reaching).await?;
-        Ok(kernel.with_home(self.home.clone()))
+        Ok(Kernel::connect(place, Limits::default()).await?)
     }
 
     /// This adapter's own folder in the instance.
@@ -190,7 +187,7 @@ mod tests {
         fn new() -> Self {
             let dir = std::env::temp_dir().join(format!(
                 "superx-antigravity-instance-{}",
-                superx_kernel::types::Uuid::new_v7()
+                superx_jeffe::value::Uuid::new_v7()
             ));
             std::fs::create_dir_all(dir.join("params")).expect("dir");
             Self(dir)

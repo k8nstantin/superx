@@ -68,24 +68,24 @@ fn start(home: &Path) -> Result<String, Error> {
 /// opened, then the process itself.
 fn run(home: &Path) -> Result<(), Error> {
     let instance = Instance::read(home)?;
-    let _held = daemon::prepare(&instance)?;
+    let held = daemon::prepare(&instance)?;
     let rt = runtime()?;
     let ran = rt.block_on(serve::run(&instance)); // skill-allow: block_on — main is synchronous: no runtime runs here yet
     serve::shut_down(rt, &daemon::PidFile::at(instance.pid_path()));
+    held.say_lost_lines();
     ran
 }
 
-/// `status`: whether it runs is read before any runtime, instance or
-/// database.
+/// `status`: whether it runs is read before any runtime. It asks no database
+/// and reads no parameter of the instance.
 fn status(home: &Path, json: bool) -> ExitCode {
     let pid = daemon::live_pid(home);
-    let instance = Instance::read(home);
     let rt = match runtime() {
         Ok(rt) => rt,
         Err(e) => return fail(&e),
     };
     // skill-allow: block_on — main is synchronous: no runtime runs here yet
-    let said = rt.block_on(status::run(instance, pid, json, &mut std::io::stdout()));
+    let said = rt.block_on(status::run(home, pid, json, &mut std::io::stdout()));
     rt.shutdown_timeout(serve::shutdown_bound());
     match said {
         Ok(true) => ExitCode::SUCCESS,

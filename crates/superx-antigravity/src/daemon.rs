@@ -1,5 +1,4 @@
-//! The adapter's process seen from outside (spec step 10), as superx-recon
-//! keeps its own (its `daemon.rs`, written again here, not imported):
+//! The adapter's process seen from outside:
 //!
 //! - `start` runs this executable again as `run` in the background, in its
 //!   own process group, its output appended to its log, and waits for its
@@ -14,15 +13,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use tracing_appender::non_blocking::WorkerGuard;
+use superx_jeffe::log::{self, Log};
 
 use crate::instance::{lock_path, pid_path, Instance};
-use crate::{Error, Result, EXE_NAME};
+use crate::{Error, Result, ADAPTER_NAME, EXE_NAME};
 
 /// How long `start` waits for the process to write its pid file, and `stop`
 /// for it to exit, in 200 ms polls.
-const WAIT_POLLS: u32 = 150; // skill-allow: §9-const — start/stop poll bound, 30 s, as superx-recon's
-const POLL: Duration = Duration::from_millis(200); // skill-allow: §9-duration — start/stop poll cadence, as superx-recon's
+const WAIT_POLLS: u32 = 150; // skill-allow: §9-const — start/stop poll bound, 30 s
+const POLL: Duration = Duration::from_millis(200); // skill-allow: §9-duration — start/stop poll cadence
 
 /// The most of a process's name Linux keeps (`TASK_COMM_LEN` less its NUL,
 /// proc(5)): its `ps` cuts a longer name to this. macOS's `ps` prints the
@@ -216,7 +215,17 @@ pub fn stop(home: &Path) -> Result<String> {
 #[derive(Debug)]
 pub struct Prepared {
     _lock: File,
-    _log: WorkerGuard,
+    log: Log,
+}
+
+impl Prepared {
+    /// Says how many lines of the log were lost, when any were.
+    pub fn say_lost_lines(&self) {
+        let lost = self.log.dropped_lines();
+        if lost > 0 {
+            tracing::warn!(target: ADAPTER_NAME, lines = lost, "lines of this log were lost: more were waiting than the writer holds");
+        }
+    }
 }
 
 /// The lock of the instance at `home`, held until the file given back is
@@ -239,9 +248,10 @@ pub fn lock(home: &Path) -> Result<File> {
     let file = File::create(&path).map_err(failed)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(Error::Command(format!(
-            "another {EXE_NAME} of this instance is starting, running or stopping"
-        ))),
+        Err(TryLockError::WouldBlock) => Err(Error::Command(
+            "another Antigravity adapter of this instance is starting, running or stopping"
+                .to_string(),
+        )),
         Err(TryLockError::Error(e)) => Err(failed(e)),
     }
 }
@@ -259,11 +269,8 @@ pub fn prepare(instance: &Instance) -> Result<Prepared> {
         )));
     }
     let lock = lock(&instance.home)?;
-    let log = superx_kernel::logging::init_with_filter(&instance.log_dir(), &instance.log_filter)?;
-    Ok(Prepared {
-        _lock: lock,
-        _log: log,
-    })
+    let log = log::start(&instance.log_dir(), EXE_NAME, &instance.log_filter, None)?;
+    Ok(Prepared { _lock: lock, log })
 }
 
 /// The pid file, written once the adapter is active and removed when it
@@ -360,7 +367,7 @@ mod tests {
         let scratch = |n| {
             Home(std::env::temp_dir().join(format!(
                 "superx-antigravity-lock-{n}-{}",
-                superx_kernel::types::Uuid::new_v7()
+                superx_jeffe::value::Uuid::new_v7()
             )))
         };
         let (home, other) = (scratch(1), scratch(2));

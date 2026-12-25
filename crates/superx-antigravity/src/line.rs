@@ -138,7 +138,7 @@ pub fn read(bytes: &[u8], roles: &Roles) -> Written {
     let content = object
         .get(CONTENT)
         .and_then(serde_json::Value::as_str)
-        // safe-because: no content, or content that is not a string, is the empty string (spec step 5).
+        // safe-because: no content, or content that is not a string, is the empty string.
         .unwrap_or_default()
         .to_string();
     let seq = object.get(STEP_INDEX).and_then(serde_json::Value::as_i64);

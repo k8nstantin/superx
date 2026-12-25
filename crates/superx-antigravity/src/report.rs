@@ -1,4 +1,4 @@
-//! What a pass did, and its one line of the log (spec step 13).
+//! What a pass did, and its one line of the log.
 
 use std::time::Duration;
 
@@ -18,8 +18,17 @@ pub enum Outcome {
     Refused,
 }
 
-/// What one pass did, a try that then failed included: the rows and the
-/// cursor such a try wrote are counted as every other's.
+/// What ends a pass before its last transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cut {
+    /// A stop.
+    Stop,
+    /// A call that got no answer: the next pass begins on a new connection.
+    NoAnswer,
+}
+
+/// What one pass did, a try that then failed included: what such a
+/// try wrote is counted as every other's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     /// How it went.
@@ -30,21 +39,22 @@ pub struct Report {
     pub read: u64,
     /// Rows written, one for each line of a transcript that is not blank.
     pub lines: u64,
-    /// Lines of white space only: captured past, never a row (step 5).
+    /// Lines of white space only: captured past, never a row.
     pub blank: u64,
     /// Rows written about a transcript: replaced, moved, or a failed try.
     pub events: u64,
     /// Bytes read.
     pub bytes: u64,
-    /// Cursors written.
-    pub cursors: u64,
+    /// Writes of lines, or of what happened to a transcript, each with the
+    /// position after it.
+    pub batches: u64,
     /// Transcripts whose try failed.
     pub failed: u64,
     /// Whether a read moved an offset and stopped at
     /// `attr_antigravity_pass_bytes`, leaving bytes unread.
     pub more: bool,
-    /// Whether a stop ended it before every transcript was looked at.
-    pub stopped: bool,
+    /// What ended it before every transcript was looked at.
+    pub cut: Option<Cut>,
 }
 
 impl Report {
@@ -59,17 +69,17 @@ impl Report {
             blank: 0,
             events: 0,
             bytes: 0,
-            cursors: 0,
+            batches: 0,
             failed: 0,
             more: false,
-            stopped: false,
+            cut: None,
         }
     }
 
-    /// Whether it wrote a row or a cursor.
+    /// Whether it wrote a row or a position.
     #[must_use]
     pub fn wrote(&self) -> bool {
-        self.lines > 0 || self.events > 0 || self.cursors > 0
+        self.lines > 0 || self.events > 0 || self.batches > 0
     }
 
     /// Why it wrote nothing.
@@ -99,7 +109,7 @@ pub fn log(report: &Report, elapsed: Duration) {
 // workspace's `log` feature, weigh heavily in clippy's cognitive complexity.
 
 fn log_wrote(report: &Report, elapsed_ms: u128) {
-    tracing::info!(target: ADAPTER_NAME, transcripts = report.read, lines = report.lines, blank = report.blank, events = report.events, bytes = report.bytes, cursors = report.cursors, failed = report.failed, more = report.more, elapsed_ms, "pass");
+    tracing::info!(target: ADAPTER_NAME, transcripts = report.read, lines = report.lines, blank = report.blank, events = report.events, bytes = report.bytes, batches = report.batches, failed = report.failed, more = report.more, elapsed_ms, "pass");
 }
 
 fn log_nothing(report: &Report, elapsed_ms: u128) {
@@ -111,7 +121,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_report_wrote_when_it_wrote_a_row_or_a_cursor() {
+    fn a_report_wrote_when_it_wrote_a_row_or_a_position() {
         let none = Report::of(Outcome::Ran);
         assert!(!none.wrote());
         for wrote in [
@@ -123,7 +133,7 @@ mod tests {
                 events: 1,
                 ..none.clone()
             },
-            Report { cursors: 1, ..none },
+            Report { batches: 1, ..none },
         ] {
             assert!(wrote.wrote(), "{wrote:?}");
         }

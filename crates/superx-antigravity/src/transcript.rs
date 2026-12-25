@@ -1,4 +1,4 @@
-//! Finding transcripts and cutting complete lines (spec steps 4 and 8). No
+//! Finding transcripts and cutting complete lines. No
 //! kernel and no clock: the file system only, opened for reading only.
 //!
 //! A transcript is found by `attr_antigravity_transcript`, a path under the
@@ -11,10 +11,11 @@
 use std::ffi::OsStr;
 use std::io::{ErrorKind, SeekFrom};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 
-use crate::len64;
+use crate::{len64, within, Error, Result};
 
 /// The folder name that stands for a conversation id in the pattern.
 pub const STAR: &str = "*";
@@ -136,6 +137,36 @@ pub async fn size(path: &Path) -> std::io::Result<Option<u64>> {
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+/// [`places`], inside `limit`.
+///
+/// # Errors
+///
+/// The folder they are in cannot be listed, or not inside `limit`.
+pub async fn places_within(root: &Path, pattern: &Pattern, limit: Duration) -> Result<Vec<Place>> {
+    let listing = async {
+        places(root, pattern).await.map_err(|source| Error::Io {
+            path: root.to_path_buf(),
+            source,
+        })
+    };
+    within(limit, "listing the transcripts", listing).await
+}
+
+/// [`size`], inside `limit`.
+///
+/// # Errors
+///
+/// It cannot be looked at, or not inside `limit`.
+pub async fn size_within(path: &Path, limit: Duration) -> Result<Option<u64>> {
+    let looking = async {
+        size(path).await.map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+    };
+    within(limit, "looking at a transcript", looking).await
 }
 
 /// One complete line: where it lies in the buffer read.
@@ -310,7 +341,7 @@ mod tests {
         fn new() -> Self {
             let dir = std::env::temp_dir().join(format!(
                 "superx-antigravity-unit-{}",
-                superx_kernel::types::Uuid::new_v7()
+                superx_jeffe::value::Uuid::new_v7()
             ));
             std::fs::create_dir_all(&dir).expect("scratch");
             Self(dir)
