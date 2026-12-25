@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SuperX, build spec: the Claude Code adapter. File version 1 (2026-12-25). One file, whole. Its GitHub issue is #627.
+  SuperX, build spec: the Claude Code adapter. File version 2 (2026-12-25): the old capture is stopped, then this one starts (the operator); the check for a second capture and the way back are gone. One file, whole. Its GitHub issue is #627.
   It is step 2 of the element moving of specs/kernel/623_what_the_kernel_does_today.xml, and the first program on superx-jeffe.
   How a claim was checked is said by "proof": read (the code at origin/main 8ee2bd16; the old adapter, removed from main, at
   3fea05f5^:crates/superx-kernel/src/adapters/claude_code.rs), run (on this machine, 2026-12-25, files read as counts, sizes and
   shapes alone), earlier (measured before, by the file named), worked out (from the figures named).
 -->
-<task id="a02" name="the Claude Code adapter" issue="627" plan="616" record="specs/kernel/623_what_the_kernel_does_today.xml" version="1" date="2026-12-25"
+<task id="a02" name="the Claude Code adapter" issue="627" plan="616" record="specs/kernel/623_what_the_kernel_does_today.xml" version="2" date="2026-12-25"
       program="superx-adapter-claude-code">
 
   <start>Nothing is built before the operator approves this file. Then two pull requests, one after the other, each on its own branch cut from origin/main:
@@ -72,7 +72,6 @@
   <!-- ============================================================ the rules of the design -->
   <design>
     <rule id="carry-on">The adapter starts from the positions of every source the Directory holds, put into one table by full path; a path in two of them has the newer one's. So the old adapter's last position is its first, and a change in the order of the roots, which renames sources, repeats nothing.</rule>
-    <rule id="nobody-else-captures">Before the first pass, and with its pid file already written, the adapter reads all positions, waits call_secs, and reads them again. Only when none has changed does it begin, from the second reading. Else someone else is still writing: the old capture, or a write of its own last run that the database finished late (624, not-tested). That is said as a warning, and it waits and reads again, twice as long each time up to attr_claude_code_retry_max_secs, for as long as it takes. A row cannot be unwritten; ten seconds at a start cost nothing. An old capture with nothing to write in that time is not seen: the element deploy stops it first.</rule>
     <rule id="one-file-a-batch">A batch holds lines of one transcript, in the file's order, and the project's position with that transcript's offset moved behind them. The rows of a line go in together. What is held in memory moves only when the kernel says the batch is written. So a stop, a crash or a kill at any moment repeats nothing and skips nothing.</rule>
     <rule id="not-known-is-sent-again">A batch whose write is not known to be done, or lost to another, is kept and sent again as it is. Until it lands nothing else of that project is written, since a later position would hide it. The other projects go on.</rule>
     <rule id="after-no-answer">After a call that got no answer the pass ends, and the next one begins with a fork of the connection and drops the old one.</rule>
@@ -100,7 +99,7 @@
   </pass>
 
   <calls what="every call to the database, by the kernel's names; its texts and costs are 624's" limit="connect_secs, call_secs">
-    <call when="once, at start">connect, types; seed_types with this adapter's own parameters, so that the call of a pass is always one; names, the one read no index serves (17 ms a page of 1,000 at the slowest); register, three calls; mark starting; cursor_type, twice; the agent, a call only when it is new; mark active; then positions, one call for each cursor type, twice at the least.</call>
+    <call when="once, at start">connect, types; seed_types with this adapter's own parameters, so that the call of a pass is always one; names, the one read no index serves (17 ms a page of 1,000 at the slowest); register, three calls; mark starting; cursor_type, twice; the agent, a call only when it is new; mark active; then positions, one call for each cursor type.</call>
     <call when="every pass">values: one call, an index entry for each of ten values. An idle pass makes this and no other, however many files there are.</call>
     <call when="a project folder is new">write, one for all that are new.</call>
     <call when="a session's first message">write, one.</call>
@@ -148,7 +147,7 @@
     <failure of="a crash or a kill">The next start goes on from the last position. The lock goes with the process.</failure>
   </failures>
 
-  <stopping>A stop (SIGINT, SIGTERM) ends a wait at once and a pass at the end of the call in flight. Three bounds, parts of the 30 s that stop waits: 10 s for the pass, then it is abandoned and said; 5 s for the mark; 5 s for the runtime, by shutdown_timeout, so a read that never answers cannot hold the process. 20 s in all. A write abandoned so may still land: nobody-else-captures looks for it at the next start.</stopping>
+  <stopping>A stop (SIGINT, SIGTERM) ends a wait at once and a pass at the end of the call in flight. Three bounds, parts of the 30 s that stop waits: 10 s for the pass, then it is abandoned and said; 5 s for the mark; 5 s for the runtime, by shutdown_timeout, so a read that never answers cannot hold the process. 20 s in all. A write abandoned so may still land: see not-tested.</stopping>
 
   <command>
     <form>superx-adapter-claude-code [--home HOME] start | stop | status [--json] | run. HOME as superx takes it; the instance's params/superx.json and its service password are read as superx reads them, never written, never logged.</form>
@@ -167,23 +166,22 @@
     <prove n="1" of="rows">Each kind of line and of side file gives the rows of the element rows, every field, against rows written out in the test: roles and contents, a null kept, a line not JSON, not UTF-8, not an object, blank, with a carriage return, nested 15 and 16 deep; a side file of text, of bytes, empty, with and without a session.</prove>
     <prove n="2" of="source">What is a transcript, what a side file, what neither; a link of either kind is not followed.</prove>
     <prove n="3" of="carry-on">On a database holding positions as the old adapter wrote them, only the lines behind them are captured. With the two roots exchanged, nothing is captured again.</prove>
-    <prove n="4" of="nobody-else-captures">A position that changes between the two readings: no row is written, one warning, a second look; one that stands: it begins, from the second reading.</prove>
-    <prove n="5" of="one-file-a-batch">Stopped after each call in turn and started anew: the rows are those of a run never stopped, each line once. A line whose two rows do not fit goes whole into the next batch.</prove>
-    <prove n="6" of="not-known-is-sent-again">A write that landed and whose answer was lost, and one that never landed: each line once, in both. Meanwhile the other project is captured, and nothing else of this one.</prove>
-    <prove n="7" of="after-no-answer">The next pass forks, once; the fork failing, the pass has failed whole and waits.</prove>
-    <prove n="8" of="a-refused-batch-finds-its-line">One line the engine refuses among many: those before it land, the file waits at it, other files go on; once it is accepted, it and the rest land, once.</prove>
-    <prove n="9" of="newest-first">With a backlog larger than a pass, the file modified last is captured in each pass before the backlog goes on.</prove>
-    <prove n="10" of="calls">Counted at the seam: an idle pass makes one call, with 1 file and with 1,000; no pass calls names; a pass over one grown file makes two.</prove>
-    <prove n="11" of="waits">The wait after every way a pass can end, crossed with poll 0 and 2, switched on and off: only the first may be under 1 s. Something that keeps failing is tried at 2, 4, 8, 16, 32, 60, 60 s and at no other time; as many warnings as tries; one capture_error, and one more when the error changes.</prove>
-    <prove n="12" of="stopping">With each call held in turn, and with a file read held, the process is done inside the sum of the bounds, and the sum is under what stop waits.</prove>
-    <prove n="13" of="failures">Each call of the element calls and each look at a file, made to fail and made never to answer: the others go on, the next step is the one stated, no empty answer is taken for "nothing there". A project whose position has a wrong shape: no row and no position is written for it, and once it is right it goes on from there.</prove>
-    <prove n="14" of="parameters, settings">Each of the wrong shape: refused, named once, its fallback in force or capture stopped; set right while it runs, the next pass follows it.</prove>
-    <prove n="15" of="large">A line and a side file one byte over their limit: recorded once, not read again; the limit raised, captured. A file many times read_bytes, and a line longer than it, captured whole.</prove>
-    <prove n="16" of="nothing-is-dropped-in-silence">On a fixture of every kind, over many files and passes: lines in the files, less the blank, equal the rows but message_captured.</prove>
-    <prove n="17" of="one-copy, command">A second run is refused while the first holds the lock and not after it was killed. start ends a child that is not running in time. stop signals nobody when the lock is free. status writes nothing, and says whether it runs with no database there.</prove>
-    <prove n="18" of="log">An idle pass is silent at info. No line of the log holds a fixture's text or the password.</prove>
-    <prove n="19" of="step 6">A last line without its newline waits, is not read again while the size stands, and is captured whole once. A file cut short is read from its start and said.</prove>
-    <not-tested>The live database. An old capture that writes nothing for ten seconds and then does. The page of the UI over these rows: its fields are proved by prove 1, and the operator sees its "Capture complete" lamp after the deploy.</not-tested>
+    <prove n="4" of="one-file-a-batch">Stopped after each call in turn and started anew: the rows are those of a run never stopped, each line once. A line whose two rows do not fit goes whole into the next batch.</prove>
+    <prove n="5" of="not-known-is-sent-again">A write that landed and whose answer was lost, and one that never landed: each line once, in both. Meanwhile the other project is captured, and nothing else of this one.</prove>
+    <prove n="6" of="after-no-answer">The next pass forks, once; the fork failing, the pass has failed whole and waits.</prove>
+    <prove n="7" of="a-refused-batch-finds-its-line">One line the engine refuses among many: those before it land, the file waits at it, other files go on; once it is accepted, it and the rest land, once.</prove>
+    <prove n="8" of="newest-first">With a backlog larger than a pass, the file modified last is captured in each pass before the backlog goes on.</prove>
+    <prove n="9" of="calls">Counted at the seam: an idle pass makes one call, with 1 file and with 1,000; no pass calls names; a pass over one grown file makes two.</prove>
+    <prove n="10" of="waits">The wait after every way a pass can end, crossed with poll 0 and 2, switched on and off: only the first may be under 1 s. Something that keeps failing is tried at 2, 4, 8, 16, 32, 60, 60 s and at no other time; as many warnings as tries; one capture_error, and one more when the error changes.</prove>
+    <prove n="11" of="stopping">With each call held in turn, and with a file read held, the process is done inside the sum of the bounds, and the sum is under what stop waits.</prove>
+    <prove n="12" of="failures">Each call of the element calls and each look at a file, made to fail and made never to answer: the others go on, the next step is the one stated, no empty answer is taken for "nothing there". A project whose position has a wrong shape: no row and no position is written for it, and once it is right it goes on from there.</prove>
+    <prove n="13" of="parameters, settings">Each of the wrong shape: refused, named once, its fallback in force or capture stopped; set right while it runs, the next pass follows it.</prove>
+    <prove n="14" of="large">A line and a side file one byte over their limit: recorded once, not read again; the limit raised, captured. A file many times read_bytes, and a line longer than it, captured whole.</prove>
+    <prove n="15" of="nothing-is-dropped-in-silence">On a fixture of every kind, over many files and passes: lines in the files, less the blank, equal the rows but message_captured.</prove>
+    <prove n="16" of="one-copy, command">A second run is refused while the first holds the lock and not after it was killed. start ends a child that is not running in time. stop signals nobody when the lock is free. status writes nothing, and says whether it runs with no database there.</prove>
+    <prove n="17" of="log">An idle pass is silent at info. No line of the log holds a fixture's text or the password.</prove>
+    <prove n="18" of="step 6">A last line without its newline waits, is not read again while the size stands, and is captured whole once. A file cut short is read from its start and said.</prove>
+    <not-tested>The live database. A write the database finishes only after the adapter was killed and its next start had read the positions: that one batch would be there twice. It needs a frozen database and a kill together. The page of the UI over these rows: its fields are proved by prove 1, and the operator sees its "Capture complete" lamp after the deploy.</not-tested>
   </tests>
 
   <gates each="run on its own, its exit code read on its own">
@@ -192,7 +190,7 @@
     <gate id="G3" of="both">python3 tools/skill_audit.py, and every pattern check of code.xml over the crate, to-build ones included.</gate>
     <gate id="G4" of="1">cargo test -p superx-jeffe against a scratch SurrealDB 3.1.4, as 624's G4.</gate>
     <gate id="G5" of="2" proves="m12 of 623: capture loses nothing. The transcripts are the proof, not the old capture">
-      <do>A scratch home and a scratch SurrealDB 3.1.4 on disk, on a free port that is not 8000, its schema applied from schema/. params/superx.json names that port before anything runs, since an empty home falls back to the live address; SUPERX_KERNEL_PASSWORD is unset. The adapter is pointed at this machine's two real roots, which it only reads. While it catches up it is killed twenty times at moments drawn at random and started again; once the server is frozen for 30 s, the adapter killed meanwhile, and both go on; once the server itself is killed and started. At least 20 GB of disk is free first. After it, the server is stopped by its id and the scratch home removed.</do>
+      <do>A scratch home and a scratch SurrealDB 3.1.4 on disk, on a free port that is not 8000, its schema applied from schema/. params/superx.json names that port before anything runs, since an empty home falls back to the live address; SUPERX_KERNEL_PASSWORD is unset. The adapter is pointed at this machine's two real roots, which it only reads. While it catches up it is killed twenty times at moments drawn at random and started again; once the server is frozen for 30 s and goes on; once the server itself is killed and started. At least 20 GB of disk is free first. After it, the server is stopped by its id and the scratch home removed.</do>
       <check>examples/proof.rs, a program of the crate that only reads: it walks message and telemetry_stream by id, a page at a time, and holds one hash for each row's raw_text. For every transcript, up to its saved offset, every line that is not blank has its row: in each session as many rows of a text as lines of it, none more and none fewer, and where a session has one transcript, as 100 of the 109 do, the rows' ids rise in the file's order; every side file's newest row holds the file's bytes. It prints counts and no content, and exits 0 only when nothing is missing and nothing is twice.</check>
       <report>Lines, rows, bytes, the time, the most memory (/usr/bin/time -l), the time of the longest pass, the size of the scratch database.</report>
     </gate>
@@ -204,7 +202,6 @@
     <step n="2">The old capture is stopped, not killed, and superx is built from main, which has no adapter in it. Nothing captures from here on; the transcripts stay on disk.</step>
     <step n="3">The adapter starts. status shows no bytes not captured, and the UI's lamp says Capture complete.</step>
     <then>Claude Desktop's and Gemini's logs are captured by nothing from step 2 on: their adapters left main on 2026-12-24.</then>
-    <back>To go back: stop the adapter, start the old superx. The positions are the old one's own form, so it goes on from them.</back>
   </deploy>
 
   <pr>The body: each gate with its command and exit code; which test proves which line; every check of kind review of code.xml answered yes or no with file and line; what is not tested; every marker, at most three; everything the builder made outside the diff and what became of it; and the block CI reads, "## Skill compliance", its seven lines answered. No attribution line, in it or in a commit. git add names each path.</pr>
@@ -212,13 +209,12 @@
 
   <choices what="decided here; each the operator may overturn">
     <choice n="1">The rows stay exactly the old adapter's, message_captured among them. It holds nothing its message does not, and is a row for each message, 245,000 for what is on disk. Without it the UI's count of a session's actions would change.</choice>
-    <choice n="2">The position stays one for each project folder, as today. For: the UI's lamp reads it there, the old position is taken up as it is, going back works. Against: cost-of-the-position. The other way is one for each session: 3.6 MB a day in place of 16, no growth with the project; but the lamp must be changed first, in the UI's own crate, and there is no going back. Its time is when the UI moves to the new kernel, long before the largest project has 1,000 transcripts.</choice>
+    <choice n="2">The position stays one for each project folder, as today. For: the UI's lamp reads it there, and the old position is taken up as it is. Against: cost-of-the-position. The other way is one for each session: 3.6 MB a day in place of 16, no growth with the project; but the lamp must be changed first, in the UI's own crate. Its time is when the UI moves to the new kernel, long before the largest project has 1,000 transcripts.</choice>
     <choice n="3">The kernel gets the two changes of kernel-addition, as a pull request of their own.</choice>
-    <choice n="4">The adapter waits ten seconds at every start to see that nobody else captures.</choice>
-    <choice n="5">A line over 16 MiB stops its own transcript there until the parameter is raised. Nothing is cut.</choice>
-    <choice n="6">Claude Desktop is not part of this adapter.</choice>
-    <choice n="7">start, stop, the lock and the settings are written in this crate, as each program has its own today, in files that know nothing of Claude Code. They become a crate of their own when a second program needs the same.</choice>
-    <choice n="8">G5 writes this machine's transcripts into a scratch database, about 5 GB, removed after the proof.</choice>
+    <choice n="4">A line over 16 MiB stops its own transcript there until the parameter is raised. Nothing is cut.</choice>
+    <choice n="5">Claude Desktop is not part of this adapter.</choice>
+    <choice n="6">start, stop, the lock and the settings are written in this crate, as each program has its own today, in files that know nothing of Claude Code. They become a crate of their own when a second program needs the same.</choice>
+    <choice n="7">G5 writes this machine's transcripts into a scratch database, about 5 GB, removed after the proof.</choice>
   </choices>
 
   <spec-checks of="code.xml, every check of kind spec">
@@ -232,7 +228,7 @@
     <check rule="backfill-is-the-same-path">newest-first, volume (first-run).</check>
     <check rule="independent-work-runs-together-under-a-limit">one-at-a-time; a transcript's lines stay in order.</check>
     <check rule="a-test-for-every-behaviour">tests.</check>
-    <check rule="a-spec-is-walked-as-running-code">nobody-else-captures, a-refused-batch-finds-its-line, newest-first, cost-of-the-position and the second change of the kernel each came of it.</check>
+    <check rule="a-spec-is-walked-as-running-code">a-refused-batch-finds-its-line, newest-first, cost-of-the-position and the second change of the kernel each came of it.</check>
     <check rule="a-spec-states-volume">volume.</check>
   </spec-checks>
 </task>
