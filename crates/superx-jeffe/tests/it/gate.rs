@@ -36,6 +36,7 @@ pub enum Act {
 struct State {
     acts: HashMap<Call, VecDeque<Act>>,
     counts: HashMap<Call, usize>,
+    stands_still: bool,
 }
 
 #[derive(Clone)]
@@ -63,6 +64,24 @@ impl Gate {
             .extend(acts);
     }
 
+    /// The calls to come are let through again.
+    pub fn forget(&self) {
+        self.state.lock().unwrap().acts.clear();
+    }
+
+    /// From here time goes on only while a call is with the real seam: a wait
+    /// between two calls is over at once, and is still counted by the clock.
+    pub fn time_stands_still(&self) {
+        tokio::time::pause();
+        self.state.lock().unwrap().stands_still = true;
+    }
+
+    /// The end of [`Gate::time_stands_still`].
+    pub fn time_goes_on(&self) {
+        self.state.lock().unwrap().stands_still = false;
+        tokio::time::resume();
+    }
+
     /// The calls made since this was last asked, those of the gate included.
     pub fn counted(&self) -> Vec<(String, usize)> {
         let mut counts: Vec<_> = self
@@ -78,12 +97,19 @@ impl Gate {
     }
 
     async fn pass<T>(&self, call: Call, real: impl Future<Output = Answer<T>> + Send) -> Answer<T> {
-        let act = {
+        let (act, stands_still) = {
             let mut state = self.state.lock().unwrap();
             *state.counts.entry(call).or_default() += 1;
-            state.acts.get_mut(&call).and_then(VecDeque::pop_front)
+            let act = state.acts.get_mut(&call).and_then(VecDeque::pop_front);
+            (act, state.stands_still)
         };
         match act {
+            None if stands_still => {
+                tokio::time::resume();
+                let answer = real.await;
+                tokio::time::pause();
+                answer
+            }
             None => real.await,
             Some(Act::Hold) => never().await,
             Some(Act::LoseAnswer) => {

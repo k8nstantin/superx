@@ -105,6 +105,9 @@ pub const KERNEL_TYPES: [TypeSpec; 11] = [
     attribute(SESSION_DESCRIPTOR),
 ];
 
+/// What an error and a log line say a write of types was on.
+const THE_TYPES: &str = "the types";
+
 /// What a cursor type is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorCategory {
@@ -161,23 +164,28 @@ impl Kernel {
     ///
     /// No call when all are held; else one read and one write. When another
     /// process makes some of them at the same moment the write is refused
-    /// whole: what is still missing is read and written again, as long as
-    /// fewer are missing than before.
+    /// whole, and what is still missing is read and written again: at once when
+    /// fewer are missing than before; after a wait when as many are and the
+    /// write lost to another. The waits grow, and all together stay inside the
+    /// limit `seed_secs`.
     ///
     /// # Errors
     ///
     /// [`KernelError::Call`]: the last write's, when it left as many missing
-    /// as there were, or a read's.
+    /// as there were and was refused for its own sake or no wait was left; or
+    /// a read's.
     pub async fn seed_types(&self, own: &[TypeSpec]) -> Result<()> {
         let all: Vec<TypeSpec> = KERNEL_TYPES.iter().chain(own).copied().collect();
+        let mut waits = self.waits();
         let mut missing = self.missing(&all).await?;
         while !missing.is_empty() {
             let Err(refusal) = self.make_types(&missing).await else {
                 return Ok(());
             };
-            let left = self.missing(&missing).await?;
+            let mut left = self.missing(&missing).await?;
             if left.len() >= missing.len() {
-                return Err(refusal);
+                self.wait_out(&mut waits, THE_TYPES, refusal).await?;
+                left = self.missing(&left).await?;
             }
             missing = left;
         }
@@ -185,12 +193,23 @@ impl Kernel {
     }
 
     /// The id of a cursor type, made when it is missing: one read, and a write
-    /// and perhaps a read more the first time. Its caller holds it.
+    /// and perhaps a read more the first time. A write that lost to another is
+    /// sent again as in [`Kernel::seed_types`]. Its caller holds the id.
     ///
     /// # Errors
     ///
     /// [`KernelError::Call`] when it can neither be found nor made.
     pub async fn cursor_type(&self, spec: &CursorTypeSpec) -> Result<RecordId> {
+        let mut waits = self.waits();
+        let mut made = self.find_or_make_cursor_type(spec).await;
+        while let Err(refusal) = made {
+            self.wait_out(&mut waits, spec.uid, refusal).await?;
+            made = self.find_or_make_cursor_type(spec).await;
+        }
+        made
+    }
+
+    async fn find_or_make_cursor_type(&self, spec: &CursorTypeSpec) -> Result<RecordId> {
         if let Some(id) = self.find_cursor_type(spec.uid).await? {
             return Ok(id);
         }
@@ -280,7 +299,7 @@ impl Kernel {
                 )
             })
             .collect();
-        self.send(draft.into_rows(), "the types").await?;
+        self.send(draft.into_rows(), THE_TYPES).await?;
         for (uid, id) in made {
             self.types().hold(uid, id);
         }

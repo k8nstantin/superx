@@ -4,10 +4,15 @@
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use superx_jeffe::{Call, Database, Directory, Kernel, Limits, Line, MachineClock};
+use superx_jeffe::{Call, CursorTypeSpec, Database, Directory, Kernel, Limits, Line, MachineClock};
 
-use crate::common::{at, database, transcript, AGENT, LINE_TEXT, MODULE};
+use crate::common::{at, database, transcript, AGENT, CURSOR, LINE_TEXT, MODULE};
 use crate::gate::{Act, Gate};
+
+const ANOTHER_CURSOR: CursorTypeSpec = CursorTypeSpec {
+    uid: "cursor_y",
+    ..CURSOR
+};
 
 /// What was logged.
 #[derive(Clone, Default)]
@@ -72,6 +77,19 @@ async fn a_failure_is_logged_with_its_next_step_and_never_with_a_line_of_text() 
         "registers again at its next start",
     ] {
         assert!(said.contains(part), "{part}: {said}");
+    }
+
+    gate.time_stands_still();
+    gate.next(Call::Write, [Act::Conflict, Act::Conflict]);
+    kernel.cursor_type(&ANOTHER_CURSOR).await.unwrap();
+    gate.time_goes_on();
+    let told = logged.text().replace(&said, "");
+    assert_eq!(told.lines().count(), 2, "one for each wait: {told}");
+    for part in ["WARN", "cursor_y", "another write came first", "wait_ms="] {
+        assert!(
+            told.lines().all(|line| line.contains(part)),
+            "{part}: {told}"
+        );
     }
 
     // An error is there for its caller to log: it holds no text either.

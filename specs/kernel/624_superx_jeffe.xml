@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SuperX, build spec: superx-jeffe, the new kernel. File version 2 (2026-12-24): what a second review of version 1 found. One file, whole. Its GitHub issue is #624.
+  SuperX, build spec: superx-jeffe, the new kernel. File version 3 (2026-12-24): a seeding that lost to another write waits and tries again (e16). Version 2: what a second review of version 1 found. One file, whole. Its GitHub issue is #624.
   It is step 1 of the element moving of specs/kernel/623_what_the_kernel_does_today.xml, the record it is built from.
   How a claim was checked is said by "proof", as in that file: read (the code at origin/main d84b3751), source (the library
   at the version in Cargo.lock), run (2026-12-24, made-up rows, a scratch SurrealDB 3.1.4, the live version, in memory and on
   disk, and the in-memory engine 3.2.4 of the tests; the client unoptimised, so a time is an upper figure).
 -->
-<task id="k01" name="superx-jeffe" issue="624" plan="616" record="specs/kernel/623_what_the_kernel_does_today.xml" version="2" date="2026-12-24"
-      builds="crates/superx-jeffe/ Cargo.toml Cargo.lock BLUEPRINT.md .github/workflows/skill-audit.yml">
+<task id="k01" name="superx-jeffe" issue="624" plan="616" record="specs/kernel/623_what_the_kernel_does_today.xml" version="3" date="2026-12-24"
+      builds="crates/superx-jeffe/ Cargo.toml Cargo.lock BLUEPRINT.md .github/workflows/skill-audit.yml specs/kernel/624_superx_jeffe.xml">
 
   <start>Nothing is built before the operator approves this file. Then: one branch, feat/624-superx-jeffe, cut from origin/main once this file is on main, and one pull request into main. The builder does not merge, deploy, or touch the live instance, its databases or ~/.local/bin. When something this file needs is missing, or two of its lines disagree, the builder stops and says what; it builds nothing around it.</start>
 
@@ -39,6 +39,7 @@
     <fact id="e10" proof="run">The newest row of one (target, type) or one (subject, cursor type) is one index entry: 0.23 ms, the same with 5,000 older rows. Written inside a closure or a subquery over a list it is not: it reads the whole history (28 ms at 5,000) or the whole table (40 ms an item at 100,000 rows). The same statement many times in one request keeps the index: 100 in 7 ms, 500 in 38 ms.</fact>
     <fact id="e11" proof="run">state_ledger walked by id, 1,000 rows a page: 17 ms the slowest page, 110 ms for 6,318 rows; every row once.</fact>
     <fact id="e13" proof="run">Processes that seed at once lose to each other in part. Of 480 starts, eight at a time, each with the 11 shared types and some of its own, 141 on 3.1.4 (416 on 3.2.4) still missed types of their own after one refusal and one reading. Writing again what was still missing ended every one of them, in 3 turns at most, and no turn left as many missing as the one before.</fact>
+    <fact id="e16" proof="run">A turn that makes no progress is there all the same. In about 4,500 starts on 3.2.4 one write lost its conflict and as many types were still missing after it; in about 14,900 on 3.1.4, none. With the waits of seeding-waits taken out, the test of eight starts at once failed so once more on 3.2.4, and then not in 360 starts there nor in 1,280 on 3.1.4. The cause is not proved.</fact>
     <fact id="e14" proof="run">A refused transaction answers with an error for each statement: of the kind NotExecuted or Cancelled for the healthy ones and for the COMMIT, and the cause for one, so the first is often not the cause. A key that exists is of the kind AlreadyExists and names the row. A conflict has no cause: all are NotExecuted on 3.1.4, and only 3.2.4 gives its COMMIT the kind TransactionConflict.</fact>
     <fact id="e15" proof="run">One line held twice, as text and as parsed copy: 1 MB in 21 ms, 6 MB in 0.14 s, 31 MB in 0.6 s, on 3.1.4 in memory.</fact>
     <fact id="e12" proof="read" at="crates/superx-mod-ui/src/activity.rs:168, span.rs:22, newrows.rs">The UI finds new messages and events by id and by time, and counts on two things: a row is there within 10 s of its valid_from, and its id was made at most 2 s before it. A row that breaks either is not seen until the UI starts again.</fact>
@@ -59,16 +60,17 @@
     <rule id="times" holds="m1">Ids and times are made together, just before a write is sent. Inside a process each time is later than the one before, by at least a microsecond, also when the clock steps back, and none is a whole millisecond (e8). Ids rise in the same order. The clock is given to it.</rule>
     <rule id="weighed-first">Before a write is sent it is weighed by e2 and e3: no value in a field over 16 levels, no write over 1,000,000 parts, counted never too low (a record id, a time or a uuid as 8, a row as 64 more). What is over is refused as an error naming the row, and is not sent. These two and the 64 MiB are constants with the audit's marker: they are the live engine's.</rule>
     <rule id="held" holds="m3 m5">Type ids are read once and held. Names are read once, at the start, into a Directory that one owner holds: name to entity, the entity that holds the name now, the newest descriptor winning. After that no verb looks a name up. The Directory holds names and no connection: each of its verbs is given the Kernel, so it goes on with a fork. Making an agent or a session needs it by &amp;mut, so two tasks of one process cannot make one name at once; that no second copy of the adapter runs is its lock file's.</rule>
-    <rule id="says-what-is-known">An error says which call, on what, and one of: not done (refused, too large, no connection, a conflict: may be sent again), or not known (no answer in time, the connection lost while waiting: the same write is sent again, never a new one made from the same lines). The cause is looked for in every error of the answer, never taken from the first (e14): AlreadyExists on the key's own id is done before; any other error that is not NotExecuted, Cancelled or TransactionConflict is the refusal; none but those three is a conflict. All by kind, none by wording. The kernel itself never tries a call again: when, is its caller's.</rule>
+    <rule id="says-what-is-known">An error says which call, on what, and one of: not done (refused, too large, no connection, a conflict: may be sent again), or not known (no answer in time, the connection lost while waiting: the same write is sent again, never a new one made from the same lines). The cause is looked for in every error of the answer, never taken from the first (e14): AlreadyExists on the key's own id is done before; any other error that is not NotExecuted, Cancelled or TransactionConflict is the refusal; none but those three is a conflict. All by kind, none by wording. The kernel itself never tries a call again: when, is its caller's. Seeding alone does (the rule seeding-waits).</rule>
+    <rule id="seeding-waits">A type or a cursor type whose write was a conflict, and that is still missing when read again, is looked for and written again after a wait. The first wait is retry_secs; the most a wait can be doubles after each, and the wait is drawn at random between retry_secs and that most (the parameters retry-factor and retry-jitter of code.xml), so that programs that lost together do not write again together. All waits of one seeding together are at most seed_secs, the calls between them not counted: at the fallbacks 4 to 10 waits. When less than retry_secs is left, the error of the last write is the answer. Each wait is one warning, with what, why and how long. Any other failure ends the seeding at once.</rule>
     <rule id="queue-of-one">The client is opened with a capacity of 1, so calls given up on do not pile up (e5). fork() opens a second socket to the same place, sharing the held types and the maker of stamps, so times rise across both; a caller whose calls go unanswered goes on with a fork and drops the old one.</rule>
   </design>
 
   <!-- ============================================================ every call -->
-  <calls limit="call_secs each, connect_secs to connect and to fork" retried="never by the kernel">
+  <calls limit="call_secs each, connect_secs to connect and to fork" retried="never by the kernel, but for the rule seeding-waits">
     <call name="connect" when="once for each process, and for each fork" cost="open, sign in as superx_kernel, choose the database: three round trips under one limit"/>
     <call name="types" when="at connect" cost="type_definition by id, page_rows a page. It holds one row for each type and parameter name">SELECT id, uid, category FROM type::record('type_definition', $from>..) LIMIT $limit</call>
-    <call name="types_named" when="seeding types; reading a value whose type is not held yet" cost="index uid">SELECT id, uid, category FROM type_definition WHERE uid IN $uids LIMIT $limit</call>
-    <call name="cursor_type" when="once for each cursor type a process uses" cost="index uid">SELECT id FROM cursor_type WHERE uid = $uid LIMIT 1</call>
+    <call name="types_named" when="seeding types, once before each write and once after a refused one; reading a value whose type is not held yet" cost="index uid">SELECT id, uid, category FROM type_definition WHERE uid IN $uids LIMIT $limit</call>
+    <call name="cursor_type" when="once for each cursor type a process uses; when it is made, once before each write and once after a refused one" cost="index uid">SELECT id FROM cursor_type WHERE uid = $uid LIMIT 1</call>
     <call name="names" when="once for each process, at its start; once for a status command" cost="state_ledger whole, page_rows a page (e11). The one read no index serves. A payload is not fetched: its name and kind are">SELECT id, target, type, payload.name AS name, payload.kind AS kind, valid_from FROM type::record('state_ledger', $from>..) LIMIT $limit</call>
     <call name="values" when="as often as its caller asks: an adapter, once a pass" cost="one request, one index entry for each value (e10)">SELECT payload, valid_from FROM state_ledger WHERE target = $target AND type = $t0 ORDER BY valid_from DESC LIMIT 1</call>
     <call name="positions" when="once for each transcript, asked for many at a time" cost="one request for each read_items sessions, one index entry for each">SELECT id, subject, last_processed, metadata, valid_from FROM cursor WHERE subject = $s0 AND cursor_type = $type ORDER BY valid_from DESC LIMIT 1</call>
@@ -89,13 +91,15 @@
     <limit name="batch_parts" fallback="250000" most="1000000">Parts in one batch (e3). A quarter of what the engine takes.</limit>
     <limit name="page_rows" fallback="1000" most="10000">Rows in one page of types and names.</limit>
     <limit name="read_items" fallback="500" most="1000">Items in one request of values and positions.</limit>
+    <limit name="retry_secs" fallback="1" most="10">The least wait before a type that lost to another write is written again.</limit>
+    <limit name="seed_secs" fallback="10" most="60">All waits of one seeding together.</limit>
   </limits>
 
   <!-- ============================================================ the verbs -->
   <verbs>
     <verb name="Kernel::connect, fork, from_db">f1. from_db wraps a connection made by a test.</verb>
-    <verb name="seed_types">The record's 11 types and the caller's, those missing written in one call. Refused, for whatever cause: read again, and what is still missing is written again, as long as fewer are missing than before; as many missing is the error of the last write. So it ends within as many turns as there are types (e13). (f18)</verb>
-    <verb name="cursor_type">Found, or made the same way.</verb>
+    <verb name="seed_types">The record's 11 types and the caller's, those missing written in one call. Refused, for whatever cause: read again, and what is still missing is written again, at once when fewer are missing than before (e13). As many missing: after a conflict, once more after a wait (seeding-waits, e16); after any other failure, the error of that write. So it ends within as many turns as there are types and waits. (f18)</verb>
+    <verb name="cursor_type">Found, or made the same way, its waits its own.</verb>
     <verb name="values(entity, names)">What each holds now; a name never set is absent. A payload without its value key is an error naming it. The on/off switch, attr_module_status, is read as one of them.</verb>
     <verb name="set_value(entity, name, value)">Makes the type when it is new. One call, or two the first time.</verb>
     <verb name="Directory::load(kernel, module, agent)">The names of one module, one agent and that agent's sessions; the rest is not held, about 150 bytes a session. Two entities that hold one name: the newest descriptor's is used, and how many such names is logged once, as a warning.</verb>
@@ -109,7 +113,7 @@
     <verb name="log::start(folder, name, filter, files kept)">The daily file. The lines it had to drop are counted and can be asked for. Files kept is optional: absent, all are kept, as today. (f22)</verb>
   </verbs>
 
-  <files each="one job">lib.rs what is public; error.rs; limits.rs; connect.rs; substrate.rs the trait and its texts; stamp.rs ids and times; weigh.rs; kernel.rs the limit on every call; types.rs the held types and seeding; values.rs; directory.rs; registry.rs registration and marks; batch.rs; line.rs the parsed copy; log.rs.</files>
+  <files each="one job">lib.rs what is public; error.rs; limits.rs; connect.rs; substrate.rs the trait and its texts; stamp.rs ids and times; weigh.rs; kernel.rs the limit on every call; types.rs the held types and seeding; waits.rs the waits of a seeding; rows.rs the rows of a write; values.rs; directory.rs; registry.rs registration and marks; batch.rs; line.rs the parsed copy; log.rs.</files>
 
   <steps>
     <step n="1">The crate, a member of the workspace, with the dependencies superx-kernel has, less linkme. tokio gets its features sync and time, and test-util for the tests. Cargo.lock gains no other package. superx-kernel is a dev-dependency, for prove 1 alone, and goes with the old crate.</step>
@@ -132,9 +136,9 @@
     <prove n="11">push says full at each of the three limits and gives the row back; a row larger than batch_bytes goes alone.</prove>
     <prove n="12">parsed_copy: a null, 2^64-1, a float; 2^64; a line that is no object; at the level limit, one over, too many parts, too large with its text. A line of 6 MB nested 23 deep is written whole, as text.</prove>
     <prove n="13">values: newest wins, never set is absent, a wrong shape is an error; positions the same, for more sessions than one request holds.</prove>
-    <prove n="14">register: once by name, the version follows, a broken ledger does not stop it. Each mark is the current state and has its event. Eight at once seed the shared types and some of their own (e13): all succeed, each type once. A seeding that makes no progress ends with its error.</prove>
+    <prove n="14">register: once by name, the version follows, a broken ledger does not stop it. Each mark is the current state and has its event. Eight at once seed the shared types and some of their own (e13): all succeed, each type once. A seeding refused for its own sake ends with its error, with no wait. One that lost to another write waits and makes its types; one that loses every time ends with the conflict once no wait is left, two reads for each write, counted at the seam. The waits, for every draw: none under the first, all inside the limit.</prove>
     <prove n="15">Two forks on one instance: one dropped, the other goes on, and a Directory with it. Each limit at zero and above its most runs on its fallback and is named once.</prove>
-    <prove n="16">The log: the folder made, a line written, dropped lines counted. No line holds a row's text or the password, and the password has no Debug.</prove>
+    <prove n="16">The log: one line for each wait of a seeding; the folder made, a line written, dropped lines counted. No line holds a row's text or the password, and the password has no Debug.</prove>
     <not-tested>The live database. A server upgrade. A write given up on that lands more than 10 s after its time, once a frozen server goes on (e5): it is in the database, found by the retry and by every export, and the UI open at that moment does not show it before it starts again (e12). The old kernel has the same. A write the server finishes after a process died and its next start had already read the position: its lines would be written twice. It needs the server to be frozen or stopped, the process killed while it waits, and the new one to read first; the adapter's spec takes it up.</not-tested>
   </tests>
 
@@ -155,7 +159,7 @@
     <choice n="1">The first build holds what an adapter needs, not every verb of the old kernel.</choice>
     <choice n="2">Rows are written with INSERT, many at a time. The mandate says SELECT and CREATE; code.xml's open element names INSERT for this. It makes rows and can change none. The words of the rule append-only and the value of the parameter bulk-write in code.xml are the operator's to bring in line; this build changes neither, and for this crate this choice holds.</choice>
     <choice n="3">All names are read once at the start, in place of one scan for each name.</choice>
-    <choice n="4">The kernel never sends a refused or unanswered write again by itself. Seeding is the one that writes again, and only what is still missing.</choice>
+    <choice n="4">The kernel never sends a refused or unanswered write again by itself. Seeding is the one that writes again, and only what is still missing; after a conflict without progress it waits first, 1 s and 10 s in all (the operator, 2026-12-24).</choice>
     <choice n="5">From its first merge the new crate is under the kernel's guard: in CI by this build (step 3), and in the hook on this machine after it. The parameter crates-on-order of code.xml is the operator's to extend.</choice>
     <choice n="6">One pull request: no part of it is of use alone.</choice>
     <choice n="7">One text is repeated by a count (the element many), where the rule queries-bind-and-stay-typed asks for a fixed text. A fixed text for many items loses the index (e10), and one call for each item breaks one-question-not-one-per-item. Every value is still bound.</choice>
@@ -164,14 +168,14 @@
   <spec-checks of="code.xml, every check of kind spec">
     <check rule="policy-is-a-parameter">limits.</check>
     <check rule="a-parameter-is-live-and-cheap">limits: once, at connect. A module's own parameters: the call values.</check>
-    <check rule="no-turn-without-progress-or-a-wait, failure-backs-off">No loop that waits, and no call tried again: pages end with the table, seeding ends when a turn makes no progress.</check>
+    <check rule="no-turn-without-progress-or-a-wait, failure-backs-off">Pages end with the table. Seeding writes again at once only after progress, waits after a conflict without it, and ends on every other failure (seeding-waits).</check>
     <check rule="every-call-is-named-and-costed">calls.</check>
     <check rule="the-database-is-shared">load-at-most, weighed-first.</check>
     <check rule="batches-not-rows-not-everything">limits and e9.</check>
     <check rule="backfill-is-the-same-path">The adapter's. The kernel has one write.</check>
     <check rule="independent-work-runs-together-under-a-limit">Nothing runs together in the kernel. The lines of one transcript stay in order inside a batch.</check>
     <check rule="a-test-for-every-behaviour">tests.</check>
-    <check rule="a-spec-is-walked-as-running-code">facts and design: e1, e5, e8, e10, e12, e13 and e14 each changed it.</check>
+    <check rule="a-spec-is-walked-as-running-code">facts and design: e1, e5, e8, e10, e12, e13, e14 and e16 each changed it.</check>
     <check rule="a-spec-states-volume">volume, with what is missing.</check>
   </spec-checks>
 </task>

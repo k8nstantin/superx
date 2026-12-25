@@ -4,8 +4,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use superx_jeffe::value::{RecordId, ToSql};
-use superx_jeffe::{Call, Category, Database, Kernel, Limits, MachineClock, MemoryTier, TypeSpec};
+use superx_jeffe::{
+    Call, Category, Database, Failure, Kernel, Limits, MachineClock, MemoryTier, TypeSpec,
+};
+use surrealdb::engine::any::Any;
+use surrealdb::Surreal;
 use tokio::sync::Barrier;
+use tokio::time::{Duration, Instant};
 
 use crate::common::{count, database, field, rows, CURSOR};
 use crate::gate::{Act, Gate};
@@ -71,9 +76,8 @@ async fn eight_programs_that_start_at_one_moment_all_have_their_types() {
     }
 }
 
-#[tokio::test]
-async fn a_seeding_that_makes_no_progress_ends_with_its_error() {
-    let db = database().await;
+/// A kernel behind a gate, no type made yet.
+async fn gated(db: &Surreal<Any>) -> (Kernel, Gate) {
     let gate = Gate::before(Database::from_db(db.clone()));
     let kernel = Kernel::over(
         Arc::new(gate.clone()),
@@ -83,6 +87,13 @@ async fn a_seeding_that_makes_no_progress_ends_with_its_error() {
     .await
     .unwrap();
     gate.counted();
+    (kernel, gate)
+}
+
+#[tokio::test]
+async fn a_seeding_that_is_refused_for_its_own_sake_ends_with_its_error_at_once() {
+    let db = database().await;
+    let (kernel, gate) = gated(&db).await;
     gate.next(Call::Write, [Act::Fail]);
     let error = kernel.seed_types(&[]).await.unwrap_err();
     assert!(error.to_string().contains("the gate refuses it"), "{error}");
@@ -95,4 +106,66 @@ async fn a_seeding_that_makes_no_progress_ends_with_its_error() {
     gate.counted();
     kernel.seed_types(&OWN[0]).await.unwrap();
     assert_eq!(gate.counted(), []);
+}
+
+#[tokio::test]
+async fn a_seeding_that_loses_to_another_write_waits_and_makes_its_types() {
+    let db = database().await;
+    let (kernel, gate) = gated(&db).await;
+    gate.time_stands_still();
+    gate.next(Call::Write, [Act::Conflict, Act::Conflict]);
+    let start = Instant::now();
+    kernel.seed_types(&OWN[0]).await.unwrap();
+    assert!(start.elapsed() >= Duration::from_secs(2), "one second each");
+    // Read at first, and before and after each wait.
+    assert_eq!(
+        gate.counted(),
+        [("types_named".to_string(), 5), ("write".to_string(), 3)]
+    );
+
+    gate.next(Call::Write, [Act::Conflict]);
+    let start = Instant::now();
+    kernel.cursor_type(&CURSOR).await.unwrap();
+    assert!(start.elapsed() >= Duration::from_secs(1));
+    assert_eq!(
+        gate.counted(),
+        [("cursor_type".to_string(), 3), ("write".to_string(), 2)]
+    );
+    gate.time_goes_on();
+    assert_eq!(count(&db, "type_definition").await, 11 + 3);
+    assert_eq!(count(&db, "cursor_type").await, 1);
+}
+
+#[tokio::test]
+async fn a_seeding_that_loses_every_time_ends_when_no_wait_is_left() {
+    let db = database().await;
+    let (kernel, gate) = gated(&db).await;
+    gate.time_stands_still();
+    for reads in ["types_named", "cursor_type"] {
+        gate.next(Call::Write, [Act::Conflict; 11]);
+        let start = Instant::now();
+        let error = match reads {
+            "types_named" => kernel.seed_types(&[]).await.unwrap_err(),
+            _ => kernel.cursor_type(&CURSOR).await.unwrap_err(),
+        };
+        assert!(
+            matches!(error.failure(), Some(Failure::Conflict)),
+            "{error}"
+        );
+        assert!(
+            start.elapsed() > Duration::from_secs(9),
+            "less than a wait was left"
+        );
+        let counted = gate.counted();
+        let [(read, read_times), (write, writes)] = counted.as_slice() else {
+            panic!("{counted:?}")
+        };
+        assert_eq!((read.as_str(), write.as_str()), (reads, "write"));
+        assert!((5..=11).contains(writes), "{writes} writes in 10 s");
+        assert_eq!(*read_times, 2 * writes, "one before each write, one after");
+        gate.forget();
+    }
+    gate.time_goes_on();
+    assert_eq!(count(&db, "type_definition").await, 0);
+    assert_eq!(count(&db, "cursor_type").await, 0);
 }

@@ -27,6 +27,7 @@ mod stamp;
 mod substrate;
 mod types;
 mod values;
+mod waits;
 mod weigh;
 
 /// The values and ids of the substrate, so that no crate above this one names

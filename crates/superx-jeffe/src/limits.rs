@@ -23,6 +23,8 @@ struct AllLimits {
     batch_parts: Limit,
     page_rows: Limit,
     read_items: Limit,
+    retry_secs: Limit,
+    seed_secs: Limit,
 }
 
 // skill-allow: §9-default — the fallbacks and the mosts of specs/kernel/624_superx_jeffe.xml, the element limits; the executable gives each
@@ -62,6 +64,16 @@ const LIMITS: AllLimits = AllLimits {
         fallback: 500,
         most: 1_000,
     },
+    retry_secs: Limit {
+        name: "retry_secs",
+        fallback: 1,
+        most: 10,
+    },
+    seed_secs: Limit {
+        name: "seed_secs",
+        fallback: 10,
+        most: 60,
+    },
 };
 
 /// The limits as the operator set them; `None` is a limit not set.
@@ -81,6 +93,10 @@ pub struct Given {
     pub page_rows: Option<i64>,
     /// Items in one request of values and positions.
     pub read_items: Option<i64>,
+    /// Seconds before a type that lost to another write is written again.
+    pub retry_secs: Option<i64>,
+    /// Seconds one seeding may wait in all.
+    pub seed_secs: Option<i64>,
 }
 
 /// The limits in force.
@@ -93,6 +109,8 @@ pub struct Limits {
     pub(crate) batch_parts: usize,
     pub(crate) page_rows: u32,
     pub(crate) read_items: usize,
+    pub(crate) retry: Duration,
+    pub(crate) seed: Duration,
 }
 
 impl Limits {
@@ -120,6 +138,8 @@ impl Limits {
         let batch_parts = in_force(LIMITS.batch_parts, given.batch_parts);
         let page_rows = in_force(LIMITS.page_rows, given.page_rows);
         let read_items = in_force(LIMITS.read_items, given.read_items);
+        let retry = in_force(LIMITS.retry_secs, given.retry_secs);
+        let seed = in_force(LIMITS.seed_secs, given.seed_secs);
         let limits = Self {
             connect: Duration::from_secs(u64::from(connect)),
             call: Duration::from_secs(u64::from(call)),
@@ -128,6 +148,8 @@ impl Limits {
             batch_parts: size(batch_parts),
             page_rows,
             read_items: size(read_items),
+            retry: Duration::from_secs(u64::from(retry)),
+            seed: Duration::from_secs(u64::from(seed)),
         };
         (limits, refused)
     }
@@ -158,6 +180,8 @@ mod tests {
             batch_parts: v,
             page_rows: v,
             read_items: v,
+            retry_secs: v,
+            seed_secs: v,
         }
     }
 
@@ -175,7 +199,9 @@ mod tests {
                     "batch_bytes",
                     "batch_parts",
                     "page_rows",
-                    "read_items"
+                    "read_items",
+                    "retry_secs",
+                    "seed_secs"
                 ]
             );
         }
@@ -196,6 +222,7 @@ mod tests {
         let (limits, refused) = Limits::from_given(&all(1));
         assert!(refused.is_empty());
         assert_eq!((limits.connect.as_secs(), limits.call.as_secs()), (1, 1));
+        assert_eq!((limits.retry.as_secs(), limits.seed.as_secs()), (1, 1));
         assert_eq!(
             (limits.batch_rows, limits.page_rows, limits.read_items),
             (1, 1, 1)
