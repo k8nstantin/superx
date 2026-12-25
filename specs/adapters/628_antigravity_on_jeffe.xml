@@ -1,0 +1,316 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, build spec: the Antigravity adapter on the new kernel. File version 1 (2026-12-25). One file, whole.
+  Its GitHub issue is 628: https://github.com/k8nstantin/superx/issues/628 ; the issue names this file.
+  How a claim was checked is said by "proof": read (the code at origin/main 8ee2bd16), earlier (measured before, by the file
+  named), worked out (from the figures named). Nothing here was read from the live database.
+-->
+<task id="a03" name="the Antigravity adapter on superx-jeffe" issue="628" issue-url="https://github.com/k8nstantin/superx/issues/628" plan="616" from="specs/adapters/tasks/578.xml" version="1" date="2026-12-25"
+      program="superx-antigravity"
+      builds="crates/superx-antigravity/ Cargo.toml Cargo.lock BLUEPRINT.md">
+
+  <start>Nothing is built before the operator has approved both the issue and this file. Then one branch, feat/628-antigravity-on-jeffe, cut from origin/main, and one pull request. The builder does not merge and does not install anything in ~/.local/bin. The live instance is touched by the element live-test and by nothing else. When something this file needs is missing, when two of its lines disagree, or when a verb of the kernel does not do what this file says of it, the builder stops and says what; it builds nothing around it.</start>
+
+  <!-- ============================================================ what binds -->
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">Both bind this file and the code: every group but "existing", with the values of the parameters element. The new crate switches on, for itself, every lint those rules name, as crates/superx-jeffe does.</code-rules>
+
+  <contract file="specs/adapters/contract.xml" version="1">Binds this adapter: the shape of every row, the same for every adapter, so that data is read across all of them. This file says only how this agent's lines come into that shape.</contract>
+
+  <apply>The builder reads these files itself, by path, whole, in the run that builds, before the first change to any file.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code_skill.xml">How the code rules are applied: its steps 1 and 2, and of step 3 the work "writing or changing code".</file>
+    <file path=".claude/skills/zero-trust-execution/SKILL.md" full="/Users/calexander/gryphon/SuperX/.claude/skills/zero-trust-execution/SKILL.md">The mandates of this repository.</file>
+    <file path="specs/adapters/contract.xml" full="/Users/calexander/gryphon/SuperX/specs/adapters/contract.xml">What every adapter writes.</file>
+    <file path="specs/kernel/624_superx_jeffe.xml" full="/Users/calexander/gryphon/SuperX/specs/kernel/624_superx_jeffe.xml">The new kernel: its calls, their costs, its limits and verbs.</file>
+    <verify>From the root of the checkout; it prints "loaded" only when the five are there and are the ones this file was written against:
+      <cmd>test "$(grep -c '^### §' .claude/skills/zero-trust-execution/SKILL.md)" = 14 &amp;&amp; grep -q '&lt;rules product="SuperX" name="code" version="2"' specs/rules/code.xml &amp;&amp; test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;skill product="SuperX" name="code" rules="specs/rules/code.xml" version="1"' specs/rules/code_skill.xml &amp;&amp; grep -q '&lt;contract product="SuperX" name="what every adapter writes" version="1"' specs/adapters/contract.xml &amp;&amp; grep -q '&lt;task id="k01" name="superx-jeffe" issue="624"' specs/kernel/624_superx_jeffe.xml &amp;&amp; echo loaded</cmd>
+      When it does not print "loaded": stop, say which file and what was seen.</verify>
+    <also-read>crates/superx-adapter-antigravity/, whole: what is forked. crates/superx-jeffe/, whole: what it is moved to; its tests/it/gate.rs is the shape of a test's own seam. specs/adapters/tasks/578.xml, the elements source, build and gates: what the old adapter was built from. tools/antigravity_probe.py, its --proof.</also-read>
+  </apply>
+
+  <!-- ============================================================ what it is -->
+  <what>The Antigravity adapter, forked into a crate of its own and moved from the old kernel to superx-jeffe. It captures what the old one captures, from where the old one stopped, under the same names. The old crate is not changed by a line: it goes on capturing while the new one is built, and one is stopped so that the other can be tested. What the new kernel makes possible is taken: one call in an idle pass in place of eleven, many rows in one write, and the rows and their position together or not at all, so that a kill repeats nothing.</what>
+
+  <why-a-fork>The operator, 2026-12-25: take a branch of it, fork it off and make it compliant, and do not jam it in; then Claude Code the same way. The old adapter works and is live; changed in place, it would be neither the one nor the other until the last line was done.</why-a-fork>
+
+  <better what="what the operator gets that the old one does not give">
+    <gain n="1" proof="read">An idle pass makes 1 call and not 11: every 5 seconds, so 17,280 calls a day and not 190,080 (worked out).</gain>
+    <gain n="2" proof="earlier" at="624, e9">Rows are written up to 500 in a call, about 0.15 ms a row and not 0.55.</gain>
+    <gain n="3" proof="read" at="old follow.rs, write_lines then write_cursor">Rows and position are one write. The old one writes the rows first and the position after; killed in between, it writes those lines again.</gain>
+    <gain n="4" proof="read" at="old instance.rs, connect">A connection that stops answering is replaced by the next pass. The old one holds one connection for its whole life, and each call on it may wait 120 seconds; here it is 10.</gain>
+    <gain n="5" proof="read" at="old status.rs">status answers without the database: also when it is down, and at once.</gain>
+    <gain n="6">Its rows are held to one contract with every other adapter's.</gain>
+  </better>
+
+  <not-in-this-task>The Claude Code adapter (issue 627, after this one, forked from it). The interface's lamp reading every adapter. Taking the old crate away: a task of its own, once the operator is content. Any change of the kernel, old or new, or of the schema.</not-in-this-task>
+
+  <!-- ============================================================ volume -->
+  <volume measured="2026-12-21" proof="earlier" by="specs/adapters/tasks/578.xml, its volume element: sizes, line counts and the longest line, no content">
+    <now>Two conversations: 12,986,650 bytes in 2,513 lines, the longest 171,587 bytes; and 499,927 bytes in 62 lines, the longest 47,202 bytes. About 5,200 bytes a line. Not measured again for this file; the live test reads the sizes of the day from status.</now>
+    <first-run>On the live instance: what was written since the old adapter stopped, which is nothing or a few lines. On an empty database all of it: about 2,600 rows in six batches, under a second of database time (worked out, 624 e9 and e15).</first-run>
+    <many-times-it>At a thousand conversations an idle pass is still one call, and looks at a thousand files (5 ms for 1,670 files on this machine, measured for issue 627). The first sight of a thousand new ones is nine calls: seven writes of up to 166 sessions, and two reads of positions. A transcript of gigabytes is read 8 MiB at a time.</many-times-it>
+    <the-one-scan>The kernel reads every name once at the start, the whole state ledger: 17 ms for 1,000 rows at the slowest page (624, e11). The live count of rows is not known; the 30 seconds start waits are enough for about 1,700,000 (worked out). When it is not enough, start says so, the process is ended, nothing was captured, and the old adapter is started again.</the-one-scan>
+  </volume>
+
+  <!-- ============================================================ the fork -->
+  <fork from="crates/superx-adapter-antigravity" to="crates/superx-antigravity">
+    <names>
+      <same what="so that it goes on where the old one stopped">The adapter adapter_antigravity, the agent antigravity, the sessions antigravity/ID, the cursor type antigravity_transcript_offset with its category and description, every parameter's name, the folder HOME/modules/adapter_antigravity/ and the lock file's name in it, superx-adapter-antigravity.lock.</same>
+      <new what="so that both can be on the machine">The crate and the executable, superx-antigravity; its pid file superx-antigravity.pid; its log superx-antigravity.DAY in logs/.</new>
+      <one-lock>Old and new take the same lock file. So the system itself lets only one of them run on an instance, and no check is written for it. The one that finds it taken exits 1 and says another is running.</one-lock>
+    </names>
+    <first-commit>The old crate's files copied, with the names above changed and nothing else, on the old kernel, its tests green. The commits after it make the change. So the reviewer reads what changed and not 4,700 lines of new code.</first-commit>
+
+    <file name="transcript.rs" becomes="as it is">Finding transcripts, cutting complete lines.</file>
+    <file name="line.rs" becomes="as it is">A line into a message, an unparsed line or nothing.</file>
+    <file name="main.rs" becomes="as it is, but the names">The command line.</file>
+    <file name="daemon.rs" becomes="nearly as it is">start, stop, the lock, the pid file. The log is started with superx_jeffe::log::start, all files kept, as today.</file>
+    <file name="instance.rs" becomes="nearly as it is">The home, params/superx.json, the password. connect gives superx_jeffe::Kernel::connect a Place and the kernel's own limits.</file>
+    <file name="params.rs" becomes="changed">The ten parameters. Read in one call; the shapes as in the element parameters.</file>
+    <file name="report.rs" becomes="changed">What a pass did: batches in place of cursors.</file>
+    <file name="serve.rs" becomes="changed">run, the loop, the waits, stopping. The order of the start as in the element calls.</file>
+    <file name="capture.rs" becomes="written anew, but its waits">One pass: the fork of the connection, the parameters, the listing, first sights as a set, which transcripts are tried, what waits.</file>
+    <file name="follow.rs" becomes="written anew">One try of one transcript: the kept batch, moved, replaced, a read, batches written.</file>
+    <file name="rows.rs" becomes="new">What is written: a line of line.rs as the kernel's message or event, the events of a transcript, the position's metadata and the reading of one. No call, no clock.</file>
+    <file name="names.rs" becomes="new, in place of registry.rs">The adapter's descriptor, the agent's names, the cursor type and its own types, as the kernel takes them; and the start's calls in their order.</file>
+    <file name="state.rs" becomes="new">What the running adapter knows, written for status (the element status).</file>
+    <file name="status.rs" becomes="written anew, its printing kept">Reads that file and the sizes of the transcripts.</file>
+    <file name="store.rs" becomes="gone">Its trait stood for every call to the database. The kernel has that seam now, superx_jeffe::Substrate, and a test puts its own in front of it with Kernel::over.</file>
+    <each>One job, under file-lines without its tests. lib.rs says in one comment what the crate was forked from and when, as no-second-copy asks.</each>
+    <dependencies>superx-jeffe in place of superx-kernel; chrono, clap, serde, serde_json, thiserror, tokio, tracing as today; tracing-appender goes. For the tests: async-trait, surrealdb, tempfile when it saves a guard, tracing-subscriber. Nothing the workspace does not hold; Cargo.lock gains this crate alone.</dependencies>
+  </fork>
+
+  <!-- ============================================================ old calls, new verbs -->
+  <verbs what="every use the old crate makes of the old kernel, and what takes its place" proof="read, both crates">
+    <use old="Kernel::connect_service_with_password, with_home">Kernel::connect(Place, Limits::default()). The home is the adapter's own business.</use>
+    <use old="register_module">Directory::load(kernel, descriptor, agent names), then Directory::register: the entity the old one made is found by its name and kind, and kept.</use>
+    <use old="mark_starting, mark_active, mark_failed, mark_disabled">Kernel::mark(entity, name, Lifecycle).</use>
+    <use old="ensure_agent, with an AgentAdapter that does nothing">Directory::agent.</use>
+    <use old="ensure_session, one lookup by name for each">Directory::sessions(set): no call for those that are there.</use>
+    <use old="ensure_cursor_type">Kernel::cursor_type; found by its name.</use>
+    <use old="latest_cursor, one for each session">Kernel::positions(cursor type, set).</use>
+    <use old="get_parameter ten times, current_state for the switch">Kernel::values(entity, eleven names), one call. Its ten own types are made by Kernel::seed_types at the start, so the call is always one.</use>
+    <use old="log_message_line, log_telemetry_for_agent, write_cursor">Batch::push, Batch::reached, Kernel::write.</use>
+    <use old="message::parsed_copy, nesting_depth">superx_jeffe::parsed_copy(the object, the depth, the bytes of the row's texts): the copy, or why there is none.</use>
+    <use old="logging::init_with_filter">superx_jeffe::log::start.</use>
+    <use old="find_module_by_name, find_entity_by_name, in status">None: the kernel has no verb that finds a name and makes nothing. See the element status.</use>
+  </verbs>
+
+  <!-- ============================================================ the rules of the design -->
+  <design>
+    <rule id="carry-on">The first sight of a transcript reads its session's newest position. When that names this file, capture goes on behind its offset. It is the row the old adapter wrote; its fields do not change, so the old one could go on from a position of the new one just as well.</rule>
+    <rule id="held-moves-when-written">What is held of a transcript, its offset and its lines, moves only when the kernel says the batch is written. So a stop, a crash or a kill at any moment skips nothing and repeats nothing, and no position is ever owed.</rule>
+    <rule id="not-known-is-sent-again">A batch whose write failed for a cause that is not final (Failure::is_final) is kept as it is and is the first thing the next try of its transcript sends. Written by an earlier try after all, the kernel says so and it counts as written. Nothing else is written for that session meanwhile. The other transcripts go on.</rule>
+    <rule id="after-no-answer">A call whose outcome is not known (no answer in time, the connection lost) ends the pass. The next pass begins with Kernel::fork and drops the old connection. So a database that does not answer costs one time limit a pass, not one for each transcript.</rule>
+    <rule id="a-refused-batch-finds-its-line">A batch refused for good is let go: nothing of it was written. Until the transcript is past the place that batch reached, its lines go one to a batch. So every line before the refused one is captured, and the transcript waits at that one alone. It is tried again at the growing waits, since a full disk is a refusal too, and ends.</rule>
+    <rule id="one-write-for-what-happened">transcript_moved and transcript_replaced are each written in a batch of their own with the position they lead to. Both or neither: the event is there once.</rule>
+    <rule id="first-sights-together">All transcripts seen for the first time in a pass are asked for as one set: one ask for their sessions, one for their positions. When the ask fails, that set waits; those already known go on.</rule>
+    <rule id="one-seam-each">Every call to the database is the kernel's, behind its Substrate. The files are read by transcript.rs alone.</rule>
+    <rule id="one-at-a-time">One call to the database at a time (shared-db-calls-at-once), one transcript after the other, in the order of their ids. The lines of one stay in the file's order.</rule>
+    <rule id="turns-are-short">Between two lines the pass looks for a stop and lets the runtime go on (tokio's yield_now). The longest stretch without that is one line; the longest line there is takes about a millisecond (worked out).</rule>
+    <rule id="nothing-dropped">Every line that is not blank is one row, or its transcript waits at it and says so. Blank lines are counted. Nothing is cut.</rule>
+    <rule id="antigravity-read-only">Files under the Antigravity root are opened for reading and nothing else. No conversation database is ever opened: reading one makes files beside it (578).</rule>
+  </design>
+
+  <!-- ============================================================ one pass -->
+  <pass what="given the time now by its caller; it reads no clock">
+    <step n="1">When the last call got no answer: fork. When that fails, the pass has failed whole.</step>
+    <step n="2">The ten parameters and the switch: one call. A refused value is named in the log once, when it appears.</step>
+    <step n="3">Switched off, paused (attr_antigravity_poll_secs 0), or a refused value that stops capture: the pass ends here.</step>
+    <step n="4">The transcripts under the root by the pattern, each with its size. A root that is not there holds none. A folder that cannot be listed: the pass has failed whole. A transcript that cannot be looked at has failed, alone.</step>
+    <step n="5">The set to be asked for: transcripts not seen before; those whose position could not be read and whose wait is over; and, when the root or the pattern changed since the last pass, every one held. One with a kept batch is asked for once that is written. Directory::sessions, then Kernel::positions. An event that comes of the answer is the first write of that transcript's own try, in step 6.
+      <case when="no position">Offset 0, lines 0, for one not seen before.</case>
+      <case when="it names this file">Its offset and lines, for one not seen before. For one held, what is held stands.</case>
+      <case when="it names another file">transcript_moved is written: from offset 0 for one not seen before; at the offset held for one that is held, so that nothing is read twice while the process lives.</case>
+      <case when="its shape is not the adapter's">That transcript has failed. Nothing at all is written for its session, so the position stays as it was found. It is never taken for zero.</case>
+    </step>
+    <step n="6">Each transcript in turn that is not waiting:
+      <do n="a">Its kept batch, when it has one, is sent. Written: what is held moves. Else the try has failed.</do>
+      <do n="b">Its size is what it was when it was last read to its end: nothing to do, no read, no call.</do>
+      <do n="c">Its size is under the offset held: transcript_replaced, with offset 0; then it is read from its start.</do>
+      <do n="d">One read of at most attr_antigravity_pass_bytes from the offset held, and more only to finish the one line it began. Bytes behind the last newline wait.</do>
+      <do n="e">Each line goes into the batch. When the kernel says the batch is full, it is written with the position after its last line, and the line given back begins the next. After the last line the rest is written. A read of blank lines alone is written as a position without rows.</do>
+      <do n="f">A line longer than attr_antigravity_line_bytes_max: those before it are written; then the try has failed, is recorded once, and the transcript waits, unread, until the parameter has another value.</do>
+    </step>
+    <step n="7">A stop, seen between two lines: the batch being filled is let go, not written. It is read again by the next start. No call is begun after a stop but the mark.</step>
+    <step n="8">What status shows is written when it changed (the element status). One line in the log when anything was written or failed.</step>
+    <held-twice what="the cases where a line can be there twice; there are no others">
+      <case n="1">A transcript that became shorter: it is read from its start.</case>
+      <case n="2">The adapter was started again after its transcript became another file: that file is read from its start.</case>
+      <case n="3">A write that got no answer, which the database finishes only after the adapter was stopped or killed and its next start has read the position (624, e5). It takes a database that stands still and a restart together.</case>
+      <case n="4">A step Antigravity itself appended twice. Those are two lines.</case>
+    </held-twice>
+    <not-seen>A transcript rewritten to the same size or longer cannot be told from one that grew.</not-seen>
+  </pass>
+
+  <!-- ============================================================ the rows -->
+  <rows what="this agent's lines in the contract's shape" proof="read, old follow.rs and line.rs: the same as today but where said">
+    <row line="a JSON object" is="a message">role: what attr_antigravity_roles gives its type, else what it gives *. content: its content when that is text, else empty. raw: the parsed copy. raw_text: the line. seq: step_index when it is a whole number. emitted_at: created_at when it is RFC 3339.</row>
+    <row line="anything else that is not blank" is="an event transcript_event, kind unparsed">session, file, offset, raw_text; lossy true when it is not UTF-8, each invalid sequence then replaced by U+FFFD. It has no payload.line: it is no JSON object, and its text is there.</row>
+    <row line="a file shorter than captured" is="an event transcript_event, kind transcript_replaced">session, file, saved_offset, size.</row>
+    <row line="a position that names another file" is="an event transcript_event, kind transcript_moved">session, file, saved_file, saved_offset.</row>
+    <row line="a failed try" is="an event capture_error">source, error and, new, file.</row>
+    <no-copy>When parsed_copy gives none (nested over the depth, too many parts, too large with its text), the message has its text alone, and the log says which of the three.</no-copy>
+    <position>last_processed: the offset as text. metadata: file, offset, lines. lines counts the rows of this file since its offset was last 0, not the blank lines.</position>
+  </rows>
+
+  <!-- ============================================================ the calls -->
+  <calls what="every call to the database, by the kernel's names; texts and costs are 624's" limits="connect 10 s, any other 10 s">
+    <call when="once, at start, in this order">connect. types. seed_types with the ten parameters' types: no call when they are there; the first time a read and a write, which adds up to ten names to the list of types. names, the one read no index serves, in pages (volume, the-one-scan). register: a write, module_record, ledger. mark starting: a write. agent: no call, it is there. cursor_type: a read. mark active: a write. Then the pid file.</call>
+    <call when="every pass">values: one call, one index entry for each of eleven values. An idle pass makes this one and no other, however many transcripts there are.</call>
+    <call when="transcripts are seen for the first time">write, one for every 166 new sessions (three rows each, 500 a batch), none when they are there; positions, one for every 500.</call>
+    <call when="a transcript has new lines">write, one for each batch.</call>
+    <call when="a transcript moved or was replaced">write, one.</call>
+    <call when="a try failed because of the file or the line">write, one: capture_error with the position as it is held. As many as tries. Made for a file that failed, a line too long, and a write refused for good. Not made when the session is not known (a transcript that could not be looked at even once), while a batch of it is kept, when its position is not readable, or when the failure was the database's own: the log and status have those. It is not kept when it fails: it holds no line.</call>
+    <call when="after no answer">connect, by fork: once for a pass.</call>
+    <call when="at stop">write, one: mark disabled; or failed when it could not start and its entity is known.</call>
+    <call when="status, start, stop">None.</call>
+    <load-at-most>One call at a time, of at most 500 rows, about 16 MiB and 250,000 parts, the kernel's fallbacks; or one line larger than that, alone. While a transcript is caught up, attr_antigravity_catchup_pause_ms between two passes. A batch of 500 rows of 2 KB takes 71 ms (624, e9), under batch-target-secs.</load-at-most>
+    <memory>One read, 8 MiB, or a longer line and one read more. One batch, held up to three times while it is sent: the batch, the kernel's rows, the message (worked out). Beside them one kept batch for each transcript that grew while the database did not answer. At a thousand conversations their table is under a megabyte.</memory>
+  </calls>
+
+  <!-- ============================================================ parameters -->
+  <parameters on="the adapter's own entity" read="every pass, by index, one call for all" set="superx param set adapter_antigravity NAME JSON" same="names and fallbacks are today's; two shapes and one meaning change, marked new">
+    <param name="attr_antigravity_root" fallback="~/.gemini/antigravity-cli" shape="a text that is not empty; a leading ~ is the home folder" refused="stops capture">Where Antigravity keeps its files.</param>
+    <param name="attr_antigravity_transcript" fallback="brain/*/.system_generated/logs/transcript_full.jsonl" shape="a relative path with exactly one *, a whole folder name" refused="stops capture">A conversation's transcript; the * is its id.</param>
+    <param name="attr_antigravity_roles" fallback='{"USER_INPUT": "user", "PLANNER_RESPONSE": "assistant", "GENERIC": "tool", "*": "system"}' shape="an object of texts that are not empty, with the key *" refused="stops capture">Which of the contract's roles each type of line has.</param>
+    <param name="attr_antigravity_poll_secs" fallback="5" shape="0 or more">Seconds between passes; 0 pauses.</param>
+    <param name="attr_antigravity_pass_bytes" fallback="8388608" shape="1 or more">The most read of one transcript at once.</param>
+    <param name="attr_antigravity_call_secs" fallback="120" shape="1 or more" new="meaning">The time limit of one look at a file or one read of it, and the wait of a paused pass. It no longer limits the database's calls: those have the kernel's own limit, 10 s.</param>
+    <param name="attr_antigravity_parsed_depth_max" fallback="15" shape="1 to 15" new="shape">The deepest line that gets its parsed copy. Fifteen is the most the kernel makes.</param>
+    <param name="attr_antigravity_line_bytes_max" fallback="16777216" shape="1 to 20971520" new="shape">The longest line; about 95 times the longest measured. At the most, a line's text three times over is under the 64 MiB the client sends: a byte that is not UTF-8 becomes three.</param>
+    <param name="attr_antigravity_catchup_pause_ms" fallback="100" shape="0 or more">The pause between two passes while there is more to read.</param>
+    <param name="attr_antigravity_retry_max_secs" fallback="300" shape="1 or more">The longest wait before what keeps failing is tried again.</param>
+    <refused>A value of the wrong shape never reaches the code. A number runs on its fallback. The three that say what is captured, or as what, stop capture until they are right: a row cannot be unwritten. That is stricter than the rule a-parameter-is-checked, which runs a fallback, and is so today (578, step 11).</refused>
+    <switch>attr_module_status, in the same call: "disabled" captures nothing; "enabled", or none, captures. Any other value: the pass has failed whole.</switch>
+    <kernel-limits>The kernel's nine limits run on the kernel's own fallbacks. There is no settings file for them (choice 3).</kernel-limits>
+  </parameters>
+
+  <!-- ============================================================ waits, failures, stopping -->
+  <waits what="after every way a pass can end: one function of its inputs, given no clock">
+    <wait after="it wrote and left more to read">attr_antigravity_catchup_pause_ms. The only wait that may be zero.</wait>
+    <wait after="any other pass that ran, one ended by a call without an answer among them">attr_antigravity_poll_secs, never under 1 s.</wait>
+    <wait after="switched off, or a refused value that stops capture">attr_antigravity_poll_secs, never under 1 s.</wait>
+    <wait after="paused, switched on or off">attr_antigravity_call_secs; then the parameters are read again.</wait>
+    <wait after="a pass that failed whole: the fork, the values, the switch or the listing">attr_antigravity_poll_secs, never under 1 s; doubled each time it fails again; never over attr_antigravity_retry_max_secs. A pass that does not fail whole ends it.</wait>
+    <wait of="one transcript that failed, and of a set of first sights">The same, its own. The others go on.</wait>
+    <wait of="the file for status, when it cannot be written">The same, its own.</wait>
+    <no-spread>The waits have no random part (retry-jitter none): one process tries one thing at a time, and a test knows each time exactly.</no-spread>
+  </waits>
+
+  <failures what="each is one warning for each try: what, on what, why, and when it is tried again">
+    <failure of="a call of the start: refused, or no answer in 10 s">Said, the process marks itself failed when its entity is known, and exits 1. start reports it.</failure>
+    <failure of="the values, by their call, or a value without its key">The pass has failed whole.</failure>
+    <failure of="making new sessions, or reading positions">The set waits. The kernel keeps what may have been written and sends it first when asked again.</failure>
+    <failure of="a write: no answer, connection lost, another write came first">The batch is kept.</failure>
+    <failure of="a write: refused for good">a-refused-batch-finds-its-line.</failure>
+    <failure of="a batch that never gets an answer, each time it is sent">Its transcript waits, tried at most every attr_antigravity_retry_max_secs, and the log and status say so each time. Nothing is lost, the lines are in the file. The kernel weighs every write first so that the known causes cannot be sent (624, e1 to e3).</failure>
+    <failure of="a file: it cannot be looked at or read, or not in time">Its transcript waits. One that is gone is none, and what was captured stays.</failure>
+    <failure of="a position in a shape the adapter never writes">The transcript waits; its position is read again at each try.</failure>
+    <failure of="the file for status">Capture goes on; status says how old what it shows is.</failure>
+    <failure of="the mark at stop">Said. The process ends all the same, and its state in the registry stays as it was last written.</failure>
+    <failure of="a crash or a kill">The next start goes on from the last position. The lock goes with the process.</failure>
+  </failures>
+
+  <stopping>SIGINT or SIGTERM. A wait ends at once; a pass ends at the next line, or with the call in flight. Three bounds, parts of the 30 s that stop waits, written once: 10 s for the pass, then it is abandoned and that is said; 5 s for the mark; 5 s for the runtime, by shutdown_timeout, so that a read which never answers cannot hold the process. 20 s in all. A stop during the start ends it there: the mark is made when the entity is known.</stopping>
+
+  <!-- ============================================================ status -->
+  <status>
+    <why>The kernel finds a name only for the program that owns it, and makes it when it is not there. So a command that must write nothing cannot ask the database for this adapter's parameters or positions, and the kernel is not changed for it. The running adapter knows both. It writes them down.</why>
+    <file path="HOME/modules/adapter_antigravity/state.json" written="at the end of a pass in which what it says changed; to a file beside it and then renamed, so it is never read half written">changed_at, when what it says last changed; the parameters as they stand, each with its name, value, set, refused, stops and what is wanted; the last pass's failure when it failed whole, and when the next is; and for each transcript its conversation, file, offset, lines, its error and when it is tried again. No line's text.</file>
+    <shows>First whether it runs and its pid. Then changed_at. Then the parameters. Then each transcript found under the root now: its size now, the offset and lines captured, what is not yet captured, and its error. One the file does not name has offset 0. Offsets move only while the adapter runs, so what the file says is right also when it is stopped. After a kill it can be one pass behind until the next start: it then says less is captured than is, never more. While the old adapter runs, the old one's status is the one to ask.</shows>
+    <no-file>An adapter that never ran has none: status says so, and exits 1.</no-file>
+    <json>status --json: the object of today, running, pid, parameters, transcripts, with the same fields, and two more, changed_at and pass_error. So tools/antigravity_probe.py --proof reads it as it is, given --adapter superx-antigravity. Exit 0, or 1 with running, pid and error when there is nothing to show.</json>
+  </status>
+
+  <command>
+    <form>superx-antigravity [--home HOME] start | stop | status [--json] | run. As the old one: HOME, params/superx.json and the password are read as superx reads them, never written, never logged.</form>
+    <run>The lock, or exit 1. Its log. The calls of the start. The pid file. Then the passes.</run>
+    <start>run in the background, in its own process group. Waits 30 s for the pid file; a child that has not written it by then is ended, and that is said. It captured nothing before it.</start>
+    <stop>SIGINT to the pid, when that is this executable; then up to 30 s until it is gone.</stop>
+  </command>
+
+  <log>One line at info for a start, active, a stop; for a pass that wrote or failed: transcripts read, lines, blank, events, batches, bytes, failed, more, elapsed_ms. At debug, a pass that did nothing, and which: an idle adapter is silent at info. At info, a line kept as its text alone, a transcript moved or replaced, a batch found written by an earlier try. At warn, each failed try with its error and retry_in_secs; a refused parameter once; a pass abandoned at a stop; and, at a stop, how many lines of the log were lost (Log::dropped_lines), when any were. One name for one thing everywhere: conversation, file, offset, size, lines, rows, bytes, elapsed_ms, error, retry_in_secs. Never a line's text, never the password.</log>
+
+  <!-- ============================================================ the tests -->
+  <tests>The old crate's tests come with the fork and go on holding what they hold; one changes only where this file changes what it proves, and the pull request names each. Fixtures are made up, in a scratch folder a guard removes. No test sleeps. Two kinds, kept apart: on the in-memory engine, with the clock left alone; and, where time passes, on a Substrate of the test's own with no engine behind it, on tokio's paused clock. A gate in front of either counts a call, fails it, holds it, or lets it be done and loses its answer.
+    <prove n="1" of="contract">A fixture with every kind of line: each row written has every field of the contract, its value written out in the test, and no field the contract does not name.</prove>
+    <prove n="2" of="carry-on">On a database that holds the names, parameters and position as the old adapter writes them (written out in the test, field for field): the entity, agent and session are those that are there, none is made, the parameters are in force, and only the lines behind the offset are captured. A position the new one writes has the same fields.</prove>
+    <prove n="3" of="held-moves-when-written">Ended after each call in turn, and started anew: the rows are those of a run never ended, each line once, in order.</prove>
+    <prove n="4" of="not-known-is-sent-again">A write that landed and lost its answer, and one that never landed: each line once in both. A conflict: once. Meanwhile the other conversation is captured, and nothing else of this one is written.</prove>
+    <prove n="5" of="after-no-answer">A call without an answer ends the pass; the next one forks, once; the fork failing, that pass has failed whole and waits; the database answering again, capture goes on.</prove>
+    <prove n="6" of="a-refused-batch-finds-its-line">One line refused among many: those before it land, once; the transcript waits at it; the other goes on. Accepted later, it and the rest land, once, in batches again.</prove>
+    <prove n="7" of="one-write-for-what-happened, step 5">Replaced, moved, moved and back while it runs, moved to an empty file: the event once, also when the process ends right after it; what is read again is what held-twice says and nothing else.</prove>
+    <prove n="8" of="first-sights-together">A thousand new conversations: the number of calls the element calls gives. The set failing: those known go on, the set is tried again at its waits, and each session is there once.</prove>
+    <prove n="9" of="calls">Counted at the seam, exactly: the start; an idle pass, 1 call with one transcript and with a thousand; a pass over one that grew, 2; names is asked once in the life of a process; status none.</prove>
+    <prove n="10" of="waits">The wait after every way a pass can end, crossed with poll 0 and 5 and the switch on and off: under 1 s only after progress with more to do. What keeps failing is tried at 5, 10, 20, 40, 80, 160, 300, 300 s and at no other time, with as many warnings as tries; one success ends it.</prove>
+    <prove n="11" of="failures">Each call of the element calls and each look at a file, made to fail and made never to answer: what the element failures says happens next, the others go on, and nothing is taken for "there is nothing". A position of a wrong shape: no row and no position is written for its session; put right, it goes on from there.</prove>
+    <prove n="12" of="stopping">With each call held in turn, and with a file read held, the loop is done inside the bounds; their sum is under what stop waits. A stop in the middle of a batch writes nothing of it, and the next start has each line once.</prove>
+    <prove n="13" of="parameters">Each value of a wrong shape, the two new upper ends among them: refused, named once, its fallback in force or capture stopped. Changed while it runs, the next pass follows it.</prove>
+    <prove n="14" of="step 6, memory">A line one byte over the limit: recorded once, not read again, captured whole when the limit is raised. A line longer than a read, and a file many times a read, captured whole. A last line without its newline waits and is captured once. Blank lines move the position and make no row.</prove>
+    <prove n="15" of="rows, no-copy">Nested 15 and 16 deep, too many parts: with and without the copy, the text always. A null and a number above i64 are kept in the copy.</prove>
+    <prove n="16" of="nothing-dropped">Over many files and passes, a fixture of every kind: lines in the files, less the blank, are the rows of lines, one for one.</prove>
+    <prove n="17" of="status">It shows what the running adapter holds, writes nothing in the database, and answers with no database there. A state file that is missing, half a JSON object, or older than a new transcript. A write of it that fails does not stop capture.</prove>
+    <prove n="18" of="one-lock, command">With the lock held under the old adapter's name, run exits 1 and says so; it is free after a kill. start ends a child that is not running in time.</prove>
+    <prove n="19" of="log">An idle pass is silent at info. Every line that names a failure has the fields the element log gives it. No line holds a fixture's text or the password.</prove>
+    <prove n="20" of="the real server" file="tests/killed.rs">The built program against a scratch SurrealDB 3.1.4 on disk that the test starts itself on a free port, with a made-up root of three conversations and 6,000 lines of 5 KB: killed ten times while it catches up and started again, and the server frozen once for longer than a call may take. After it every line is there once, in order. Without SUPERX_ANTIGRAVITY_TEST_SURREAL, the path of the server's program, it says that it proved nothing and passes: gate G4 is where it counts.</prove>
+    <not-tested>The live database, but by the live test. held-twice, case 3. The pages of the interface over the rows: the rows' fields are proved by prove 1, and the operator sees them in the live test.</not-tested>
+  </tests>
+
+  <gates each="run on its own at the last commit, its exit code read on its own">
+    <gate id="G1" proves="the code does what this file says"><cmd>cargo test --workspace</cmd></gate>
+    <gate id="G2" proves="it is clean"><cmd>cargo clippy --workspace --all-targets --all-features -- -D warnings</cmd><cmd>cargo fmt -p superx-antigravity --check</cmd><cmd>for f in crates/superx-antigravity/src/*.rs; do awk -v f="$f" '/^#\[cfg\(test\)\]/{exit} {n++} END{if (n&gt;500) {print f, n; exit 1}}' "$f" || exit 1; done</cmd></gate>
+    <gate id="G3" proves="the mandates and the code rules"><cmd>python3 tools/skill_audit.py</cmd> And every check of kind pattern of code.xml over the crate, those to-build included; the pull request has the table of hits.</gate>
+    <gate id="G4" proves="kills, a frozen server, and the engine the live instance runs"><cmd>SUPERX_ANTIGRAVITY_TEST_SURREAL=/opt/homebrew/bin/surreal cargo test -p superx-antigravity --test killed</cmd> SUPERX_KERNEL_PASSWORD is unset for it, and its params file names the scratch port before anything runs, since an empty home falls back to the live address.</gate>
+    <gate id="G5" proves="nothing else was touched"><cmd>git diff --exit-code origin/main...HEAD -- crates/superx-adapter-antigravity crates/superx-jeffe crates/superx-kernel schema SUPERX_SCHEMA.md</cmd> And git diff --name-only origin/main...HEAD names only what the attribute builds lists.</gate>
+    <note>On this machine cargo is run as rustup run 1.95.0-aarch64-apple-darwin cargo with CARGO_TARGET_DIR=target/native: the default toolchain is Intel's, emulated.</note>
+  </gates>
+
+  <!-- ============================================================ on the live instance -->
+  <live-test when="G1 to G5 have passed, before the merge" order="the operator, 2026-12-25: you can stop one to test another">
+    <step n="1">superx-adapter-antigravity --home HOME status --json: the offsets and lines of the old one, kept.</step>
+    <step n="2">superx-adapter-antigravity --home HOME stop. Nothing of Antigravity is captured from here on; its transcripts stay on disk.</step>
+    <step n="3">The new one, from its build folder: start, then status --json. The lines and offsets are those of step 1, and what was written since. Lines that jump back to 0 or grow by more than the file did: stop it, start the old one, and say so.</step>
+    <step n="4">One turn in Antigravity, typed by the operator, or whatever was written since. python3 tools/antigravity_probe.py --proof HOME --adapter PATH exits 0: every line of every transcript is captured, once by its count. The operator sees the session on the dashboard.</step>
+    <step n="5">Its log for the time it ran: no warning that is not explained.</step>
+    <step n="6">The new one is stopped and the old one started: it goes on from the same positions. What runs for good is what is built from main.</step>
+    <when-refused>When a check on this machine refuses the builder a step, the operator is given that one line to run.</when-refused>
+  </live-test>
+  <deploy by="the operator's word, after the merge">Built from main and put in ~/.local/bin. Stop the old, start the new, status. The old executable stays there until the old crate is taken away.</deploy>
+
+  <pr>
+    <body>Each gate with its command and exit code. The live test, step by step. For each line of this file which test holds it. Every check of kind review of code.xml, the group "existing" aside, answered yes or no with file and line. What is not tested. Each test of the old crate that changed, and why. Every marker that is new, at most three beside those that came with the copied files (choice 8). What the builder made outside the diff and what became of it. The block CI reads, "## Skill compliance", its seven lines answered.</body>
+    <link>It names the issue and this file.</link>
+    <none>No attribution line, in it or in a commit. git add names each path.</none>
+  </pr>
+  <blueprint>One new row in BLUEPRINT.md, the next number free, G18 today: what this adapter is, that it runs on superx-jeffe, that every adapter keeps specs/adapters/contract.xml, and this issue.</blueprint>
+  <forbid>crates/superx-kernel/**; crates/superx-jeffe/**; crates/superx-adapter-antigravity/**; schema/**; SUPERX_SCHEMA.md; every other crate; anything under the Antigravity root, but to read it; the live instance, but by the live test.</forbid>
+
+  <!-- ============================================================ for the operator -->
+  <choices what="decided here; each is the operator's to overturn">
+    <choice n="1" at="status">status reads a file the running adapter writes. The other way is a verb in superx-jeffe that finds a name and makes nothing: a change of the kernel, which is done.</choice>
+    <choice n="2" at="fork">The new crate and executable are superx-antigravity. The Claude Code one would be superx-claude-code.</choice>
+    <choice n="3" at="kernel-limits">The kernel's limits run on its own fallbacks, with no settings file. When one has to change, it is a parameter then.</choice>
+    <choice n="4" at="parameters">attr_antigravity_call_secs limits the files alone now. Two parameters get an upper end; a value over it that was set before would be refused, shown by status, and run on its fallback.</choice>
+    <choice n="5" at="calls">A failure of the database's own is no longer written as a capture_error row: it would be written into the database that fails. Nor is one of a transcript never yet looked at, since the kernel writes an event of an adapter only with a session's position. The log and status say both.</choice>
+    <choice n="6" at="step 6 f">A line over 16 MiB stops its own transcript there until the parameter is raised. As today.</choice>
+    <choice n="7" at="contract">The contract binds the Claude Code adapter too: its events belong to the session, and it has no event beside each message. What that changes on the dashboard is in its own spec.</choice>
+    <choice n="8" at="pr">The copied files bring their excusing markers with them, 46 lines in the old crate today. code.xml allows three new ones in a pull request without the operator's yes; approving this file is the yes for those copied, and no other.</choice>
+    <choice n="9" at="live-test">The new adapter is tried on the live instance before the merge, and the old one is put back after it until the merge.</choice>
+  </choices>
+
+  <spec-checks of="code.xml, every check of kind spec">
+    <check rule="policy-is-a-parameter">parameters.</check>
+    <check rule="a-parameter-is-live-and-cheap">parameters: every pass, one call, by index.</check>
+    <check rule="no-turn-without-progress-or-a-wait">waits.</check>
+    <check rule="failure-backs-off">waits, failures.</check>
+    <check rule="every-call-is-named-and-costed">calls, the-one-scan.</check>
+    <check rule="the-database-is-shared">load-at-most.</check>
+    <check rule="batches-not-rows-not-everything">load-at-most. bulk-write says one row a call for want of a verb; superx-jeffe has the verb, and 624's choice 2 holds.</check>
+    <check rule="backfill-is-the-same-path">pass, volume (first-run): there is no other path.</check>
+    <check rule="independent-work-runs-together-under-a-limit">one-at-a-time.</check>
+    <check rule="a-test-for-every-behaviour">tests.</check>
+    <check rule="a-spec-is-walked-as-running-code">not-known-is-sent-again, after-no-answer, a-refused-batch-finds-its-line, one-lock and the state file each came of it.</check>
+    <check rule="a-spec-states-volume">volume.</check>
+  </spec-checks>
+</task>
