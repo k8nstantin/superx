@@ -4,8 +4,8 @@
   Version 2 was approved by the operator on 2026-12-26, with its twelve choices ("Yes go"), and its first step is merged.
   Version 3 changes it as the operator ordered the same day: no cost on any page, tokens alone, the models made comparable by the
   size of their tokens; a front entrance for the page Today, drawn and approved as a board; and the whole conversation of a
-  session, opened from it. What is new is the choices 13 to 20. It holds from the operator's approval of this version on; until
-  then version 2 holds, as it stands at origin/main.
+  session, opened from it. What is new is the choices 13 to 20. Version 3 was approved by the operator on 2026-12-26
+  ("yes"), with those choices.
   Its GitHub issue is 631: https://github.com/k8nstantin/superx/issues/631 ; the issue names this file.
   How a claim was checked is said by "proof": read (the code at origin/main 709e8067; what version 3 adds, at 3284d93c), run (on
   this machine, 2026-12-26: files read as counts, sizes and shapes; the database's figures on a scratch SurrealDB 3.1.4 on disk
