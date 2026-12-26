@@ -1,0 +1,57 @@
+{
+  "attr_dashboard_port": 6001,
+  "attr_dashboard_days": 30,
+  "attr_dashboard_poll_secs": 2,
+  "attr_dashboard_batch_chars": 8000000,
+  "attr_dashboard_catchup_pause_ms": 20,
+  "attr_dashboard_retry_max_secs": 300,
+  "attr_dashboard_command_secs": 30,
+  "attr_dashboard_git_secs": 60,
+  "attr_dashboard_github_secs": 300,
+  "attr_dashboard_adapters_secs": 15,
+  "attr_dashboard_page_secs": 5,
+  "attr_dashboard_running_secs": 300,
+  "attr_dashboard_ended_secs": 3600,
+  "attr_dashboard_sitting_secs": 1800,
+  "attr_dashboard_sitting_tail_secs": 300,
+  "attr_dashboard_authors": [],
+  "attr_dashboard_mainline_refs": {},
+  "attr_dashboard_products": {},
+  "attr_dashboard_task_patterns": [
+    "^(?:.*/)?([A-Z][A-Z0-9]*-[0-9]+)",
+    "^(?:.*/)?([0-9]+)(?:[-_]|$)",
+    "#([0-9]+)"
+  ],
+  "attr_dashboard_asking": ["Edit", "Write", "NotebookEdit", "AskUserQuestion", "ExitPlanMode"],
+  "attr_dashboard_refusals": [
+    { "begins": "The user doesn't want to proceed with this tool use", "by": "you" },
+    { "begins": "Permission for this action was denied", "by": "auto mode" },
+    { "begins": "PreToolUse:", "holds": "hook error", "by": "the repository's own check" }
+  ],
+  "attr_dashboard_test_commands": [
+    "cargo (test|nextest)",
+    "\\bpytest\\b",
+    "\\bdbt (test|build)\\b",
+    "\\bnpm (run )?test\\b",
+    "\\b(vitest|jest|playwright)\\b",
+    "\\bgo test\\b",
+    "\\bunittest\\b"
+  ],
+  "attr_dashboard_document_files": ["md", "xml", "html", "txt", "adoc", "rst"],
+  "attr_dashboard_models": [
+    { "id": "claude-fable-5-2", "name": "Fable 5.2", "context": 1000000, "in": 8, "out": 40, "cached": 0.20, "colour": "#2fafc4", "other": "claude-opus-5-6" },
+    { "id": "claude-opus-5-6", "name": "Opus 5.6", "context": 1000000, "in": 4, "out": 20, "cached": 0.20, "colour": "#8a63fe" },
+    { "id": "claude-opus-5-5", "name": "Opus 5.5", "context": 1000000, "in": 4, "out": 20, "cached": 0.20, "colour": "#da3496" },
+    { "id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "context": 1000000, "in": 2, "out": 10, "cached": 0.10, "colour": "#8C9BC9" },
+    { "id": "claude-haiku-5-5", "name": "Haiku 5.5", "context": 1000000, "in": 0.10, "out": 0.50, "cached": 0.01, "over": { "tokens": 100000, "in": 0.50, "out": 2.50, "cached": 0.05 }, "colour": "#D5DDF5" },
+    { "id": "gemini-4-argon", "name": "Gemini 4 Argon", "in": 4, "out": 20, "cached": 0.20, "until": { "day": "2026-12-01", "in": 2, "out": 10, "cached": 0.10 }, "colour": "#D97B2B" },
+    { "id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "in": 4, "out": 20, "cached": 0.20, "until": { "day": "2026-12-01", "in": 2, "out": 10, "cached": 0.10 }, "colour": "#F0B27E" },
+    { "id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "in": 0.75, "out": 3.75, "cached": 0.075, "colour": "#A85F22" }
+  ],
+  "attr_dashboard_adapters": [
+    { "name": "Claude Code", "agent": "claude_code", "program": "~/.local/bin/superx-claude-code" },
+    { "name": "Antigravity", "agent": "antigravity", "program": "~/.local/bin/superx-antigravity" }
+  ],
+  "attr_dashboard_limits": { "behind_secs": 120, "context_pct": 70, "failed_pct": 10, "unchecked_lines": 200, "few_turns": 30 },
+  "attr_dashboard_advice": { "min_usd": 1, "emptied_times": 5, "pause_secs": 3600, "stored_again_tokens": 50000, "commands_hours": 2, "read_above_tokens": 150000 }
+}
