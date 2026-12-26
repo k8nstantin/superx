@@ -39,6 +39,12 @@ pub enum Call {
     Write,
     /// A row of the module ledger.
     Ledger,
+    /// A page of lines without their texts.
+    Heads,
+    /// The texts of some lines.
+    Texts,
+    /// A page of the names sessions were given.
+    SessionNames,
 }
 
 impl fmt::Display for Call {
@@ -54,6 +60,9 @@ impl fmt::Display for Call {
             Self::ModuleRecord => "module_record",
             Self::Write => "write",
             Self::Ledger => "ledger",
+            Self::Heads => "heads",
+            Self::Texts => "texts",
+            Self::SessionNames => "session_names",
         })
     }
 }

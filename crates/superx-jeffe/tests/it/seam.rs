@@ -69,6 +69,8 @@ async fn verb_with(call: Call, kernel: &Kernel, gate: &Gate, on: &Transcript) ->
         Call::Write => kernel.write(&on.batch(kernel, 1)).await.map(drop),
         // The ledger's calls never fail a verb: they are proved apart.
         Call::ModuleRecord | Call::Ledger => Ok(()),
+        // The reader's have a seam of their own: lines.rs.
+        Call::Heads | Call::Texts | Call::SessionNames => Ok(()),
     }
 }
 
