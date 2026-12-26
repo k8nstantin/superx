@@ -7,6 +7,8 @@ mod common;
 #[cfg(test)]
 mod gate;
 #[cfg(test)]
+mod lines;
+#[cfg(test)]
 mod names;
 #[cfg(test)]
 mod quiet;

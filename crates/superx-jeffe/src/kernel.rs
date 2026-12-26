@@ -220,7 +220,7 @@ impl Kernel {
 }
 
 /// A call under its time limit, its failure told with what it was about.
-async fn limited<T>(
+pub(crate) async fn limited<T>(
     after: Duration,
     call: Call,
     on: &str,
@@ -239,7 +239,7 @@ async fn limited<T>(
 }
 
 /// The UUID of a row's id: where the page after it starts.
-fn uuid_of(id: &RecordId) -> Result<Uuid> {
+pub(crate) fn uuid_of(id: &RecordId) -> Result<Uuid> {
     if let RecordIdKey::Uuid(uuid) = &id.key {
         Ok(*uuid)
     } else {
