@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SuperX, build spec: the dashboard as a program of its own. File version 1 (2026-12-26). One file, whole.
+  SuperX, build spec: the dashboard as a program of its own. File version 2 (2026-12-26). One file, whole.
+  Approved by the operator on 2026-12-26, with its twelve choices ("Yes go"); version 2 differs from version 1 in the port alone, as ordered with it: 6000 and up.
   Its GitHub issue is 631: https://github.com/k8nstantin/superx/issues/631 ; the issue names this file.
   How a claim was checked is said by "proof": read (the code at origin/main 709e8067), run (on this machine, 2026-12-26: files read
   as counts, sizes and shapes; the database's figures on a scratch SurrealDB 3.1.4 on disk with made-up rows, through a client built
@@ -8,7 +9,7 @@
   This repository is public. No product's name, no turn's text and no personal figure stands in this file, and none goes into the
   code, a fixture, a commit or a pull request.
 -->
-<task id="d01" name="the dashboard as its own program" issue="631" issue-url="https://github.com/k8nstantin/superx/issues/631" plan="616" version="1" date="2026-12-26"
+<task id="d01" name="the dashboard as its own program" issue="631" issue-url="https://github.com/k8nstantin/superx/issues/631" plan="616" version="2" date="2026-12-26"
       program="superx-dashboard"
       builds="crates/superx-jeffe/ crates/superx-dashboard/ Cargo.toml Cargo.lock BLUEPRINT.md">
 
@@ -334,7 +335,7 @@ impl Reader {
 
   <!-- ============================================================ parameters -->
   <parameters on="the module dashboard's own entity" read="every pass, by index, one call for all; in force from the next pass on, the port from the next start" set="superx param set dashboard NAME JSON">
-    <param name="attr_dashboard_port" fallback="5160" shape="1024 to 65535">Where the page is, on 127.0.0.1.</param>
+    <param name="attr_dashboard_port" fallback="6001" shape="6000 to 65535, but none a browser refuses to open: 6000, 6566, 6665 to 6669, 6679, 6697, 10080">Where the page is, on 127.0.0.1. The operator's order of 2026-12-26: ports from 6000 up. 6000 itself is on the browsers' list of blocked ports.</param>
     <param name="attr_dashboard_days" fallback="30" shape="1 to 60">How far back it reads. Changed, the facts are read again from the start.</param>
     <param name="attr_dashboard_poll_secs" fallback="2" shape="1 or more">Between two passes.</param>
     <param name="attr_dashboard_batch_chars" fallback="8000000" shape="1 to 8000000">The most characters asked for at once.</param>
@@ -473,7 +474,7 @@ impl Reader {
     <step n="5">superx-dashboard stop. What runs for good is what is built from main.</step>
   </live-test>
 
-  <deploy by="the operator's word, after each merge">superx-dashboard, built from main, is put in ~/.local/bin, and started: the page is at http://127.0.0.1:5160. The dashboard of today stays at 5150, as it is, until the operator has it switched off; that is a task of its own (choice 12). After a power loss it is started by hand, as the others.</deploy>
+  <deploy by="the operator's word, after each merge">superx-dashboard, built from main, is put in ~/.local/bin, and started: the page is at http://127.0.0.1:6001. The dashboard of today stays at 5150, as it is, until the operator has it switched off; that is a task of its own (choice 12). After a power loss it is started by hand, as the others.</deploy>
 
   <pr>
     <body>One for each step. Each gate with its command and exit code; for each line of this file the step covers, which test holds it; every check of kind review of code.xml, the group "existing" aside, answered yes or no with file and line; what is not tested; every marker that is new, at most three beside those that came with copied files; what the builder made outside the diff and what became of it; the block CI reads, "## Skill compliance", its seven lines answered. That of step 1 has the line "Operator-approved:" (kernel, guard).</body>
