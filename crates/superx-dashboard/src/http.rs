@@ -1,0 +1,247 @@
+//! The routes: the pages' answers, and the files of the page itself. It
+//! answers GET alone, and only under its own name on this Mac.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{Request, State};
+use axum::http::uri::Authority;
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::{from_fn, from_fn_with_state, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
+use axum::{Json, Router};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+
+use crate::answers::{Answers, Moment};
+use crate::held::Held;
+use crate::looks::{unless_stopped, Clock};
+use crate::system::system;
+use crate::time::Zone;
+use crate::today::{today, Today};
+use crate::{within, MODULE_NAME};
+
+/// The port HTTP leaves out of a request's Host.
+const HTTP_DEFAULT_PORT: u16 = 80; // skill-allow: §9-const — HTTP's own default port (RFC 9110), not a policy tunable
+/// Where the page that shows them is: its addresses that are no file.
+const PAGES: [&str; 1] = ["/"];
+/// The page's own file.
+const INDEX: &str = "index.html";
+/// The page loads nothing from any other address, and stands in no other page.
+const CONTENT: &str =
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
+
+/// The built page, carried inside the program.
+#[derive(rust_embed::RustEmbed)]
+#[folder = "ui/dist/"]
+struct Files;
+
+/// What an answer is made from.
+#[derive(Clone)]
+pub struct Pages {
+    held: Arc<Held>,
+    answers: Arc<Answers>,
+    zone: Zone,
+    clock: Clock,
+}
+
+impl Pages {
+    /// The pages of what is held, none asked for yet.
+    #[must_use]
+    pub fn new(held: Arc<Held>, zone: Zone, clock: Clock) -> Self {
+        Self {
+            held,
+            answers: Arc::default(),
+            zone,
+            clock,
+        }
+    }
+
+    /// The page Today, of the facts of one moment.
+    fn today(&self, now: chrono::DateTime<chrono::Utc>) -> Today {
+        let resolved = self.held.params();
+        let going = self.held.going();
+        let facts = self.held.facts();
+        let outside = self.held.outside();
+        let clock = (now, self.zone);
+        today(clock, (&facts, &going), &outside, &resolved.params)
+    }
+}
+
+/// A failure, as it is answered.
+#[derive(serde::Serialize)]
+struct Failed {
+    error: String,
+    /// How far the first read is, of 1, while it goes on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_read: Option<f64>,
+}
+
+fn failed(status: StatusCode, error: impl Into<String>) -> Response {
+    let error = error.into();
+    let first_read = None;
+    (status, Json(Failed { error, first_read })).into_response()
+}
+
+/// Every route, for the server at `port`.
+pub fn router(pages: Pages, port: u16) -> Router {
+    Router::new()
+        .route("/api/today", get(today_page))
+        .route("/api/system", get(system_page))
+        .route("/api/{*rest}", any(no_such_answer))
+        .fallback(file)
+        .layer(from_fn(only_get))
+        .layer(from_fn_with_state(port, only_its_own_name))
+        .with_state(pages)
+}
+
+/// Serves `router` on `listener` until `stop`; answers under way then get
+/// `bound`.
+pub async fn serve(
+    listener: TcpListener,
+    router: Router,
+    mut stop: watch::Receiver<bool>,
+    bound: Duration,
+) {
+    let mut asked = stop.clone();
+    let stopped = async move {
+        unless_stopped(&mut asked, std::future::pending::<()>()).await;
+    };
+    let serving = axum::serve(listener, router).with_graceful_shutdown(stopped);
+    let serving = std::future::IntoFuture::into_future(serving);
+    tokio::pin!(serving);
+    let ended = match unless_stopped(&mut stop, &mut serving).await {
+        Some(ended) => ended,
+        None => match tokio::time::timeout(bound, serving).await {
+            Ok(ended) => ended,
+            Err(_) => return log_cut(bound),
+        },
+    };
+    if let Err(e) = ended {
+        log_ended(&e);
+    }
+}
+
+/// Every request, before any route: answered only when it names this server,
+/// refused otherwise. The server holds the operator's conversations, and a page
+/// from anywhere else could read them by pointing a name of its own at
+/// 127.0.0.1 (DNS rebinding); the browser sends that name as the request's
+/// Host. Written from `only_its_own_name` of crates/superx-mod-ui/src/server.rs
+/// on 2026-12-26.
+async fn only_its_own_name(State(port): State<u16>, request: Request, next: Next) -> Response {
+    let named = request.headers().get(header::HOST);
+    let named = named.and_then(|host| host.to_str().ok());
+    let named = named.or_else(|| request.uri().authority().map(Authority::as_str));
+    if !named.is_some_and(|host| is_its_own(host, port)) {
+        let own = format!("this page is at http://127.0.0.1:{port} and nowhere else");
+        return failed(StatusCode::FORBIDDEN, own);
+    }
+    let mut answer = next.run(request).await;
+    let headers = answer.headers_mut();
+    let safe = [
+        (header::CONTENT_SECURITY_POLICY, CONTENT),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::CACHE_CONTROL, "no-cache"),
+    ];
+    headers.extend(safe.map(|(name, value)| (name, HeaderValue::from_static(value))));
+    answer
+}
+
+/// Whether a request's Host names this server: `127.0.0.1` or `localhost`, at
+/// `port`, which HTTP leaves out when it is 80.
+#[must_use]
+pub fn is_its_own(host: &str, port: u16) -> bool {
+    let (name, named) = match host.rsplit_once(':') {
+        Some((name, named)) => (name, named.parse().ok()),
+        None => (host, Some(HTTP_DEFAULT_PORT)),
+    };
+    named == Some(port) && (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
+}
+
+async fn only_get(request: Request, next: Next) -> Response {
+    if request.method() == Method::GET {
+        next.run(request).await
+    } else {
+        failed(StatusCode::METHOD_NOT_ALLOWED, "it answers GET alone")
+    }
+}
+
+async fn no_such_answer() -> Response {
+    failed(StatusCode::NOT_FOUND, "there is no such answer")
+}
+
+async fn system_page(State(pages): State<Pages>) -> Response {
+    Json(system(&pages.held, (pages.clock)())).into_response()
+}
+
+/// The page Today; while the first read goes on, how far it is.
+async fn today_page(State(pages): State<Pages>, headers: HeaderMap) -> Response {
+    if let first_read @ Some(_) = pages.held.going().first_read {
+        let error = "the lines are being read".to_string();
+        let still = Json(Failed { error, first_read });
+        return (StatusCode::SERVICE_UNAVAILABLE, still).into_response();
+    }
+    let resolved = pages.held.params();
+    let (limit, most) = (resolved.params.command, resolved.params.page);
+    let computing = tokio::task::spawn_blocking(move || {
+        let changes = pages.held.changes();
+        let now = (pages.clock)();
+        let moment = Moment { changes, now };
+        let made = || pages.today(now);
+        pages.answers.of("today", (moment, most), made)
+    });
+    let computed = async {
+        let ended = computing.await;
+        ended.map_err(|source| crate::Error::Broken {
+            what: "the page Today",
+            source,
+        })
+    };
+    let answer = match within(limit, "the page Today", computed).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(e)) => return failed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => {
+            log_failed(&e);
+            return failed(StatusCode::INTERNAL_SERVER_ERROR, e.said());
+        }
+    };
+    let asked = headers.get(header::IF_NONE_MATCH);
+    let mark = [(header::ETAG, answer.mark.clone())];
+    if asked.is_some_and(|asked| asked.as_bytes() == answer.mark.as_bytes()) {
+        return (StatusCode::NOT_MODIFIED, mark).into_response();
+    }
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    (mark, json, answer.body).into_response()
+}
+
+/// A file of the page, or the page itself at its addresses.
+async fn file(uri: Uri) -> Response {
+    let path = uri.path();
+    let name = if PAGES.contains(&path) {
+        INDEX
+    } else {
+        path.trim_start_matches('/')
+    };
+    let Some(file) = Files::get(name) else {
+        return failed(StatusCode::NOT_FOUND, "there is no such page");
+    };
+    let kind = mime_guess::from_path(name).first_or_octet_stream();
+    let kind = [(header::CONTENT_TYPE, kind.to_string())];
+    (kind, file.data.into_owned()).into_response()
+}
+
+// Each log line is a function of its own: tracing's macros, with the
+// workspace's `log` feature, weigh heavily in clippy's cognitive complexity.
+
+fn log_failed(e: &crate::Error) {
+    tracing::warn!(target: MODULE_NAME, error = %e.said(), "a page could not be computed; it is computed again when it is asked for");
+}
+
+fn log_cut(bound: Duration) {
+    tracing::warn!(target: MODULE_NAME, limit_ms = bound.as_millis(), "answers under way were cut at the stop");
+}
+
+fn log_ended(e: &std::io::Error) {
+    tracing::error!(target: MODULE_NAME, error = %e, "the server of the pages ended; the program ends");
+}

@@ -1,0 +1,183 @@
+use super::*;
+
+fn at(secs: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(1_798_286_400 + secs, 0).unwrap()
+}
+
+fn session(key: &str) -> SessionName {
+    SessionName::parse(&format!("claude_code/{key}")).unwrap()
+}
+
+fn piece(id: &str, secs: i64, written: u64) -> Fact {
+    Fact::Reply(Piece {
+        id: id.into(),
+        at: at(secs),
+        helper: None,
+        model: Some("m-1".into()),
+        effort: None,
+        folders: Vec::new(),
+        branch: None,
+        tokens: Tokens {
+            written,
+            ..Tokens::default()
+        },
+        ends_turn: written == 30,
+    })
+}
+
+fn line(mark: u128, secs: i64, facts: Vec<Fact>) -> Line {
+    Line {
+        mark: Some(mark),
+        at: Some(at(secs)),
+        facts,
+    }
+}
+
+fn done(secs: i64) -> Done {
+    Done {
+        at: at(secs),
+        chars: 1,
+        error: None,
+        cargo: None,
+        pytest: None,
+        row: crate::made::row(),
+    }
+}
+
+fn asked(reply: &str, secs: i64) -> Asked {
+    Asked {
+        reply: reply.into(),
+        at: at(secs),
+        place: None,
+        tool: "Bash".into(),
+        act: Act::Run,
+        said: None,
+        command: None,
+        file: None,
+    }
+}
+
+/// The lines of one reply of three blocks, its call and its result.
+fn lines() -> Vec<Line> {
+    vec![
+        line(
+            1,
+            0,
+            vec![Fact::Turn(at(0), "go".into()), Fact::Prompted(None, at(0))],
+        ),
+        line(2, 5, vec![piece("r1", 5, 10)]),
+        line(3, 7, vec![piece("r1", 7, 30)]),
+        line(
+            4,
+            9,
+            vec![piece("r1", 9, 20), Fact::Asked("t1".into(), asked("r1", 9))],
+        ),
+        line(
+            5,
+            12,
+            vec![
+                Fact::Done("t1".into(), done(12)),
+                Fact::Prompted(None, at(12)),
+            ],
+        ),
+    ]
+}
+
+fn held(lines: Vec<Line>) -> Facts {
+    let mut facts = Facts::default();
+    for line in lines {
+        facts.put(&session("a"), line);
+    }
+    facts
+}
+
+#[test]
+fn a_reply_of_several_blocks_is_one_with_its_largest_count() {
+    let facts = held(lines());
+    let (_, held) = facts.sessions().next().unwrap();
+    let reply = &held.replies["r1"];
+    assert_eq!(
+        (reply.piece.at, reply.last, reply.piece.tokens.written),
+        (at(5), at(9), 30)
+    );
+    assert!(reply.piece.ends_turn);
+    assert!(held.calls["t1"].asked.is_some() && held.calls["t1"].done.is_some());
+    assert_eq!(held.last, Some(at(12)));
+}
+
+#[test]
+fn the_facts_are_the_same_in_whatever_order_and_batches_the_lines_come() {
+    let whole = held(lines());
+    let mut turned = lines();
+    turned.reverse();
+    assert_eq!(held(turned), whole);
+    for cut in 0..5 {
+        let mut parts = lines();
+        parts.rotate_left(cut);
+        assert_eq!(held(parts), whole, "begun at {cut}");
+    }
+}
+
+#[test]
+fn a_line_that_is_there_twice_counts_once_and_is_said() {
+    let mut twice = lines();
+    twice.extend(lines());
+    let facts = held(twice);
+    assert_eq!(facts.aside.twice, 5);
+    let once = held(lines());
+    assert_eq!(
+        facts.sessions().collect::<Vec<_>>(),
+        once.sessions().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_reply_in_two_sessions_is_the_one_that_had_it_first() {
+    let mut facts = held(lines());
+    facts.put(
+        &session("b"),
+        line(
+            9,
+            9,
+            vec![piece("r1", 9, 99), Fact::Asked("t1".into(), asked("r1", 9))],
+        ),
+    );
+    let other = facts
+        .sessions()
+        .find(|(name, _)| **name == session("b"))
+        .unwrap()
+        .1;
+    assert!(other.replies.is_empty() && other.calls.is_empty());
+    assert_eq!(
+        facts.sessions().next().unwrap().1.replies["r1"]
+            .piece
+            .tokens
+            .written,
+        30
+    );
+}
+
+#[test]
+fn what_is_older_than_the_window_goes() {
+    let mut facts = held(lines());
+    facts.put(&session("b"), line(10, 100, vec![piece("r2", 100, 1)]));
+    facts.forget(at(12));
+    let names: Vec<String> = facts.sessions().map(|(name, _)| name.to_string()).collect();
+    assert_eq!(names, ["claude_code/a", "claude_code/b"]);
+    let first = facts.sessions().next().unwrap().1;
+    assert!(first.replies.is_empty() && first.turns.is_empty());
+    assert!(
+        first.calls.contains_key("t1"),
+        "its result is inside the window"
+    );
+    facts.forget(at(13));
+    assert_eq!(facts.sessions().count(), 1);
+}
+
+#[test]
+fn a_name_of_another_form_is_no_session() {
+    for name in ["claude_code", "/a", "a/", ""] {
+        assert_eq!(SessionName::parse(name), None, "{name}");
+    }
+    assert_eq!(SessionName::parse("a/b/c").unwrap().to_string(), "a/b/c");
+}
