@@ -90,5 +90,5 @@ impl Sum {
 /// `part` of `whole`, of 1; none of nothing.
 #[must_use]
 pub fn share(part: f64, whole: f64) -> Option<f64> {
-    (whole > 0.0).then(|| part / whole)
+    (whole > 0.0).then_some(part / whole)
 }
