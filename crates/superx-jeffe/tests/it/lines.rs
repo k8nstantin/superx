@@ -51,7 +51,7 @@ impl Counted {
         std::mem::take(&mut self.calls.lock().unwrap())
     }
 
-    fn from_now(&self, act: Act) {
+    fn acts_with(&self, act: Act) {
         *self.act.lock().unwrap() = act;
     }
 
@@ -333,7 +333,7 @@ async fn a_call_that_is_never_answered_ends_at_its_limit_and_another_socket_goes
     let reader = Reader::over(&kernel, Arc::new(store.clone()))
         .await
         .unwrap();
-    store.from_now(Act::Hold);
+    store.acts_with(Act::Hold);
     tokio::time::pause();
     let ended = [
         (Call::Heads, reader.heads(Lines::Message, nil()).await.err()),
@@ -353,7 +353,7 @@ async fn a_call_that_is_never_answered_ends_at_its_limit_and_another_socket_goes
         assert!(matches!(failure, Failure::TimedOut { after } if after == Duration::from_secs(10)));
         assert_eq!(failure.outcome(), Outcome::NotKnown);
     }
-    store.from_now(Act::Through);
+    store.acts_with(Act::Through);
     let again = reader.again().await.unwrap();
     assert_eq!(every_head(&again, Lines::Message).await.len(), 3);
 }
@@ -366,7 +366,7 @@ async fn a_call_that_fails_says_so_and_never_answers_with_nothing() {
     let reader = Reader::over(&kernel, Arc::new(store.clone()))
         .await
         .unwrap();
-    store.from_now(Act::Fail);
+    store.acts_with(Act::Fail);
     let ended = [
         reader.heads(Lines::Event, nil()).await.err(),
         reader.texts(Lines::Event, &[nil()]).await.err(),
