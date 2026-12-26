@@ -358,3 +358,19 @@ fn a_product_waits_on_its_commands_from_two_hours_on_and_stands_last() {
     );
     assert_eq!(said(&page, "kite waits on its commands"), expected);
 }
+
+#[test]
+fn what_is_not_known_of_several_products_is_said_once() {
+    let mut made = Made::new();
+    made.products(&["kite", "string"]);
+    made.reply("one", ("r1", -60), on("kite", "7-a"));
+    made.reply("two", ("r2", -50), on("string", "8-b"));
+    made.reply("two", ("r3", -40), on("lost", "8-b"));
+    let page = page(&made, &Going::default());
+    let expected = [
+        "The product of 1 folder is not known yet: the work there stands under “No product”.",
+        "kite, string: Its main line is not read yet.",
+        "kite, string: Its pull requests are not read yet.",
+    ];
+    assert_eq!(page.not_known, expected);
+}

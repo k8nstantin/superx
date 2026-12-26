@@ -190,7 +190,8 @@ fn by_model<'r, 'a: 'r>(
     models
 }
 
-/// What is not known: which product a folder is, then of each product.
+/// What is not known: which product a folder is, then what of the products, one
+/// line for each reason.
 fn not_known(work: &Work<'_>, grounds: &[Ground<'_>]) -> Vec<String> {
     let folders = work
         .replies
@@ -208,10 +209,15 @@ fn not_known(work: &Work<'_>, grounds: &[Ground<'_>]) -> Vec<String> {
         let (since, why) = it.failing.as_ref()?;
         Some(ground::stale(folder, *since, why, work))
     });
-    let all = grounds.iter().flat_map(|ground| {
-        let each = ground.not_known.iter();
-        each.map(|why| format!("{}: {why}", ground.product))
-    });
+    let mut reasons: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for ground in grounds {
+        for why in &ground.not_known {
+            reasons.entry(why).or_default().push(&ground.product);
+        }
+    }
+    let all = reasons
+        .into_iter()
+        .map(|(why, products)| format!("{}: {why}", products.join(", ")));
     some.into_iter().chain(silent).chain(all).collect()
 }
 
