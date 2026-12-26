@@ -66,11 +66,9 @@ async fn an_answer_is_sent_once_and_opening_a_page_asks_no_database() {
     let mark = answer.headers()[header::ETAG].clone();
     let page = json_of(answer).await;
     assert_eq!(page["running"]["title"], json!("Running now: 1 session"));
-    let not_known = page["not_known"].as_array().unwrap();
-    assert!(
-        not_known.is_empty(),
-        "no product is known yet: {not_known:?}"
-    );
+    let not_known =
+        "The product of 1 folder is not known yet: the work there stands under “No product”.";
+    assert_eq!(page["not_known"], json!([not_known]));
     let mut again = get("/api/today");
     again.headers_mut().insert(header::IF_NONE_MATCH, mark);
     let again = ask(&router, again).await;

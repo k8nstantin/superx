@@ -3,6 +3,7 @@
 
 use serde_json::json;
 use superx_dashboard::adapters::Stands;
+use superx_dashboard::facts::Text;
 use superx_dashboard::looks;
 use superx_jeffe::Call;
 use tokio::sync::watch;
@@ -128,6 +129,44 @@ async fn one_bad_source(bad: Program, act: Act) {
         assert_eq!(is_known(program), !is_blind, "{bad:?} bad, {program:?}");
     }
     assert!(running.loops.try_join_next().is_none(), "none ended");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_folder_without_an_answer_holds_no_other_and_is_tried_ever_more_rarely() {
+    let mut rig = Rig::new().await;
+    let silent = std::env::temp_dir();
+    let folder = json!(silent).to_string();
+    let in_silence = work("r1", -100).replace("\"/w/kite\"", &folder);
+    assert!(in_silence.contains(&folder));
+    rig.store.message(1, at(-100), &in_silence);
+    let below = json!(silent.join("below")).to_string();
+    let below = work("r0", -200).replace("\"/w/kite\"", &below);
+    rig.store.message(1, at(-200), &below);
+    rig.store.message(1, at(-50), &work("r2", -50));
+    let programs = Programs::default();
+    programs.holds(silent.clone());
+    let _running = run(&mut rig, &programs).await;
+    wait(40).await;
+    assert_eq!(
+        rig.held.outside().lines.len(),
+        1,
+        "the other folder's line is known"
+    );
+    let git = programs.asked(Program::Git);
+    let held = git.iter().filter(|args| *args == "held").count();
+    assert_eq!(held, 1, "what is below it waits with it");
+    let since: Vec<Text> = rig.held.outside().unanswered.keys().cloned().collect();
+    assert_eq!(since, [Text::from(silent.to_str().unwrap())]);
+    let mut tried = Vec::new();
+    for secs in 41..=1000 {
+        wait(1).await;
+        let git = programs.asked(Program::Git);
+        if git.iter().any(|args| args == "held") {
+            tried.push(secs);
+        }
+    }
+    let waits: Vec<i32> = tried.windows(2).map(|two| two[1] - two[0]).collect();
+    assert_eq!(waits, [120, 240, 300], "tried again at {tried:?}");
 }
 
 #[tokio::test(start_paused = true)]

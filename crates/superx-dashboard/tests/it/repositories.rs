@@ -126,6 +126,14 @@ async fn a_folder_is_the_product_of_its_repository_wherever_it_is_worked_in() {
     assert_eq!(of(&plain), is("plain", Kept::NotUnderGit));
     assert_eq!(of(&gone), is("gone", Kept::Gone));
     assert_eq!(of(&nowhere), None);
+    // Gone from a repository, and from one that has others in it.
+    repo(&work, Some("git@github.com:ann/all.git"));
+    let (left, loose) = (kite.join("trees/old"), work.join("lost/deep"));
+    let within = looked_up(&scratch.0, &[&loose, &left, &kite, &work]).await;
+    let of_these = |folder: &Path| within.of(folder.to_str().unwrap(), &params());
+    assert_eq!(of_these(&left), is("kite", Kept::Here));
+    assert_eq!(of_these(&loose), is("lost", Kept::Gone));
+    assert_eq!(of_these(&work), is("all", Kept::Here));
     assert_eq!(
         of(&namesake),
         is("github.com/bo/kite", Kept::Here),

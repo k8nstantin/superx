@@ -152,7 +152,8 @@ fn hub<'a>(
     known.and_then(Known::last)
 }
 
-fn stale(what: &str, since: DateTime<Utc>, why: &str, work: &Work<'_>) -> String {
+/// What is not known since when, and why.
+pub(crate) fn stale(what: &str, since: DateTime<Utc>, why: &str, work: &Work<'_>) -> String {
     let since = crate::say::when(since, work.now, work.zone);
     format!("{what} is not known since {since}: {why}.")
 }

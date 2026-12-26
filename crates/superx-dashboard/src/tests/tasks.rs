@@ -135,6 +135,7 @@ fn a_task_is_checked_by_its_newest_pull_request_or_the_tests_that_ran_last() {
     result("c2", -300, "pytest -q", None, Some(ran(5, 2)));
     result("c3", -200, "cat old.log", Some(ran(9, 9)), None);
     result("c4", -100, "cargo test", None, Some(ran(1, 1)));
+    result("c5", -50, "cargo test", Some(ran(0, 0)), None);
     assert_eq!(checked(&made), Checked::Tests(ran(5, 2), at(-300)));
     let hub = |checks| Hub {
         pulls: vec![

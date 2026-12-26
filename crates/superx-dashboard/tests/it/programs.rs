@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::future::pending;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -23,6 +23,7 @@ pub enum Program {
 #[derive(Default)]
 struct State {
     acts: BTreeMap<Program, Act>,
+    held: Option<PathBuf>,
     tip: String,
     asked: Vec<(Program, String)>,
 }
@@ -34,6 +35,11 @@ impl Programs {
     /// What becomes of every call of `program` from here on.
     pub fn always(&self, program: Program, act: Act) {
         self.0.lock().unwrap().acts.insert(program, act);
+    }
+
+    /// git never answers for this folder.
+    pub fn holds(&self, folder: PathBuf) {
+        self.0.lock().unwrap().held = Some(folder);
     }
 
     /// The main line moves to the commit `tip`.
@@ -67,7 +73,15 @@ impl Programs {
 
 #[async_trait]
 impl Commands for Programs {
-    async fn git(&self, _: &Path, args: &[&str]) -> Said {
+    async fn git(&self, folder: &Path, args: &[&str]) -> Said {
+        if self.0.lock().unwrap().held.as_deref() == Some(folder) {
+            self.0
+                .lock()
+                .unwrap()
+                .asked
+                .push((Program::Git, "held".into()));
+            return pending().await;
+        }
         self.pass(Program::Git, args.join(" ")).await?;
         let tip = format!("c{}", self.0.lock().unwrap().tip);
         Ok(match args {

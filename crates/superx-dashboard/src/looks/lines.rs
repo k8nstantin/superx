@@ -25,8 +25,8 @@ pub struct MainLines {
     commands: Arc<dyn Commands>,
     zone: Zone,
     products: Products,
-    /// When folders are looked up again, after git gave no answer.
-    looking_up: Known<()>,
+    /// The folders git gave no answer for, and when each is looked up again.
+    unanswered: BTreeMap<Text, Known<()>>,
     lines: BTreeMap<PathBuf, Known<MainLine>>,
 }
 
@@ -44,7 +44,7 @@ impl MainLines {
             commands,
             zone,
             products: Products::new(home),
-            looking_up: Known::default(),
+            unanswered: BTreeMap::new(),
             lines: BTreeMap::new(),
         }
     }
@@ -59,25 +59,38 @@ impl MainLines {
         folders.cloned().collect()
     }
 
-    /// Looks up the folders that are new. Without an answer the rest waits.
+    /// Looks up the folders that are new, then those without an answer that are
+    /// due again: each waits for itself alone, and what is below it with it.
+    /// What is found is held at once.
     async fn look_up(&mut self, folders: &BTreeSet<Text>, now: DateTime<Utc>, params: &Params) {
-        let new = self.products.unknown(folders);
-        if new.is_empty() || !self.looking_up.is_due(now) {
-            return;
-        }
-        for folder in &new {
-            let asked = self.products.look_up(&*self.commands, folder);
-            let Err(why) = in_time(params.command, asked).await else {
+        let mut unknown = self.products.unknown(folders);
+        unknown.sort_by_key(|folder| self.silent(folder).next().is_some());
+        for folder in unknown {
+            if self.silent(&folder).any(|known| !known.is_due(now)) {
                 continue;
-            };
-            let wait = self
-                .looking_up
-                .take(Err(why.to_string()), now, params.paces.git);
-            log_folder(folder, &why, wait);
-            break;
+            }
+            let asked = self.products.look_up(&*self.commands, &folder);
+            if let Err(why) = in_time(params.command, asked).await {
+                let known = self.unanswered.entry(folder.clone()).or_default();
+                let wait = known.take(Err(why.to_string()), now, params.paces.git);
+                log_folder(&folder, &why, wait);
+            } else {
+                self.unanswered.remove(&folder);
+            }
+            let (products, unanswered) = (self.products.clone(), self.unanswered.clone());
+            self.held.learn(|outside| {
+                outside.products = products;
+                outside.unanswered = unanswered;
+            });
         }
-        let products = self.products.clone();
-        self.held.learn(|outside| outside.products = products);
+    }
+
+    /// What is known of the folders git gave no answer for that are this one or
+    /// above it.
+    fn silent<'a>(&'a self, folder: &'a str) -> impl Iterator<Item = &'a Known<()>> {
+        let all = self.unanswered.iter();
+        all.filter(|(above, _)| Path::new(folder).starts_with(&***above))
+            .map(|(_, known)| known)
     }
 
     /// The repositories of the products that have a line.

@@ -2,18 +2,19 @@
 //! tokens went, what the operator and the agents did, and what could be better.
 //! Every number of it is of one moment.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::facts::Facts;
-use crate::ground::{grounds, Ground};
+use crate::facts::{Facts, Text};
+use crate::ground::{self, grounds, Ground};
 use crate::held::Going;
 use crate::labels;
 use crate::outside::Outside;
 use crate::params::Params;
+use crate::say;
 use crate::tasks::{tasks, Task};
 use crate::time::Zone;
 use crate::work::{Work, Worked};
@@ -157,7 +158,7 @@ pub fn today(
         consumption: consumption::consumption(&from),
         contexts: contexts::contexts(&from),
         advice: advice::advice(&from),
-        not_known: not_known(&grounds),
+        not_known: not_known(&work, &grounds),
     }
 }
 
@@ -189,12 +190,29 @@ fn by_model<'r, 'a: 'r>(
     models
 }
 
-fn not_known(grounds: &[Ground<'_>]) -> Vec<String> {
+/// What is not known: which product a folder is, then of each product.
+fn not_known(work: &Work<'_>, grounds: &[Ground<'_>]) -> Vec<String> {
+    let folders = work
+        .replies
+        .iter()
+        .flat_map(|worked| &worked.reply.piece.folders);
+    let folders: BTreeSet<Text> = folders.cloned().collect();
+    let unknown = work.outside.products.unknown(&folders);
+    let some = (!unknown.is_empty()).then(|| {
+        let folders = say::many(crate::len64(unknown.len()), "folder", "folders");
+        format!(
+            "The product of {folders} is not known yet: the work there stands under “No product”."
+        )
+    });
+    let silent = work.outside.unanswered.iter().filter_map(|(folder, it)| {
+        let (since, why) = it.failing.as_ref()?;
+        Some(ground::stale(folder, *since, why, work))
+    });
     let all = grounds.iter().flat_map(|ground| {
         let each = ground.not_known.iter();
         each.map(|why| format!("{}: {why}", ground.product))
     });
-    all.collect()
+    some.into_iter().chain(silent).chain(all).collect()
 }
 
 #[cfg(test)]

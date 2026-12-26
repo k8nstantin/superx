@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::adapters::Stands;
+use crate::facts::Text;
 use crate::git::MainLine;
 use crate::hub::Hub;
 use crate::known::Known;
@@ -14,6 +15,8 @@ use crate::product::Products;
 pub struct Outside {
     /// Which product a folder is.
     pub products: Products,
+    /// The folders git gave no answer for, since when, and why.
+    pub unanswered: BTreeMap<Text, Known<()>>,
     /// The main line of each repository, by the folder git keeps it in.
     pub lines: BTreeMap<PathBuf, Known<MainLine>>,
     /// Pull requests and issues of each repository on GitHub, by

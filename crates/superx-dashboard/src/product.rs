@@ -24,15 +24,41 @@ pub enum Kept {
 enum Leads {
     /// To the repository git keeps there.
     Repository(PathBuf),
-    /// To no repository; whether the folder is there.
-    Nowhere { is_there: bool },
+    /// To none: it is there, and not under git.
+    Nowhere,
+    /// It is no longer there.
+    Gone {
+        /// The nearest folder above it that is.
+        above: PathBuf,
+        /// The repository git keeps there.
+        within: Option<PathBuf>,
+    },
+}
+
+impl Leads {
+    /// Whether its work can be seen, for a folder of `product`: one gone from a
+    /// product that is there is still of the repository found there.
+    fn kept(&self, product: Option<&Path>) -> Kept {
+        match self {
+            Self::Repository(_) => Kept::Here,
+            Self::Nowhere => Kept::NotUnderGit,
+            Self::Gone { above, within } => {
+                let is_there = product.is_none_or(|product| above.starts_with(product));
+                if is_there && within.is_some() {
+                    Kept::Here
+                } else {
+                    Kept::Gone
+                }
+            }
+        }
+    }
 }
 
 /// Every folder that was looked up, and every repository found.
 #[derive(Debug, Clone, Default)]
 pub struct Products {
     folders: HashMap<Text, Leads>,
-    /// The product each folder without a repository is.
+    /// The product each folder is that leads to no repository.
     named: HashMap<Text, (Text, Kept)>,
     repositories: BTreeMap<PathBuf, (Repository, Text)>,
     home: Option<PathBuf>,
@@ -66,13 +92,18 @@ impl Products {
     pub async fn look_up(&mut self, commands: &dyn Commands, folder: &Text) -> Result<(), NotSaid> {
         let (nearest, is_there) = nearest(Path::new(&**folder)).await;
         let found = git::repository(commands, &nearest).await?;
-        let leads = match found {
-            Some(repository) => {
-                let common = repository.common.clone();
-                self.take(repository);
-                Leads::Repository(common)
-            }
-            None => Leads::Nowhere { is_there },
+        let within = found.map(|repository| {
+            let common = repository.common.clone();
+            self.take(repository);
+            common
+        });
+        let leads = match (is_there, within) {
+            (true, Some(common)) => Leads::Repository(common),
+            (true, None) => Leads::Nowhere,
+            (false, within) => Leads::Gone {
+                above: nearest,
+                within,
+            },
         };
         self.folders.insert(folder.clone(), leads);
         self.name_the_others();
@@ -108,23 +139,17 @@ impl Products {
     /// can say where products are.
     fn name_the_others(&mut self) {
         let named = self.folders.iter().filter_map(|(folder, leads)| {
-            let Leads::Nowhere { is_there } = leads else {
-                return None;
-            };
-            let kept = if *is_there {
-                Kept::NotUnderGit
-            } else {
-                Kept::Gone
-            };
-            let name = self.beside_a_repository(Path::new(&**folder))?;
-            Some((folder.clone(), (name.into(), kept)))
+            let product = self.beside_a_repository(Path::new(&**folder));
+            let kept = leads.kept(product);
+            let name = product?.file_name()?.to_string_lossy();
+            (kept != Kept::Here).then(|| (folder.clone(), (Text::from(&*name), kept)))
         });
         self.named = named.collect();
     }
 
     /// The first folder in `path` below a folder that holds a known repository,
     /// but for the home folder itself.
-    fn beside_a_repository(&self, path: &Path) -> Option<String> {
+    fn beside_a_repository<'p>(&self, path: &'p Path) -> Option<&'p Path> {
         let holds_one = |folder: &Path| {
             let is_home = self
                 .home
@@ -138,7 +163,7 @@ impl Products {
         };
         let below = path.ancestors().zip(path.ancestors().skip(1));
         let (product, _) = below.filter(|(_, above)| holds_one(above)).last()?;
-        Some(product.file_name()?.to_string_lossy().into_owned())
+        Some(product)
     }
 
     /// The product a folder is, under the name the operator gives it, and
@@ -146,14 +171,16 @@ impl Products {
     /// up.
     #[must_use]
     pub fn of(&self, folder: &str, params: &Params) -> Option<(Text, Kept)> {
-        let (name, kept) = match self.folders.get(folder)? {
-            Leads::Repository(common) => {
-                let (_, name) = self.repositories.get(common)?;
-                (name.clone(), Kept::Here)
-            }
-            Leads::Nowhere { .. } => self.named.get(folder)?.clone(),
+        if let Some((name, kept)) = self.named.get(folder) {
+            return Some((renamed(name, params), *kept));
+        }
+        let common = match self.folders.get(folder)? {
+            Leads::Repository(common) => common,
+            Leads::Gone { within, .. } => within.as_ref()?,
+            Leads::Nowhere => return None,
         };
-        Some((renamed(&name, params), kept))
+        let (_, name) = self.repositories.get(common)?;
+        Some((renamed(name, params), Kept::Here))
     }
 
     /// Every repository, with the name of its product.

@@ -85,7 +85,8 @@ impl Task<'_, '_> {
     }
 }
 
-/// The tests a call ran and their result, when it says one.
+/// The tests a call ran and their result, when it says one: a run of no test
+/// has none.
 #[must_use]
 pub fn tests(called: &Called<'_>, params: &Params) -> Option<Tests> {
     let command = called.asked.command.as_deref()?;
@@ -94,7 +95,8 @@ pub fn tests(called: &Called<'_>, params: &Params) -> Option<Tests> {
     }
     let done = called.done?;
     let pytest = done.pytest.filter(|_| command.contains("pytest"));
-    done.cargo.or(pytest)
+    let ran = done.cargo.or(pytest);
+    ran.filter(|tests| tests.passed.saturating_add(tests.failed) > 0)
 }
 
 /// What an agent did, by the files its calls edited and the commands they ran.
