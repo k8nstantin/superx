@@ -1,5 +1,5 @@
 use super::*;
-use crate::facts::{Fact, Line, Tokens};
+use crate::facts::{Fact, Given, Line, Tokens};
 use crate::made::{asked, at, done, on, piece, Made, DAY};
 
 fn secs(span: TimeDelta) -> i64 {
@@ -95,7 +95,7 @@ fn a_reply_is_of_the_product_of_its_folder_and_the_task_of_its_branch() {
 }
 
 #[test]
-fn results_that_name_no_call_are_of_the_next_call_without_one() {
+fn a_result_that_names_no_call_is_of_the_newest_reply_before_it() {
     let mut made = Made::new();
     let name = SessionName::parse("antigravity/one").unwrap();
     let call = |reply: &str, step: i64, nth: usize| {
@@ -112,13 +112,20 @@ fn results_that_name_no_call_are_of_the_next_call_without_one() {
         }),
         call("r1", 1, 0),
         call("r1", 1, 1),
-        Fact::Loose(2, done(5)),
-        Fact::Loose(3, second),
+        call("r1", 1, 2),
+        call("r1", 1, 3),
+        // The first still runs, the second did, the last was broken off.
+        Fact::Loose(3, Given::Final(done(5))),
+        Fact::Loose(3, Given::Running(at(4))),
+        Fact::Loose(2, Given::Running(at(2))),
+        Fact::Loose(4, Given::Final(second)),
         Fact::Reply(Piece {
             model: None,
             ..piece("r2", 10)
         }),
         call("r2", 10, 0),
+        Fact::Loose(11, Given::Final(done(12))),
+        Fact::Loose(12, Given::Final(done(13))),
     ];
     made.facts.put(
         &name,
@@ -129,14 +136,15 @@ fn results_that_name_no_call_are_of_the_next_call_without_one() {
         },
     );
     let work = made.work(20);
-    let results: Vec<_> = work.replies[0]
-        .calls
-        .iter()
-        .map(|c| c.done.unwrap())
-        .collect();
-    assert_eq!((results[0].at, results[0].error.is_some()), (at(5), false));
-    assert_eq!((results[1].at, results[1].error.is_some()), (at(9), true));
-    assert!(work.replies[1].calls[0].done.is_none());
+    let results = |reply: usize| -> Vec<_> {
+        let calls = work.replies[reply].calls.iter();
+        calls
+            .map(|c| c.done.map(|done| (done.at, done.error.is_some())))
+            .collect()
+    };
+    let first = [None, Some((at(5), false)), Some((at(9), true)), None];
+    assert_eq!(results(0), first);
+    assert_eq!(results(1), [Some((at(12), false))]);
     assert_eq!(
         work.replies[1].mind, work.replies[0].mind,
         "of the model before it"

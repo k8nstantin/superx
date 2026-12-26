@@ -167,7 +167,7 @@ pub enum Fact {
     /// The result of the call of that id.
     Done(Text, Done),
     /// A result that names no call, by its place in the session.
-    Loose(i64, Done),
+    Loose(i64, Given),
     /// The operator wrote.
     Turn(DateTime<Utc>, Text),
     /// The operator stopped the agent.
@@ -209,6 +209,33 @@ pub struct Call {
     pub done: Option<Done>,
 }
 
+/// A result that names no call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Given {
+    /// What the call gave.
+    Final(Done),
+    /// Nothing yet: since when it runs. A later line can take its place.
+    Running(DateTime<Utc>),
+}
+
+impl Given {
+    fn at(&self) -> DateTime<Utc> {
+        match self {
+            Self::Final(done) => done.at,
+            Self::Running(at) => *at,
+        }
+    }
+
+    /// What the call gave, when it is final.
+    #[must_use]
+    pub fn done(&self) -> Option<&Done> {
+        match self {
+            Self::Final(done) => Some(done),
+            Self::Running(_) => None,
+        }
+    }
+}
+
 /// All that is held of one session.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Session {
@@ -217,7 +244,7 @@ pub struct Session {
     /// Its calls, by id.
     pub calls: HashMap<Text, Call>,
     /// The results that name no call, by their place.
-    pub loose: BTreeMap<i64, Done>,
+    pub loose: BTreeMap<i64, Given>,
     /// The operator's turns.
     pub turns: BTreeSet<(DateTime<Utc>, Text)>,
     /// When the operator stopped the agent.
@@ -242,8 +269,11 @@ impl Session {
             Fact::Done(id, done) => {
                 self.calls.entry(id).or_default().done = Some(done);
             }
-            Fact::Loose(place, done) => {
-                self.loose.insert(place, done);
+            Fact::Loose(place, result) => {
+                let is_final = matches!(result, Given::Final(_));
+                if is_final || !self.loose.contains_key(&place) {
+                    self.loose.insert(place, result);
+                }
             }
             Fact::Turn(at, text) => {
                 self.turns.insert((at, text));
@@ -285,7 +315,7 @@ impl Session {
             let asked = call.asked.as_ref().map(|asked| asked.at);
             asked.max(call.done.as_ref().map(|done| done.at)) >= Some(from)
         });
-        self.loose.retain(|_, done| done.at >= from);
+        self.loose.retain(|_, result| result.at() >= from);
         self.turns.retain(|(at, _)| *at >= from);
         self.stops.retain(|at| *at >= from);
         self.emptied.retain(|at| *at >= from);

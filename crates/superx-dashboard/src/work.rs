@@ -1,7 +1,7 @@
 //! The facts of one moment, each reply with what is not in its own lines: its
 //! model, its product and task, the time it took and its estimated cost.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 
@@ -322,8 +322,7 @@ fn product(piece: &Piece, work: &Work<'_>) -> Option<Text> {
     first.map(|(product, _)| product)
 }
 
-/// Every call of a session by its reply, in their order. A result that names no
-/// call is of the first call before it that has none.
+/// Every call of a session by its reply, in their order.
 fn calls(session: &Session) -> HashMap<Text, Vec<Called<'_>>> {
     let known = session.calls.iter().filter_map(|(id, call)| {
         let asked = call.asked.as_ref()?;
@@ -332,16 +331,7 @@ fn calls(session: &Session) -> HashMap<Text, Vec<Called<'_>>> {
     });
     let mut all: Vec<(&Text, Called<'_>)> = known.collect();
     all.sort_by_key(|(id, called)| (called.asked.place, called.asked.at, *id));
-    let mut waiting = 0;
-    for (place, done) in &session.loose {
-        let is_before = |called: &Called<'_>| called.asked.place.is_some_and(|(at, _)| at < *place);
-        let untaken = all.iter_mut().enumerate().skip(waiting);
-        let mut open = untaken.filter(|(_, (_, c))| c.done.is_none() && is_before(c));
-        if let Some((taken, (_, called))) = open.next() {
-            called.done = Some(done);
-            waiting = taken + 1;
-        }
-    }
+    give_results(session, &mut all);
     let mut by_reply: HashMap<Text, Vec<Called<'_>>> = HashMap::new();
     for (_, called) in all {
         by_reply
@@ -350,6 +340,24 @@ fn calls(session: &Session) -> HashMap<Text, Vec<Called<'_>>> {
             .push(called);
     }
     by_reply
+}
+
+/// A result that names no call is of the newest reply before it that has
+/// calls: the first result of its first call, and so on. So a call that was
+/// broken off takes no result of a later reply.
+fn give_results<'a>(session: &'a Session, all: &mut [(&Text, Called<'a>)]) {
+    let mut waiting: BTreeMap<i64, VecDeque<&mut Called<'a>>> = BTreeMap::new();
+    for (_, called) in all {
+        if let Some((step, _)) = called.asked.place {
+            waiting.entry(step).or_default().push_back(called);
+        }
+    }
+    for (place, given) in &session.loose {
+        let newest = waiting.range_mut(..place).next_back();
+        if let Some(called) = newest.and_then(|(_, calls)| calls.pop_front()) {
+            called.done = given.done();
+        }
+    }
 }
 
 /// From the line that asked for a reply to its last block. `before` is when the

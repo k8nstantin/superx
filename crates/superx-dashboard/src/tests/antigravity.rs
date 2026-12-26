@@ -143,16 +143,17 @@ fn a_turn_is_what_stands_inside_the_request() {
 }
 
 #[test]
-fn a_result_is_held_by_its_place_and_a_line_still_running_gives_nothing_yet() {
+fn a_result_is_held_by_its_place_and_a_line_still_running_holds_it_without_one() {
     let running = line(
         "GENERIC",
         5,
         json!({ "status": "RUNNING", "content": "so far" }),
     );
-    assert!(running.facts.is_empty());
+    let begun = running.at.expect("a time");
+    assert_eq!(running.facts, [Fact::Loose(5, Given::Running(begun))]);
     let done = line("GENERIC", 5, json!({ "content": "3 passed; 1 failed" }));
     assert_ne!(running.mark, done.mark, "the later line counts");
-    let [Fact::Prompted(..), Fact::Loose(5, held)] = done.facts.as_slice() else {
+    let [Fact::Prompted(..), Fact::Loose(5, Given::Final(held))] = done.facts.as_slice() else {
         panic!("{done:?}")
     };
     assert_eq!(
@@ -171,7 +172,9 @@ fn a_result_is_held_by_its_place_and_a_line_still_running_gives_nothing_yet() {
         6,
         json!({ "status": "ERROR", "content": "no", "error": "no" }),
     );
-    assert!(matches!(failed.facts.last(), Some(Fact::Loose(6, held)) if held.error.is_some()));
+    assert!(
+        matches!(failed.facts.last(), Some(Fact::Loose(6, Given::Final(held))) if held.error.is_some())
+    );
 }
 
 #[test]

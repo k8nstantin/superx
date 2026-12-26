@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
-use crate::facts::{Act, Asked, Done, Fact, Line, Piece, SessionName, Text, Tokens};
+use crate::facts::{Act, Asked, Done, Fact, Given, Line, Piece, SessionName, Text, Tokens};
 use crate::{counts, NotRead};
 
 /// The efforts a model's name can end in.
@@ -51,8 +51,12 @@ struct ToolCall {
 /// It is not JSON, or lacks what every line has.
 pub fn read(session: &SessionName, text: &str, row: Uuid) -> Result<Line, NotRead> {
     let raw: Raw = serde_json::from_str(text).map_err(|_not_its_form| NotRead::Form)?;
+    let is_running = raw.status.as_deref() == Some(NOT_FINAL);
     let facts = match raw.r#type.as_str() {
-        _ if raw.status.as_deref() == Some(NOT_FINAL) => Vec::new(),
+        "GENERIC" if is_running => {
+            vec![Fact::Loose(raw.step_index, Given::Running(raw.created_at))]
+        }
+        _ if is_running => Vec::new(),
         "PLANNER_RESPONSE" => reply(session, &raw),
         "CHECKPOINT" => {
             let mut facts = reply(session, &raw);
@@ -205,7 +209,7 @@ fn result(raw: &Raw, row: Uuid) -> Vec<Fact> {
     };
     vec![
         Fact::Prompted(None, raw.created_at),
-        Fact::Loose(raw.step_index, done),
+        Fact::Loose(raw.step_index, Given::Final(done)),
     ]
 }
 
