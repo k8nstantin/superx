@@ -1,0 +1,516 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, build spec: the dashboard as a program of its own. File version 1 (2026-12-26). One file, whole.
+  Its GitHub issue is 631: https://github.com/k8nstantin/superx/issues/631 ; the issue names this file.
+  How a claim was checked is said by "proof": read (the code at origin/main 709e8067), run (on this machine, 2026-12-26: files read
+  as counts, sizes and shapes; the database's figures on a scratch SurrealDB 3.1.4 on disk with made-up rows, through a client built
+  for release), earlier (measured before, by the file named), worked out (from the figures named). The live database was not asked.
+  This repository is public. No product's name, no turn's text and no personal figure stands in this file, and none goes into the
+  code, a fixture, a commit or a pull request.
+-->
+<task id="d01" name="the dashboard as its own program" issue="631" issue-url="https://github.com/k8nstantin/superx/issues/631" plan="616" version="1" date="2026-12-26"
+      program="superx-dashboard"
+      builds="crates/superx-jeffe/ crates/superx-dashboard/ Cargo.toml Cargo.lock BLUEPRINT.md">
+
+  <start>Nothing is built before the operator has approved the issue and this file. Then the four pull requests of the element steps, one after the other, each on a branch of its own cut from origin/main when the one before is merged. The builder does not merge and installs nothing in ~/.local/bin. The live instance is touched by the element live-test and by nothing else. When something this file needs is missing, when two of its lines disagree, or when a board shows something this file does not say how to compute, the builder stops and says what; it builds nothing around it.</start>
+
+  <!-- ============================================================ what binds -->
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">Both bind this file and the code: every group but "existing", with the values of the parameters element. The new crate switches on, for itself, every lint those rules name, as crates/superx-claude-code does.</code-rules>
+
+  <apply>The builder reads these files itself, by path, whole, in the run that builds, before the first change to any file.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code_skill.xml">How the code rules are applied: its steps 1 and 2, and of step 3 the work "writing or changing code".</file>
+    <file path=".claude/skills/zero-trust-execution/SKILL.md" full="/Users/calexander/gryphon/SuperX/.claude/skills/zero-trust-execution/SKILL.md">The mandates of this repository.</file>
+    <file path="specs/adapters/contract.xml" full="/Users/calexander/gryphon/SuperX/specs/adapters/contract.xml">What every adapter writes: the shape of what is read here.</file>
+    <file path="specs/kernel/624_superx_jeffe.xml" full="/Users/calexander/gryphon/SuperX/specs/kernel/624_superx_jeffe.xml">The new kernel: its calls, their costs, its limits and verbs.</file>
+    <verify>From the root of the checkout; it prints "loaded" only when the five files and the five boards are there and are the ones this file was written against:
+      <cmd>test "$(grep -c '^### §' .claude/skills/zero-trust-execution/SKILL.md)" = 14 &amp;&amp; grep -q '&lt;rules product="SuperX" name="code" version="2"' specs/rules/code.xml &amp;&amp; test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;skill product="SuperX" name="code" rules="specs/rules/code.xml" version="1"' specs/rules/code_skill.xml &amp;&amp; grep -q '&lt;contract product="SuperX" name="what every adapter writes" version="2"' specs/adapters/contract.xml &amp;&amp; grep -q '&lt;task id="k01" name="superx-jeffe" issue="624"' specs/kernel/624_superx_jeffe.xml &amp;&amp; (cd /Users/calexander/.claude/projects/-Users-calexander-gryphon-SuperX/dashboard-samples/boards &amp;&amp; ls A3.png A3H.png S1.png S2.png Y1.png A3.dc.html A3H.dc.html S1.dc.html S2.dc.html Y1.dc.html &gt;/dev/null) &amp;&amp; echo loaded</cmd>
+      When it does not print "loaded": stop, say which file and what was seen.</verify>
+    <also-read>crates/superx-jeffe/ and crates/superx-claude-code/, whole: the kernel used, and the pattern of a program of its own.</also-read>
+  </apply>
+
+  <boards what="the five pages as the operator approved them, 2026-12-26" folder="/Users/calexander/.claude/projects/-Users-calexander-gryphon-SuperX/dashboard-samples/boards" canvas="https://claude.ai/artifact/1NCSVQNCxyW16ZEjdGQgLF">
+    <board file="A3" page="Today"/>
+    <board file="A3H" page="Long view"/>
+    <board file="S1" page="Sessions"/>
+    <board file="S2" page="One session"/>
+    <board file="Y1" page="System"/>
+    <use>Each is there as a picture (.png) and as the page it was made from (.dc.html), which holds every colour, size, distance and path. The page built looks like its board: the same sections in the same order, the same wording but for the numbers, the same charts. They hold the operator's data: they are read where they are, and never copied into the repository, a commit, an issue or a pull request.</use>
+    <where-they-differ>The boards were drawn once, by hand and by script. Where a board's text was written by hand, the elements measures and pages say what is computed in its place; where they and a board disagree on a number's meaning, this file holds.</where-they-differ>
+  </boards>
+
+  <!-- ============================================================ what it is -->
+  <what>A crate, a program and a process of its own, superx-dashboard, that shows the operator what the agents are doing, what it uses, what came of it, and whether everything is captured. It reads what the adapters captured, through the new kernel; the main lines of the repositories, through git; pull requests and issues, through gh; and the state of this Mac. It changes none of them. It runs beside the dashboard of today, on another port, until the operator has that one switched off.</what>
+
+  <modular what="each file one job; nothing depends on it">
+    <alone>It is linked into nothing and no crate depends on it. It writes in the database only what every program writes of itself: that it is registered, and how it runs. When it stops or hangs, capture goes on.</alone>
+    <copied>The command line, start and stop, the lock and the reading of the instance are written again from crates/superx-claude-code (daemon.rs, instance.rs, main.rs); lib.rs says in one comment from where and when.</copied>
+    <files of="crates/superx-dashboard/src">main.rs the command line; daemon.rs start, stop, the lock and the pid file; instance.rs the home, its params file, the password; serve.rs the life of the process and its tasks; params.rs the parameters; waits.rs every wait; cursor.rs where the next read starts; read.rs one pass over the database; claude.rs a line of Claude Code into facts; antigravity.rs a line of Antigravity into facts; facts.rs what is held; states.rs whether a session runs, is paused or has ended; rates.rs the models table and the estimated cost; time.rs days, sittings and stretches; product.rs which product and task a folder and a branch are; git.rs and landings.rs the main lines; hub.rs pull requests and issues; adapters.rs the adapters' own answers; machine.rs programs, memory, disk and folders; logs.rs warnings and errors; today.rs, long.rs, sessions.rs, session.rs, system.rs each one page's answer; http.rs the routes. A file that would pass file-lines is split by what it computes.</files>
+    <page of="crates/superx-dashboard/ui">React and TypeScript, built by vite into ui/dist, which is committed and carried inside the program, as crates/superx-mod-ui does. One file for each section of a page and for each kind of chart. It draws and formats; it computes nothing: every number and every sentence with a number comes from the program, whose tests prove it.</page>
+    <dependencies>Rust: superx-jeffe, axum, chrono, clap, mime_guess, regex, rust-embed, serde, serde_json, sysinfo, thiserror, tokio, tracing, ts-rs. All are in Cargo.lock today; Cargo.lock gains this crate alone (choice 9). Page: react, react-dom, typescript, vite, @vitejs/plugin-react and the two @types, at the versions of crates/superx-mod-ui/ui/package-lock.json, and nothing else.</dependencies>
+  </modular>
+
+  <not-in-this-task>Recon, which is rebuilt later. Switching the dashboard of today off, its code, and pull request 622. What today's dashboard has and these pages have not: the whole conversation as a feed, the export of a session, the search through every word, the live feed of events, and commands and parameters set from the page (choice 12). Any change of an adapter, of the old kernel, of the schema. Starting programs after a power loss. Deleting anything the page System calls left over.</not-in-this-task>
+
+  <!-- ============================================================ the steps -->
+  <steps what="four pull requests; each lands working and is shown to the operator before its merge">
+    <step n="1" branch="feat/631-jeffe-reader">The reader in superx-jeffe (the element kernel). Of that crate alone.</step>
+    <step n="2" branch="feat/631-dashboard-today">The program, all it reads but the machine and the logs, and the page Today. Its other pages are not linked yet.</step>
+    <step n="3" branch="feat/631-dashboard-sessions">The pages Long view, Sessions and One session.</step>
+    <step n="4" branch="feat/631-dashboard-system">The page System, with the machine and the logs.</step>
+    <blueprint>Step 2 adds one row to BLUEPRINT.md, the next number free: what this program is, that it runs on superx-jeffe, that it reads specs/adapters/contract.xml, and this issue.</blueprint>
+  </steps>
+
+  <!-- ============================================================ volume -->
+  <volume measured="2026-12-26" proof="run">
+    <lines>The last 30 days of transcripts: 54 sessions, 267,000 lines, 1.7 GB, of which 115,000 lines, 1.2 GB, are of the kinds read here: the replies 0.2 GB, the results of commands and the operator's turns 0.9 GB, attachments and system lines 0.1 GB. In the database they are 82,000 messages and about 260,000 events, those of the old capture that repeat a message among them (worked out). The busiest day 28,708 lines, 0.3 GB. 206 lines are over 1 MB, the longest 6.0 MB. All of history is 721,011 lines, 3.6 GB.</lines>
+    <facts-held>30 days are 19,663 replies, 24,805 calls and 3,592 turns, whose texts are 1.1 million characters together, the longest 92,455. Under 100 MB in memory (worked out: 1 KB a reply, 1 KB a call).</facts-held>
+    <reading>On the scratch server, 20,000 messages of 506 MB, a parsed copy beside each: read in the two steps of the element kernel in 2.1 s, 101 calls, the slowest 50 ms, the largest answer 7 MB. 80,000 events of 340 MB, of which 16,000 were wanted: 1.1 s, 161 calls. So 30 days take about 10 s of the database's time, and with the pauses and a cold disk well under a minute (worked out).</reading>
+    <memory-of-the-database>In that run the server's memory went from 130 MB to 2.8 GB, the engine's own cache, and stayed there. This Mac has 16 GB. It is a cost of each start, not of running (choice 1).</memory-of-the-database>
+    <git>The main lines of the four repositories with work in 30 days: 0.06 to 0.5 s each.</git>
+    <github>One question for 50 pull requests with their checks 5.7 s, for 100 issues 0.8 s.</github>
+    <adapters>status --json of each adapter 0.35 s.</adapters>
+    <logs>Seven days of every program's logs: 69 MB.</logs>
+    <many-times-it>At ten times the lines the first read is some minutes, the pages say how far it is, and a pass afterwards costs what is new. At a hundred times, 30 days no longer fit in memory: then attr_dashboard_days is made smaller, or the facts get a database of their own, which is recon's subject.</many-times-it>
+  </volume>
+
+  <!-- ============================================================ the kernel's part -->
+  <kernel crate="superx-jeffe" step="1" foreseen="624_superx_jeffe.xml, the element later: reading messages and events in pages by id, with the line as written">
+    <why>The kernel has no verb that reads a captured line. A module does not write its own queries: it uses the kernel's verbs.</why>
+    <why-a-seam-of-its-own proof="read">The adapters' tests implement the trait Substrate (superx-antigravity and superx-claude-code, tests/common). A method more in it would break both crates. So the reader has its own trait, and no line that is there today changes but the exports of lib.rs and the visibility, inside the crate, of what it uses.</why-a-seam-of-its-own>
+    <file name="crates/superx-jeffe/src/lines.rs"><![CDATA[
+pub enum Lines { Message, Event }              // the table message, the table telemetry_stream
+pub struct LineHead { pub id: Uuid, pub at: DateTime<Utc>, pub event: Option<String>, pub kind: Option<String>, pub chars: u64 }
+pub struct LineText { pub id: Uuid, pub session: Option<RecordId>, pub key: Option<String>, pub role: Option<String>,
+                      pub kind: Option<String>, pub text: Option<String> }
+pub struct NamedSession { pub id: Uuid, pub entity: RecordId, pub name: String }
+
+#[async_trait] pub trait LineStore: Send + Sync {                       // the seam: one method, one call
+    async fn connect(&self) -> Answer<Arc<dyn LineStore>>;
+    async fn heads(&self, lines: Lines, after: Uuid, limit: u32) -> Answer<Vec<LineHead>>;
+    async fn texts(&self, lines: Lines, ids: Vec<RecordId>) -> Answer<Vec<LineText>>;
+    async fn sessions(&self, attribute: RecordId, after: Uuid, limit: u32) -> Answer<Vec<NamedSession>>;
+}
+impl Reader {
+    pub async fn open(kernel: &Kernel, place: Place) -> Result<Reader>;  // a socket of its own, signed in: three round trips
+    pub async fn over(kernel: &Kernel, store: Arc<dyn LineStore>) -> Result<Reader>;            // what a test puts in front
+    pub async fn again(&self) -> Result<Reader>;                         // another socket, after a call without an answer
+    pub fn first_id_at(at: DateTime<Utc>) -> Uuid;                       // below every id made at or after that millisecond
+    pub async fn heads(&self, lines: Lines, after: Uuid) -> Result<Vec<LineHead>>;              // one page of page_rows
+    pub async fn texts(&self, lines: Lines, ids: &[Uuid]) -> Result<Vec<LineText>>;             // at most read_items, else an error
+    pub async fn sessions(&self, after: Uuid) -> Result<Vec<NamedSession>>;                     // every page, to the last row
+}]]></file>
+    <query of="heads, message">SELECT id, valid_from AS at, string::len(raw_text ?? '') AS chars FROM type::record('message', $after>..) LIMIT $limit</query>
+    <query of="heads, event">SELECT id, valid_from AS at, lifecycle_event AS event, payload.kind AS kind, string::len(payload.raw_text ?? '') AS chars FROM type::record('telemetry_stream', $after>..) LIMIT $limit</query>
+    <query of="texts, message">SELECT id, session, role, raw_text AS text FROM $ids LIMIT $limit</query>
+    <query of="texts, event">SELECT id, subject AS session, payload.session AS key, payload.kind AS kind, payload.raw_text AS text FROM $ids LIMIT $limit</query>
+    <query of="sessions">SELECT id, target AS entity, payload.name AS name FROM type::record('state_ledger', $after>..) WHERE type = $attribute LIMIT $limit</query>
+    <two-steps>A page says how many characters each line has, and only then are texts asked for, as many together as fit. So no answer can pass the 64 MiB at which the client drops the socket, however the long lines lie; a page of 1,000 whole lines could be 6 GB. The database reads a line twice for it: 2.1 s in place of 1.5 s for 506 MB (run).</two-steps>
+    <characters>string::len counts characters, and a character is at most 4 bytes. The caller asks for at most 8,000,000 together, so at most 32 MB, or for one line alone, which the adapters hold under 21 MB.</characters>
+    <costs>heads and texts are read by id, with no index and no scan: 25 to 50 ms for 1,000 heads, 20 ms for 8 MB of text (run). sessions walks the state ledger from an id on; from its first row, the whole of it, 110 ms for 6,318 rows (earlier: 624 e11).</costs>
+    <limits>Each call under call_secs, connecting under connect_secs, and page_rows and read_items as they stand. A row whose shape is wrong is an error naming it. Nothing is tried again by the reader.</limits>
+    <guard>CI stops a pull request that touches this crate unless its text has a line "Operator-approved:". The builder writes it only with the operator's own words of approval of this file and their date; without them it stops.</guard>
+  </kernel>
+
+  <!-- ============================================================ the rules of the design -->
+  <design>
+    <rule id="held-in-memory">What the pages show is computed from facts held in memory, made from the captured lines of the last attr_dashboard_days days. They are kept nowhere else: a start reads them again. So there is no second record that could differ from the first, no schema, and nothing to bring in line after a change of a measure.</rule>
+    <rule id="each-line-once">A line gives its facts once. What was read is known by the row's id; a line that is in the database twice (contract.xml, whole-and-once) by the line's own uuid, or for Antigravity by its step_index and created_at in its session. Lines met twice are counted and said on the page System.</rule>
+    <rule id="newest-id-and-back" proof="read, 624 e12; superx-jeffe limits.rs, call_secs at most 10">A row's id is made just before it is sent and the row is there at most 10 s later. So each pass begins at first_id_at(the moment the pass before began, less 12 s), and leaves out the ids it holds from there on. A pass while nothing is written reads the rows of 12 s, at most.</rule>
+    <rule id="one-call-at-a-time">The program makes one call to the database at a time (shared-db-calls-at-once): the passes, the parameters and a page's question for one whole text take turns, by a semaphore of one.</rule>
+    <rule id="one-moment-a-page">A page's answer is computed from the facts of one moment, under one read of them, and carries that moment. So no two numbers on a page contradict each other.</rule>
+    <rule id="not-known-is-said">What could not be read is shown as not known, with why and since when; never as 0, as none or as an empty chart. An older number is shown with its time.</rule>
+    <rule id="computed-sentences">Every sentence with a judgement in it is one of the fixed forms of this file, filled with numbers. No page shows text a person would have had to write that day.</rule>
+    <rule id="tokens-lead">Tokens come first. An estimated cost stands beside tokens, never alone in a heading, and is called "estimated cost". The word price is on no page.</rule>
+    <rule id="every-model-by-name">Every captured model is named. No page has a group for other models. A model that is not in attr_dashboard_models shows its own id, in the colour for models not in the table, and its estimated cost as not known.</rule>
+    <rule id="reads-only">It writes no file outside HOME/modules/dashboard, no row but its registration and its marks, and nothing in a repository. No git command that writes, none that fetches; no gh command but list. No program that a repository names is run (the flags of the element git).</rule>
+    <rule id="only-this-mac">It listens on 127.0.0.1, answers GET alone, and refuses a request whose Host is neither 127.0.0.1 nor localhost with its port, as crates/superx-mod-ui does today: a web page elsewhere could otherwise read the conversations. The page loads nothing from any other address.</rule>
+    <rule id="heavy-work-aside">Parsing a batch of lines and computing a page run on tokio's blocking threads. One batch is at most attr_dashboard_batch_chars.</rule>
+  </design>
+
+  <!-- ============================================================ reading the database -->
+  <reading>
+    <start n="1">connect; seed_types with the parameters' types; Directory::load and register; mark starting; the parameters; Reader::open; Reader::sessions from the nil id: which entity is which AGENT/KEY.</start>
+    <start n="2">The port is bound and the pid file written, and the program marks itself active. A port that is taken: it says which, marks itself failed and exits 1. From here on the pages answer: while the first read goes on, with how far it is.</start>
+    <start n="3">The first read: the table message, then the table telemetry_stream, each from first_id_at(the first moment of the day attr_dashboard_days days back). It is the ordinary pass, with nothing held yet. How far it is: the last id's time between that moment and now, the two tables half each.</start>
+    <pass n="1">heads of a table, a page at a time, until a page is not full.</pass>
+    <pass n="2">Which rows are wanted: every message; of the events those whose event is transcript_event and whose kind is attachment, system or pr-link. Every row, wanted or not, is counted by day, agent and kind (the page System). Rows of the old capture that repeat a message (message_captured) are counted apart.</pass>
+    <pass n="3">texts of the wanted, as many ids together as have at most attr_dashboard_batch_chars characters and are at most read_items; one longer than that alone.</pass>
+    <pass n="4">Each text parsed and made into facts (the element lines). A row counts as read when its facts are held; a pass that ends early begins the next at its old place.</pass>
+    <pass n="5">A session entity that is not known: Reader::sessions from the last id seen, once in the pass. One that is still not known: its lines are kept back and asked for again with the next pass, at the growing waits of a failure.</pass>
+    <session>A session is AGENT/KEY. A message has its entity, whose name says both. An event has the KEY in payload.session, and its subject is the session's entity, or a project folder in rows from before 2026-12-26; so the KEY is asked first (proof: read, contract.xml, the element today).</session>
+    <text>Rows from 2026-10-28 on have raw_text always, so attr_dashboard_days is at most 60. A wanted row without a text is counted and said.</text>
+    <forgetting>Facts older than the window go once an hour.</forgetting>
+  </reading>
+
+  <!-- ============================================================ lines into facts -->
+  <lines proof="run: every form was counted in the transcripts of 30 days">
+    <agent name="claude_code" file="claude.rs">
+      <fact id="reply">Every line of type assistant with one message.id is one reply: its blocks come one to a line, each with the usage. Its tokens are those of the line with the most output_tokens; it begins with the first of its lines. A line whose model is &lt;synthetic&gt;, or without an id, is none. A message.id in two sessions is one reply, of the session that has it first.</fact>
+      <fact id="tokens">written: usage.output_tokens. thinking, a part of it: usage.output_tokens_details.thinking_tokens. new: input_tokens. cached: cache_read_input_tokens. stored: cache_creation_input_tokens, of which cache_creation.ephemeral_5m_input_tokens for five minutes and all the rest for an hour. read, which is also the context of the reply: new and cached and stored.</fact>
+      <fact id="who">model: message.model. effort: effort. folder: cwd. branch: gitBranch; HEAD is none. Of a helper agent when isSidechain is true: its replies count for its session, and it has no turns.</fact>
+      <fact id="turn">What the operator wrote. A line of type user, not isSidechain, isMeta or isCompactSummary, without a tool_result, whose origin.kind is human, or which has no origin.kind and a promptSource of typed, queued or suggestion_accepted. Or a line of type attachment whose attachment.type is queued_command, commandMode prompt, origin.kind human or absent, and not isMeta. Counting the first form alone finds 28 of 100 (run). Text that begins with "[Request interrupted" or "This session is being continued" is none. A picture without text is "(picture)". The same text at the same timestamp is one turn.</fact>
+      <fact id="stop">The operator stopped the agent: a user line whose text begins with "[Request interrupted by user".</fact>
+      <fact id="call">A block tool_use: its id, name, description (input.description, else file_path, pattern, query, url, skill), input.command, input.file_path. Its result is the tool_result with that id: when, how many characters of text, is_error.</fact>
+      <fact id="refused">A result with is_error whose text begins as one of attr_dashboard_refusals says was refused, by whom that says. Every other is_error has failed.</fact>
+      <fact id="tests">From a result's text: each "N passed; M failed" of a cargo test; the "N passed" and "N failed" of pytest when the command names pytest. Summed for the call.</fact>
+      <fact id="emptied">A line of type system, subtype compact_boundary: the context was emptied.</fact>
+      <fact id="pull-request">A line of type pr-link: prRepository and prNumber belong to the session.</fact>
+      <fact id="time">model time of a reply: from the line before it that asked for it (a tool_result or a turn) to its last block. command time: from its last block to the last result of its calls. When the first call is one of attr_dashboard_asking, the second is waiting for the operator's yes, and is not work. A model time over 600 s with under 5 tokens written a second is this Mac asleep: it is left out and counted.</fact>
+    </agent>
+    <agent name="antigravity" file="antigravity.rs">
+      <fact id="reply">A line PLANNER_RESPONSE or CHECKPOINT with a model or tokens. written: output_tokens; new: input_tokens; cached: cache_read_tokens. A CHECKPOINT has no model: it is of the model of the reply before it.</fact>
+      <fact id="who">model, for instance gemini-4-argon-medium: the effort is what follows the last hyphen when that is low, medium or high, and the model is what stands before. branch: none. folder: the most frequent product named by a path in the line's calls; without one, that of the session's nearest line within an hour; else none.</fact>
+      <fact id="turn">A line USER_INPUT: its content between &lt;USER_REQUEST&gt; and &lt;/USER_REQUEST&gt; when it has them, else its content; not one that begins with "/".</fact>
+      <fact id="call">Each of tool_calls: name and args. Its result is the next GENERIC line not yet taken: its characters, and failed when its status is ERROR. A line with status RUNNING is not final: the later one of that step_index counts.</fact>
+      <fact id="emptied">A line CHECKPOINT.</fact>
+      <fact id="not-there">Thinking tokens, storing, refusals and stops are not in these lines. Where a page has a place for them it says "not captured", and shares are computed over the replies that have the number.</fact>
+      <fact id="time">As above, from created_at, which is in whole seconds.</fact>
+    </agent>
+    <not-json>A line that does not parse, or lacks a field a fact needs, gives none and is counted by kind, with one warning a day and kind.</not-json>
+  </lines>
+
+  <!-- ============================================================ what is not in the lines -->
+  <products file="product.rs">
+    <product>A line's folder is looked up once and the answer held. The product is the repository the folder is in: git rev-parse --path-format=absolute --git-common-dir, so that every worktree counts for its repository; and two clones with the same address of origin are one product. Its name is the last part of that address without .git, or of the repository's folder when it has no origin.</product>
+    <gone>A folder that is no longer there, or is in no repository: the first folder in its path below a folder that holds a known repository, when there is one, and never below the home folder itself; it is marked "not under git" or "its folder is gone". Else the line has no product.</gone>
+    <renamed>attr_dashboard_products gives a name another name: for a product that was renamed.</renamed>
+    <session>A session's product and branch, where one word is needed, are those with the most tokens written. Where it worked in several, every reply counts for its own.</session>
+    <task>The task of a branch is what the first of attr_dashboard_task_patterns finds in its name: an issue's number or key. A branch in which none finds anything is its own task. The branch of the main line, and no branch, are "no task". A task belongs to one product.</task>
+    <title>Of its issue on GitHub; else of its pull request; else the words of its newest branch, without the key.</title>
+  </products>
+
+  <git file="git.rs, landings.rs" proof="run: the reading of 30 days, and that a landing taken out is found by its tree">
+    <safe>Every command is git -C FOLDER with -c log.showSignature=false -c core.fsmonitor=false, GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0, and for log --no-textconv --no-ext-diff, as crates/superx-mod-ui/src/landed.rs does: it runs no program the repository names and writes nothing. Under attr_dashboard_command_secs. It never fetches: the main line is as new as the last fetch in that folder, whose time is shown with the landings.</safe>
+    <main-line>attr_dashboard_mainline_refs names it for a product; else what refs/remotes/origin/HEAD points to; else origin/main; else the branch main. None of them there: its landings are not known.</main-line>
+    <when>Every attr_dashboard_git_secs, for each product with a line in the window: git rev-parse of the main line, some milliseconds. Only when that commit is another than before: git log --first-parent -m --numstat from the first day of the window, with %H, %T, %P, %an, %cI, %s and %b.</when>
+    <landing>One commit of the main line's first parents. It is the operator's when its author's name is in attr_dashboard_authors or is the repository's user.name. The others' are counted, never shown as the operator's, and said: "14 landings by others are not counted".</landing>
+    <of-task>The first that applies: the pull request that GitHub says merged as this commit, and its branch; the branch named in "Merge pull request #N from OWNER/BRANCH" or "Merged in BRANCH (pull request #N)"; the first of attr_dashboard_task_patterns that finds a task of this product in the subject. Else it has no task.</of-task>
+    <taken-out>A landing whose tree is the tree of an earlier one, not the one right before it, took out every landing between the two. A landing whose text says "This reverts commit X" took out X. The one that took out counts as one that only took out another.</taken-out>
+    <lines>Added and removed, from numstat; a file it has no count for adds none. Lines that stayed: added less removed, over the landings; a landing that was taken out, and the one that took it out, count 0.</lines>
+  </git>
+
+  <github file="hub.rs" proof="run">
+    <what>For each product whose origin is on github.com, every attr_dashboard_github_secs, by gh: gh pr list --state open --limit 100 with number, title, isDraft, headRefName, createdAt, additions, deletions, mergeable, statusCheckRollup, 1.2 s; the same with --state merged --limit 100, mergedAt and mergeCommit, 4.9 s; with --state closed --limit 100, closedAt and mergedAt, 0.9 s; gh issue list --state all --limit 1000 with number, title, state, closedAt, 2.2 s.</what>
+    <full>An answer with as many rows as asked for may lack some: what is counted from it is shown as "at least".</full>
+    <checks>Passed: SUCCESS, NEUTRAL or SKIPPED. Under way: no conclusion yet. Failed: every other.</checks>
+    <not-known>A product elsewhere, or none signed in, or a call that failed: its pull requests, checks and issues are not known, and the page says "not connected" or why.</not-known>
+  </github>
+
+  <adapters file="adapters.rs">
+    <what>For each of attr_dashboard_adapters, every attr_dashboard_adapters_secs: PROGRAM --home HOME status --json, under attr_dashboard_command_secs. It answers from the adapter's own notes and the files on disk, 0.35 s, and asks no database.</what>
+    <behind>Bytes on disk that are not captured are normal for some seconds. The adapter is behind when a transcript has had some for attr_dashboard_limits.behind_secs and its offset has not moved in that time, or when pass_error is set, or a transcript has an error. A program that does not run or does not answer is stopped or not known, never up to date.</behind>
+  </adapters>
+
+  <machine file="machine.rs, logs.rs" step="4">
+    <programs>attr_dashboard_programs names them. By sysinfo, every attr_dashboard_machine_secs: running or not, since when, memory, processor since the last look. Its version: PROGRAM --version, or surreal version, once for each process. Its ports: lsof -nP -iTCP -sTCP:LISTEN -a -p PIDS -Fpn, 0.01 s.</programs>
+    <disk>Free and total of the volume HOME is on, by sysinfo. Every attr_dashboard_folders_secs, the sizes under HOME: db, logs, and each of attr_dashboard_left_over; the rest of HOME together. A walk with a list of folders still to do, no link followed.</disk>
+    <restart>Whether anything starts by itself: a file in ~/Library/LaunchAgents that names one of the programs.</restart>
+    <logs>HOME/logs/* and HOME/modules/*/logs/*, files changed in the last 7 days. A line that begins with a time and a level (tracing's form, which SurrealDB's log has too) counts for its day, its program, its level; of WARN and ERROR also the part before the first field, as what it says, with how often. Read on from where the last look ended, in pieces of 1 MB; a file that became shorter from its start. The time to capture is elapsed_ms of the adapters' lines "pass".</logs>
+  </machine>
+
+  <!-- ============================================================ the measures -->
+  <measures what="one definition each; every page that shows it uses this one">
+    <time-of-day>Days, hours and "today" are those of this Mac's own zone.</time-of-day>
+    <m id="state">Of a session, by the time now and its last line. Ended: nothing for attr_dashboard_ended_secs. Else paused: its last reply ended its turn (stop_reason end_turn, stop_sequence or refusal; of Antigravity, a reply without a call), or a call of attr_dashboard_asking has no result yet. Else running: a call without a result, or a line within attr_dashboard_running_secs. Else paused. Green, yellow, red, always with the word. Two things cannot be told: a command that waits for the operator's yes looks as if it ran, and one that runs longer than attr_dashboard_ended_secs without a line shows its session as ended.</m>
+    <m id="now-doing">Of a running session, from its last call without a result: "Running a command: DESCRIPTION", "Editing FILE", "Reading FILE, FILE", or the tool's name; with none, "Writing". Of a paused one: "Waiting for you" or "Quiet".</m>
+    <m id="cost" name="estimated cost">For each reply, by its model's row in attr_dashboard_models that holds at its time: new × in + written × out + cached × cached + stored for an hour × 2 × in + stored for five minutes × 1.25 × in, per million tokens. A row can have a second set of rates for a reply that read more than a size. A model without a row: not known, and the page says which tokens its sums leave out. It is what the same tokens would be at the public rates; it is not the bill, and the page says so once where it first appears.</m>
+    <m id="kinds-of-tokens">Storing context: stored. Writing text and code: written less thinking. Thinking: thinking. Reading context: new and cached.</m>
+    <m id="working-time">Model time and command time of its replies.</m>
+    <m id="operator-time">The operator's turns in all sessions together, in sittings of turns no more than attr_dashboard_sitting_secs apart. A sitting lasts from its first to its last turn and attr_dashboard_sitting_tail_secs more.</m>
+    <m id="agents-time">The number of different pairs of a session and a ten-minute slot with a reply, times ten minutes.</m>
+    <m id="agent-hours-for-each-of-yours">agents-time divided by operator-time; only for a day with a quarter of an hour of it.</m>
+    <m id="work-for-a-turn">working-time divided by turns; a day needs 10 turns.</m>
+    <m id="stops">Stops for 100 turns; a day needs 10 turns.</m>
+    <m id="usual-day">The middle value of the 29 whole days before today. For times, turns and landings a day without any counts as 0; for the lines that stayed, the ratios, work for a turn and stops only the days that have a value count.</m>
+    <m id="tests">Calls whose command one of attr_dashboard_test_commands finds. A task's newest result is of its last such call with a count.</m>
+    <m id="checked">Of a task: the checks of its newest pull request, "7 of 7 checks passed" or "1 of 7 checks failed"; else the newest test result, "58 tests passed" or "3 of 58 tests failed"; else "No test run found".</m>
+    <m id="stage">Of a task, the first that applies. "Started over": all its landings were taken out, and it has a reply after that. "Taken out": the same without one. "Waiting for you": a pull request is open that is no draft, and none of its sessions runs. "In review": it is open and one runs. "Landed, still going": it has a landing, and a session of it wrote on its branch after the last one and is not ended. "Finished": it has a landing. "Closed": its pull request was closed and not merged. "In work": a session of it is not ended. "Left": every other. Under it, when: "Landed 18:59, taken out 19:25", "Open since 24 December".</m>
+    <m id="what-it-does">Of a branch or task, from its calls in the window: "writes code" and "writes documents" when each is a fifth of the files it edited, by attr_dashboard_document_files; "runs tests" when it has a test call. With no edit and no test: "reads and runs commands".</m>
+    <m id="command-kind">Read is "Reading files and pictures", Monitor "Waiting on a command", another tool than Bash "Other tools"; a command, the first of attr_dashboard_command_kinds that finds it; else "Other commands".</m>
+    <m id="stretch">Replies of one session with no pause of attr_dashboard_sitting_secs between them. Its colour is that of the model with the most tokens in it. Sessions at the same time are stretches that overlap.</m>
+    <m id="colour">A model's, from its row; the same on every page.</m>
+    <m id="numbers">Tokens: 987, 1.2k, 12k, 1.2M. Cost: $0.05, $4.0, $47. Time: 12 s, 34 min, 2.5 h. Every shortened number has the whole one in its hover.</m>
+  </measures>
+
+  <!-- ============================================================ the pages -->
+  <pages>
+    <all>At the top the name, the four pages Today, Sessions, Long view and System, and the span and moment the numbers are of. A card has a title, one line that says what it shows, the chart or table, and its legend. A page asks for its answer again every attr_dashboard_page_secs while it is in front. When the program does not answer, the page keeps what it has and says since when it is old.</all>
+    <look proof="read, the boards">The background is the board's royal blue with the sheen, from #1532A0 through #2246C2, #3D63DB, #2A4FCC, #1937AA and #2C52D0 back to #1532A0 at 118 degrees; cards #10267A; lines #2C459F; text #F4F7FF, #EAF0FF and #B9C8F7; the mark colour #8FB0FF. Running #3DDC84, paused #FFC83D, ended #FF5C5C, and these three are used for good, look here and bad alone. The headings are in Space Grotesk, carried in the program (choice 10); the rest in the system's own font.</look>
+    <charts>SVG drawn by the page's own components, as on the boards (choice 8). Each has a hover that names the thing, its time and its numbers, reachable by the keyboard; a legend from two series on; and a table with the same numbers behind a button. Colour is never the only sign.</charts>
+    <widths>From 1,200 pixels as on the boards; below, the cards stand under each other; a wide table scrolls inside its card.</widths>
+
+    <page name="Today" address="/" answer="/api/today" file="today.rs" board="A3">
+      <s n="1" name="headline">"Nothing is broken." or "N things are broken: …" from the boxes that are red; then "Nothing needs a look." or "N things need a look." from those that are yellow.</s>
+      <s n="2" name="Running now">A card for each running session, then each paused one: state and how long ago its last line was; product, task and title, branch; now-doing; its replies in each five minutes of the last two hours; model and effort; tokens written with the share of thinking; working time and replies; its context as a share of what the model takes. Then, in one line each, the sessions ended in the last 24 hours that had five replies or more.</s>
+      <s n="3" name="eight boxes">Each with a sign, one number or word, and one line; yellow or red as said here, else green.
+        <box name="Waiting for you">Pull requests of the stage "Waiting for you", then paused sessions that wait. Yellow when there is one.</box>
+        <box name="Tokens spent, nothing left">Tokens written for tasks whose work was taken out, or whose pull request was closed unmerged, in the last 24 hours. Yellow when there are some.</box>
+        <box name="Unchecked work">Tasks that landed limits.unchecked_lines or more in the last 24 hours and are "No test run found". Yellow when there is one.</box>
+        <box name="Context">The fullest context of the running sessions. Yellow from limits.context_pct on.</box>
+        <box name="Capture">"Up to date" and the time of the last line; "Behind" with how much and since when: red.</box>
+        <box name="Adapters">How many run, of how many. Red when one does not.</box>
+        <box name="Commands that failed">The share in 24 hours, and how many were refused. Yellow from limits.failed_pct on.</box>
+        <box name="Agents on the same branch">Sessions not ended that share product and branch. Yellow when there are any.</box>
+      </s>
+      <s n="4" name="Where the tokens went, 7 days">Three columns: product, model and effort, kind of token. A band's width is the estimated cost; its hover has the tokens too. Every model and effort has its own place. Products with under 1% of it stand together under the name of the largest "and N more"; their own numbers are in its hover.</s>
+      <s n="5" name="You, the operator">Eight measures, each with the last 24 hours, the usual day, and a bar for each of 30 days: your time, with the longest sitting; your agents' time; agent hours for each of yours; lines that landed and stayed; your turns; work for each of your turns; times you stopped an agent; landings, with how many only took out another. The bars of the lines stop at four times the usual day, rounded up to one figure, and the line under them says so; the hover has the whole number.</s>
+      <s n="6" name="Work by product and task">The tasks with a reply, a landing or an open pull request in the last 7 days; those with a running session first, then those that wait for you, then the latest; ten, and a button for the rest that says how many. Columns: task and title, stage, who is on it, tokens in 30 days and today, checked, lines that stayed. A task opens to its branches, and a branch to its sessions.</s>
+      <s n="7" name="How well the agents work">By model and effort, 30 days: turns from you, commands that failed, how often you stopped it for 100 turns, minutes of work for a turn, the middle time for one reply, share spent thinking, tokens written for a turn. A turn belongs to the model that answered it first. Under limits.few_turns turns: "too few to judge". It says that the models got different work.</s>
+      <s n="8" name="Consumption">By model and effort, product, task, session or hour; over 24 hours, 7 or 30 days. Each row time, tokens written, tokens read, estimated cost, with its parts as a bar, and opens to its second level: a model to its tasks, the others to their models. Over 7 and 30 days an hour is the hour of the day, all days together.</s>
+      <s n="9" name="How sessions fill their context">The four sessions of the last 24 hours that stored the most: a bar for each reply, its height the context it read; how often it was emptied; tokens stored and their estimated cost.</s>
+      <s n="10" name="What could be better">The sentences of the element advice that apply, the largest estimated cost first.</s>
+    </page>
+
+    <advice what="each a fixed form, shown only when its condition holds; the numbers of attr_dashboard_advice in brackets" file="today.rs">
+      <a id="another-model">The task with the largest difference, in 24 hours, between its estimated cost and that of the same tokens on the model its model's row names as the other to try, when that is at least [min_usd]: "MODEL on TASK. N tokens in 24 hours. Estimated cost A; the same tokens on OTHER, B. It may need more or fewer tokens for this work, so try it on one part first."</a>
+      <a id="taken-out">A task whose landings were taken out in the last 24 hours: "Work that was taken out again. N tokens written, estimated cost A with what was read. TASK landed L lines at T1; all of it was taken out at T2." And the last turn before T2, as written.</a>
+      <a id="filled-again">A session that was emptied [emptied_times] times or more in 24 hours: "SESSION filled its context N times in R replies and stored S tokens, estimated cost A." When one file is half or more of the text that Read put into it: "Most of what it read is FILE, in K reads. A session that needs one part should load one part."</a>
+      <a id="after-a-pause">Replies that came more than [pause_secs] after the one before in their session and stored more than [stored_again_tokens]: "Coming back after more than an hour. S tokens stored again in 24 hours, estimated cost A; N times in 30 days. Empty the context before a long break."</a>
+      <a id="waits-on-commands">A product whose commands ran longer than its models worked, and [commands_hours] or more, in 7 days: "PRODUCT waits on its commands. They ran C hours, the models worked M." It has no cost and stands last.</a>
+      <a id="long-contexts">Tokens read above [read_above_tokens] in one reply: "N tokens read above 150k in 24 hours, estimated cost A. Emptying a context and storing it again cost B each time."</a>
+    </advice>
+
+    <page name="Long view" address="/long" answer="/api/long" file="long.rs" board="A3H" step="3">
+      <s n="1" name="Everything on one line of time">Thirty days under each other on one axis: tokens written by model; tokens read; hours the models worked; hours commands ran; your time; times you stopped an agent for 100 turns; the middle context of a reply; landings. The highest day of each row is named at its right. The pointer marks the same day in all rows.</s>
+      <s n="2" name="Where your products stand">Each product with a line in 30 days: tasks finished and open, from its issues (closed in the window; open now); tokens each day; landings, lines, tokens and your turns in 7 days; last worked. Under its name the first that applies: "Its folder is gone: what landed is not known"; "Not on a server: on this Mac only"; "TASK started over"; "N pull requests wait for you"; "Quiet for N days", from 7 on; "Newest: " and the title of its newest landing.</s>
+      <s n="3" name="Where the tokens went, 30 days">As on Today.</s>
+      <s n="4" name="Which model does what">Model and effort down, the six products with the most tokens and the rest across; tokens written, darker to lighter.</s>
+      <s n="5" name="Tokens by hour">The last 24 hours, by model.</s>
+    </page>
+
+    <page name="Sessions" address="/sessions" answer="/api/sessions?days=&amp;state=&amp;order=&amp;find=" file="sessions.rs" board="S1" step="3">
+      <s n="0" name="the controls">Range 24 hours, 7 or 30 days, 7 at first, for the whole page; for the table also state, order (latest, most tokens, longest) and a search.</s>
+      <s n="1" name="four tiles">Sessions, and how many run, are paused, ended; the most at the same time, and for how many of the working hours it was two or more; the largest by tokens written; how often contexts were emptied.</s>
+      <s n="2" name="When each session worked">A lane for each product, a bar for each stretch, sessions that overlap under each other.</s>
+      <s n="3" name="Every session">Running first, then paused, then by the order chosen: product and branch, when it worked, model and effort, your turns, working time, tokens written, tokens read, how often emptied, commands failed and refused, estimated cost. Those with under five replies or no turn are folded into one line that says how many they are and their tokens.</s>
+      <s n="4" name="the search">Finds the words, in any case, in a session's product, branch, task title and the operator's own turns of the window. It does not search what the agents wrote, and says so (choice 12).</s>
+    </page>
+
+    <page name="One session" address="/session/AGENT/KEY" answer="/api/session/AGENT/KEY" file="session.rs" board="S2" step="3">
+      <s n="1" name="its head">Product, task and title; state; from when to when; model and effort; its branches. When its work was taken out: "Landed L lines, all taken out N minutes later". A session that is not there: 404, and the page says it is not in the last 30 days.</s>
+      <s n="2" name="six tiles">Working time, your turns, tokens written, tokens read, estimated cost, contexts emptied, each with its line as on the board.</s>
+      <s n="3" name="Reply by reply">All replies from left to right on one axis: what you wrote; tests; commands failed and refused; context; tokens; model and command time. A dashed line is a pause of more than an hour; a mark is a landing of its task. Over 1,000 replies, neighbours share a place, and its hover says how many.</s>
+      <s n="4" name="What you wrote before it was taken out">Only when it was: the operator's last turn before, as written.</s>
+      <s n="5" name="Your turns">The ten with the largest estimated cost, with their share, or all in their order. A turn opens to its replies: when, what it did (its first call's description, "and N more"), time, tokens, commands, what it read, estimated cost.</s>
+      <s n="6" name="What the commands were">By command-kind: how many, and how many characters they put into the context.</s>
+      <s n="7" name="Failed or refused">By who: failed; refused by auto mode, by the repository's own check, by you; how often, and each with its description. A click shows the whole message, read from the database then (/api/line/ID, a row of the table message).</s>
+    </page>
+
+    <page name="System" address="/system" answer="/api/system" file="system.rs" board="Y1" step="4">
+      <s n="1" name="headline">"Everything is running and every line is captured." when no box is red; else what is not.</s>
+      <s n="2" name="eight boxes">Capture; Programs, and which is up longest; Warnings and errors in 24 hours, or since when none, yellow with a warning, red with an error; Settings, red when a value is refused; Time to capture, the middle and the longest pass of today; Disk, yellow under limits.disk_free_pct; Left over; After a power loss, "Start by hand" or what starts by itself.</s>
+      <s n="3" name="How it travels">The board's drawing with these numbers: each agent's files, its adapter, the database, this dashboard; and the agents of attr_dashboard_not_captured, dashed, "No adapter", with when their files last changed.</s>
+      <s n="4" name="Is anything missing?">For each adapter: transcripts, lines captured, bytes on disk, bytes captured, still to capture and why, the last line.</s>
+      <s n="5" name="Lines captured">By day and agent, 30 days, by the day they were captured (choice 7); under it the lines met twice, not readable, or without a text, when there are any.</s>
+      <s n="6" name="Warnings and errors">By day, 7 days; a day opens to what was said, by which program, how often.</s>
+      <s n="7" name="Programs">Name and version, what it does, state, since when, memory, processor, port.</s>
+      <s n="8" name="Storage">The disk; what SuperX keeps, by part, those that are left over marked. Nothing here deletes.</s>
+      <s n="9" name="Settings">What each adapter runs on, from its own answer: names in words, the operator's own values marked, a refused one red. A name this program does not know is shown as it is.</s>
+    </page>
+  </pages>
+
+  <http file="http.rs">
+    <routes>GET /api/today, /api/long, /api/sessions, /api/session/AGENT/KEY, /api/system, /api/line/ID; every other path is a file of the page, or the page itself for the addresses above.</routes>
+    <answers>JSON, its types written for the page by ts-rs. Each carries as_of. An answer is computed once for each state of the facts and held until they change, one for each address, at most 32; asked again with the same mark (ETag) it is 304. States and "seconds ago" are kept right by computing again at the latest every attr_dashboard_page_secs.</answers>
+    <errors>400 for a wrong parameter of the address; 404 for a session or line that is not there; 503 with how far it is while the first read goes on; 500 with what failed. Never 200 for a failure. What failed in a part of a page is said in that part, by its own field.</errors>
+    <bound>attr_dashboard_command_secs for an answer.</bound>
+  </http>
+
+  <!-- ============================================================ calls -->
+  <calls what="every call to the database, by the kernel's names" limits="connect 10 s, any other 10 s, the kernel's fallbacks">
+    <call when="once, at start">connect; types; seed_types: a read and a write the first time, else none; names, in pages, by Directory::load; register: a write, module_record, ledger; mark starting: a write; values; Reader::open; Reader::sessions from the nil id, the ledger once more, 110 ms; mark active: a write.</call>
+    <call when="the first read">heads and texts, in turn, about 850 calls for 30 days today (worked out: 340 pages of heads, and one to three texts for each page); attr_dashboard_catchup_pause_ms after each batch.</call>
+    <call when="every pass, each attr_dashboard_poll_secs">values, one call by index for all parameters; heads of message; heads of event. An idle pass makes these three and no other, however much is held: 130,000 a day at 2 s, each some milliseconds, by id.</call>
+    <call when="a pass with new rows">texts, one for each 8,000,000 characters or 500 ids; Reader::sessions from the last id, one, when an entity is not known.</call>
+    <call when="a click on a failed command">texts, one id.</call>
+    <call when="after no answer">connect, by fork and by Reader::again, once each for a pass.</call>
+    <call when="at stop">mark disabled, a write.</call>
+    <call when="a page is asked for; status; start; stop">None.</call>
+    <agent-names proof="read, directory.rs">Directory::load wants the names of an agent. This module has none: it gives the name dashboard for both and never calls agent() or sessions(), so no agent and no session is made by it. Its sessions come from Reader::sessions.</agent-names>
+    <load-at-most>One call at a time; one page of 1,000 heads, or texts of at most 8,000,000 characters, or one longer line alone, under 21 MB.</load-at-most>
+    <memory>The facts, under 100 MB; one batch of texts, at most 32 MB, and what it parses to; the answers held.</memory>
+  </calls>
+
+  <!-- ============================================================ parameters -->
+  <parameters on="the module dashboard's own entity" read="every pass, by index, one call for all; in force from the next pass on, the port from the next start" set="superx param set dashboard NAME JSON">
+    <param name="attr_dashboard_port" fallback="5160" shape="1024 to 65535">Where the page is, on 127.0.0.1.</param>
+    <param name="attr_dashboard_days" fallback="30" shape="1 to 60">How far back it reads. Changed, the facts are read again from the start.</param>
+    <param name="attr_dashboard_poll_secs" fallback="2" shape="1 or more">Between two passes.</param>
+    <param name="attr_dashboard_batch_chars" fallback="8000000" shape="1 to 8000000">The most characters asked for at once.</param>
+    <param name="attr_dashboard_catchup_pause_ms" fallback="20" shape="0 or more">Between two batches while there is more to read.</param>
+    <param name="attr_dashboard_retry_max_secs" fallback="300" shape="1 or more">The longest wait before what keeps failing is tried again.</param>
+    <param name="attr_dashboard_command_secs" fallback="30" shape="1 or more">The time limit of one git, gh, lsof or status command, one read of a file, and one answer.</param>
+    <param name="attr_dashboard_git_secs" fallback="60" shape="1 or more">Between two looks at the main lines.</param>
+    <param name="attr_dashboard_github_secs" fallback="300" shape="60 or more">Between two rounds of questions to GitHub.</param>
+    <param name="attr_dashboard_adapters_secs" fallback="15" shape="1 or more">Between two questions to the adapters.</param>
+    <param name="attr_dashboard_machine_secs" fallback="30" shape="1 or more">Between two looks at programs, the disk's free space and the logs.</param>
+    <param name="attr_dashboard_folders_secs" fallback="600" shape="60 or more">Between two walks for the sizes of folders.</param>
+    <param name="attr_dashboard_page_secs" fallback="5" shape="1 or more">How often a page in front asks again.</param>
+    <param name="attr_dashboard_running_secs" fallback="300" shape="1 or more">Quiet for longer is paused.</param>
+    <param name="attr_dashboard_ended_secs" fallback="3600" shape="more than running_secs">Quiet for longer is ended.</param>
+    <param name="attr_dashboard_sitting_secs" fallback="1800" shape="1 or more">The pause that ends a sitting of the operator and a stretch of a session.</param>
+    <param name="attr_dashboard_sitting_tail_secs" fallback="300" shape="0 or more">What a sitting lasts after its last turn.</param>
+    <param name="attr_dashboard_authors" fallback="[]" shape="a list of texts">The names the operator's own landings carry, besides each repository's user.name.</param>
+    <param name="attr_dashboard_mainline_refs" fallback="{}" shape="product to ref">Where a product's work lands, when it is not origin's own main branch.</param>
+    <param name="attr_dashboard_products" fallback="{}" shape="name to name">A product's name in place of another.</param>
+    <param name="attr_dashboard_task_patterns" fallback='["^(?:.*/)?([A-Z][A-Z0-9]*-[0-9]+)", "^(?:.*/)?([0-9]+)(?:[-_]|$)", "#([0-9]+)"]' shape="expressions with one group each">How a task is found in the name of a branch or the subject of a landing.</param>
+    <param name="attr_dashboard_asking" fallback='["Edit", "Write", "NotebookEdit", "AskUserQuestion", "ExitPlanMode"]' shape="a list of texts">Tools whose time is the wait for the operator's yes.</param>
+    <param name="attr_dashboard_refusals" fallback="the rows of the element refusals" shape="a list of begins or holds, and by">How a refused call is known.</param>
+    <param name="attr_dashboard_test_commands" fallback='["cargo (test|nextest)", "\\bpytest\\b", "\\bdbt (test|build)\\b", "\\bnpm (run )?test\\b", "\\b(vitest|jest|playwright)\\b", "\\bgo test\\b", "\\bunittest\\b"]' shape="expressions">Which commands are tests.</param>
+    <param name="attr_dashboard_command_kinds" fallback="the rows of the element command-kinds" shape="a list of kind and expression">What a command is.</param>
+    <param name="attr_dashboard_document_files" fallback='["md", "xml", "html", "txt", "adoc", "rst"]' shape="a list of texts">Files that are documents; every other is code.</param>
+    <param name="attr_dashboard_models" fallback="the rows of the element models" shape="as there">Name, colour, context and rates of each model.</param>
+    <param name="attr_dashboard_adapters" fallback='[{"name": "Claude Code", "agent": "claude_code", "program": "~/.local/bin/superx-claude-code"}, {"name": "Antigravity", "agent": "antigravity", "program": "~/.local/bin/superx-antigravity"}]' shape="as there">Which adapters are asked.</param>
+    <param name="attr_dashboard_not_captured" fallback='[{"name": "Gemini CLI", "folder": "~/.gemini/tmp"}]' shape="as there">Agents on this Mac without an adapter.</param>
+    <param name="attr_dashboard_programs" fallback="surreal, superx-claude-code, superx-antigravity, superx-dashboard, superx, each with what it does" shape="a list of command, name and what">The programs the page System shows.</param>
+    <param name="attr_dashboard_left_over" fallback='[{"name": "Backups of old programs", "folder": "backup"}, {"name": "Data of the removed recon", "folder": "modules/recon"}]' shape="a list of name and a folder under HOME">What SuperX keeps and nothing uses.</param>
+    <param name="attr_dashboard_limits" fallback='{"behind_secs": 120, "context_pct": 70, "failed_pct": 10, "unchecked_lines": 200, "few_turns": 30, "disk_free_pct": 10}' shape="as there, each 0 or more">When a box turns yellow or red, and when there is too little to judge.</param>
+    <param name="attr_dashboard_advice" fallback='{"min_usd": 1, "emptied_times": 5, "pause_secs": 3600, "stored_again_tokens": 50000, "commands_hours": 2, "read_above_tokens": 150000}' shape="as there, each 0 or more">When a sentence of "What could be better" is shown.</param>
+    <models what="the fallback; public list rates in dollars for a million tokens" proof="earlier: read from the providers' pages, 2026-12-26">
+      <model id="claude-fable-5-2" name="Fable 5.2" context="1000000" in="8" out="40" cached="0.20" colour="#2fafc4" other="claude-opus-5-6"/>
+      <model id="claude-opus-5-6" name="Opus 5.6" context="1000000" in="4" out="20" cached="0.20" colour="#8a63fe"/>
+      <model id="claude-opus-5-5" name="Opus 5.5" context="1000000" in="4" out="20" cached="0.20" colour="#da3496"/>
+      <model id="claude-sonnet-5-5" name="Sonnet 5.5" context="1000000" in="2" out="10" cached="0.10" colour="#8C9BC9"/>
+      <model id="claude-haiku-5-5" name="Haiku 5.5" context="1000000" in="0.10" out="0.50" cached="0.01" over="100000" over-in="0.50" over-out="2.50" over-cached="0.05" colour="#D5DDF5"/>
+      <model id="gemini-4-argon" name="Gemini 4 Argon" in="4" out="20" cached="0.20" until="2026-12-01" until-in="2" until-out="10" until-cached="0.10" colour="#D97B2B"/>
+      <model id="gemini-4-carbon" name="Gemini 4 Carbon" in="4" out="20" cached="0.20" until="2026-12-01" until-in="2" until-out="10" until-cached="0.10" colour="#F0B27E"/>
+      <model id="gemini-3.8-flash" name="Gemini 3.8 Flash" in="0.75" out="3.75" cached="0.075" colour="#A85F22"/>
+      <note>A model without a context has its context shown in tokens and not as a share. A model that is not here is shown by its id in #B9C8F7. Before the board's numbers are matched, the builder reads the rates of each once more at its provider and says in the pull request what differs.</note>
+    </models>
+    <refusals proof="run: the beginnings of the 1,000 results with is_error of 30 days">
+      <r begins="The user doesn't want to proceed with this tool use" by="you"/>
+      <r begins="Permission for this action was denied" by="auto mode"/>
+      <r begins="PreToolUse:" holds="hook error" by="the repository's own check"/>
+    </refusals>
+    <command-kinds what="tried in this order on the command and its description; the last on the command alone, after a leading cd">
+      <k kind="Tests and QA">attr_dashboard_test_commands, or \bQA\b|qa\.|--test\b</k>
+      <k kind="Building">\bcargo (build|clippy|run|check|fmt)\b|\bvite build\b|\btsc\b</k>
+      <k kind="Git and GitHub">\b(git|gh)\b</k>
+      <k kind="Writing files by script">&lt;&lt;|python3? -|sed -i</k>
+      <k kind="Reading and searching">^(sed|cat|grep|rg|head|tail|ls|find|awk|wc)\b</k>
+    </command-kinds>
+    <refused>A value of the wrong shape never reaches the code: its fallback runs, it is named in the log once when it appears, and status and the page System show it red. In a list one wrong entry refuses the list.</refused>
+    <no-switch>attr_module_status is not asked: the program is switched off by stopping it.</no-switch>
+  </parameters>
+
+  <!-- ============================================================ waits, failures, stopping -->
+  <waits what="after every way a turn can end: one function of its inputs, given no clock. Each source has a loop of its own, so none waits for another">
+    <wait after="a batch of the first read, or of any pass, with more to read">attr_dashboard_catchup_pause_ms. The only wait that may be zero.</wait>
+    <wait after="a pass that read to the end, with rows or without">attr_dashboard_poll_secs.</wait>
+    <wait after="a pass that failed">attr_dashboard_poll_secs, doubled each time it fails again, at most attr_dashboard_retry_max_secs; one that does not fail ends it.</wait>
+    <wait after="a look at the main lines, at GitHub, the adapters, the machine, the folders, that ended">Its own parameter.</wait>
+    <wait after="one of them failed">Its own parameter, doubled as above, for that repository, product or program alone; the others at their own times.</wait>
+    <switches>There are none: no pause and no off (parameters, no-switch).</switches>
+    <no-spread>No random part (retry-jitter none): each source tries one thing at a time, and a test knows each time exactly.</no-spread>
+  </waits>
+
+  <together what="independent-work-runs-together-under-a-limit">Seven loops run at once: the passes, git, GitHub, the adapters, programs and logs, folders, and the page's answers. In each, one thing after the other. The database is reached by the passes and by /api/line alone, one call at a time. Of one table the rows stay in the order of their ids; a reply's blocks, a call and its result may come in different batches, and the facts are the same in any case.</together>
+
+  <failures what="each one warning for each try: what, on what, why, when it is tried again; and on the page where its number would be">
+    <failure of="a call of the start: refused or no answer">Said, marked failed when its entity is known, exit 1; start reports it.</failure>
+    <failure of="heads, texts, sessions, values: no answer or refused">The pass ends; what it had read stays; the next begins at the old place, with a new connection after no answer. Every page keeps its facts and says since when they are old.</failure>
+    <failure of="a batch of texts that is refused for good (Failure::is_final), or that got no answer three times in a row">Its lines are asked for one by one. One that fails alone is left out, counted and named by its id on the page System, and the others go on. It is asked for again at the growing waits.</failure>
+    <failure of="a line that does not parse">The element lines, not-json.</failure>
+    <failure of="git, gh, status, lsof: not there, exit code, no answer in time">The child is ended. What it would say is not known, with why; what it said before is shown with its time.</failure>
+    <failure of="a panic in the computing of a page">500 for that page; the others answer. The loops are owned by serve.rs, which ends the process when one of them ends without a stop: a dashboard that no longer reads must not look as if it did.</failure>
+    <failure of="a crash or a kill">The next start reads the window again. The lock goes with the process.</failure>
+  </failures>
+
+  <stopping>SIGINT or SIGTERM: no call and no command is begun after it; children are ended; answers under way get 2 s. Three bounds, written once, parts of the 30 s that stop waits: 10 s for the loops, 5 s for the mark, 5 s for the runtime. 20 s in all.</stopping>
+
+  <command>
+    <form>superx-dashboard [--home HOME] start | stop | status [--json] | run. HOME, params/superx.json and the password are read as crates/superx-claude-code reads them, never written, never logged.</form>
+    <start>run in the background, in its own process group; waits 30 s for the pid file and prints the page's address.</start>
+    <status>Running or not, pid, address, and, asked from the page's own address on 127.0.0.1 (/api/system): how far the first read is, the last pass, refused parameters. It asks no database.</status>
+    <folder>HOME/modules/dashboard/: superx-dashboard.lock, .pid, logs/. Nothing else is written.</folder>
+  </command>
+
+  <log>At info: start, active with address, stop; the first read, every tenth of it, with days, rows, texts, characters, elapsed_ms; its end; a main line that moved, with product and landings. At debug: every other pass, look and answer. At warn: each failed try with error and retry_in_secs; a refused parameter once; lines without facts once a day and kind. An idle program is silent at info. Never a line's text, a turn, a command, a branch's title or the password.</log>
+
+  <!-- ============================================================ tests -->
+  <tests>Fixtures are made up, in a scratch folder a guard removes: no product, no path and no text of the operator's. No test sleeps or reads the clock. The database is the in-memory engine, or a LineStore of the test's own where a call must fail, hang or be counted, on tokio's paused time. Commands are behind one trait, one method for each, and a test answers in their place; git is also run for real, on repositories the test makes.
+    <prove n="1" step="1" of="kernel">Over more rows than two pages, heads and texts give every row once, in order, with its characters; first_id_at is below each id made at that millisecond or after; sessions gives every name after an id. A row without raw_text has 0 characters and no text.</prove>
+    <prove n="2" step="1" of="kernel">More ids than read_items is an error before any call. Each call is one call, counted; held, it ends at call_secs; a row of a wrong shape is an error naming it. The adapters' crates compile and pass unchanged.</prove>
+    <prove n="3" step="2" of="lines, claude_code">One made-up line of every form of the element lines, and the facts written out: a reply of several blocks once, with the largest usage; both forms of a turn, and each that is none; a stop; a call failed, and refused by each of the three; tests counted; an emptied context; helper agents; Mac asleep; a synthetic reply; a line twice; a line cut in half.</prove>
+    <prove n="4" step="2" of="lines, antigravity">The same for its forms: the effort in the model's name, a checkpoint, a call and its result, a line first running and then done, a line that is not captured whole.</prove>
+    <prove n="5" step="2" of="reading">The facts are the same when the lines come in one batch, one by one, or split anywhere between a reply's blocks and between a call and its result; and when the program is ended and started between any two batches.</prove>
+    <prove n="6" step="2" of="newest-id-and-back">A row that lands 10 s after its id was made, behind newer ones, is read, once. Rows at the edge of a page and of the window are read once.</prove>
+    <prove n="7" step="2" of="calls">Counted exactly: an idle pass is three calls with one session and with a thousand; a pass with new lines, four, or five with a new session; opening each page, none.</prove>
+    <prove n="8" step="2" of="load-at-most">A made-up day with lines of 1 byte, 1 MB and 20 MB mixed: no texts call asks for over 8,000,000 characters but for a single line, and every line is read.</prove>
+    <prove n="9" step="2" of="measures, state">Every row of the measure at its limits, one second before and after each.</prove>
+    <prove n="10" step="2" of="measures">Each other measure over a made-up month whose results are worked out by hand in the test: cost with both sets of rates and at a date where they change; a model without a row; operator time, agents' time, usual day with empty days; stages, each; checked, each.</prove>
+    <prove n="11" step="2" of="products, git">On repositories the test makes: a worktree, two clones, a folder that is gone, one in no repository; a merge, a squash, a landing by another; one taken out by a revert, and one by a commit with the earlier tree; a repository without origin. A repository whose settings name a program to run: it is not run, and git status is the same before and after.</prove>
+    <prove n="12" step="2" of="one-moment-a-page">On each page the parts add up to the whole: the products' tokens, the models', the tasks' and the flow's columns are the same sum.</prove>
+    <prove n="13" step="2" of="adapters">Behind only after behind_secs without movement; not running, no answer and half an answer are each said as what they are, never as up to date.</prove>
+    <prove n="14" step="2" of="not-known-is-said, http">Each source made to fail and made never to answer: the page's other parts are there, and that part says not known and why. Each error has its status; during the first read 503 with how far; a request with another Host, or not GET, is refused.</prove>
+    <prove n="15" step="2" of="waits">The wait after every way a turn can end, for every loop: under 1 s only with more to read. What keeps failing is tried at 2, 4, 8 … 256, 300, 300 s and at no other time, with as many warnings as tries.</prove>
+    <prove n="16" step="2" of="stopping">With each call, command and answer held in turn, the process is done inside the bounds, and no child is left.</prove>
+    <prove n="17" step="2" of="parameters">Each parameter with a value of a wrong shape: its fallback in force, named once. Changed while it runs, the next pass follows it. An expression that does not compile, or has two groups, is refused.</prove>
+    <prove n="18" step="2" of="advice, headline">Each sentence shown and not shown at its condition, word for word.</prove>
+    <prove n="19" step="2" of="log">Idle is silent at info. No line of the log holds a text of the fixtures.</prove>
+    <prove n="20" step="3" of="long, sessions, one session">Stretches and overlaps; the range, state, order and search, a search with any letter case and with signs of an expression in it; the ten turns with the largest cost and their share; the kinds of commands; a session that is not there; 1,001 replies.</prove>
+    <prove n="21" step="4" of="machine, logs">Sizes of a made-up folder with a link in it; a log read on from where it ended, cut to nothing, and with a line half written; programs there and not there; a file in LaunchAgents that names one and one that does not.</prove>
+    <prove n="22" step="2" of="the real server" file="tests/server.rs">The built program against a scratch SurrealDB 3.1.4 on disk that the test starts on a free port, with 50,000 made-up lines written by superx-jeffe: it answers with the right totals; the server frozen, then killed and started again, while it reads and while it is idle: the totals stay right. Without SUPERX_DASHBOARD_TEST_SURREAL, the path of the server's program, it says that it proved nothing and passes.</prove>
+    <not-tested>The page's own drawing has no automatic test (choice 11): it is looked at, beside its board, in the element shown. The live database, but by the live test. GitHub itself: its answers are made up after the real shape.</not-tested>
+  </tests>
+
+  <gates each="run on its own at the last commit of each step, its exit code read on its own; those that do not depend on each other at the same time">
+    <gate id="G1" proves="the code does what this file says"><cmd>cargo test --workspace</cmd></gate>
+    <gate id="G2" proves="it is clean"><cmd>cargo clippy --workspace --all-targets --all-features -- -D warnings</cmd><cmd>cargo fmt -p superx-jeffe -p superx-dashboard --check</cmd> No file of the change is over 500 lines without its tests, those of the page included.</gate>
+    <gate id="G3" proves="the mandates and the code rules"><cmd>python3 tools/skill_audit.py</cmd> In a clean clone, not in a worktree, where it does not see every file. And every check of kind pattern of code.xml over the crate, those to-build included; the pull request has the table of hits.</gate>
+    <gate id="G4" proves="the engine the live instance runs"><cmd>SUPERX_DASHBOARD_TEST_SURREAL=/opt/homebrew/bin/surreal cargo test -p superx-dashboard --test server</cmd> SUPERX_KERNEL_PASSWORD is unset for it, and its params file names the scratch port before anything runs.</gate>
+    <gate id="G5" proves="nothing else was touched, and nothing private is in it">git diff --name-only origin/main...HEAD names only what the step owns. The names of the operator's products and accounts, kept in a file outside the repository, are searched for in the diff: none. The built page is that of its sources: npm ci and npm run build leave git diff empty.</gate>
+    <note>On this machine cargo is run as rustup run 1.95.0-aarch64-apple-darwin cargo with CARGO_TARGET_DIR=target/native.</note>
+  </gates>
+
+  <!-- ============================================================ on the live instance -->
+  <live-test when="G1 to G5 have passed for steps 2, 3 and 4, before each merge">
+    <step n="1">superx-dashboard --home HOME start, from the build folder. The old dashboard and the adapters go on. Until its pages answer, and for ten minutes after, both adapters' logs: no warning, and the middle elapsed_ms of their passes as before. The database's memory before and after is written down. When capture is slowed or warns: stop it, and say so.</step>
+    <step n="2">The operator's own values are set with the operator's yes to each: attr_dashboard_authors, attr_dashboard_mainline_refs, attr_dashboard_products.</step>
+    <step n="3">The numbers are right: for three whole days, one of them the busiest, replies, tokens by model and kind, turns, stops, calls, failed and refused, counted from the transcripts on disk by a script that shares no code with it, are the page's, to the last one; or each difference is explained. The landings of those days are held against git log. The table is in the pull request as counts, without names.</step>
+    <step n="4" name="shown">Each page beside its board, as a picture, to the operator: in this conversation, not in the pull request. What differs is named. The operator's yes comes before the merge.</step>
+    <step n="5">superx-dashboard stop. What runs for good is what is built from main.</step>
+  </live-test>
+
+  <deploy by="the operator's word, after each merge">superx-dashboard, built from main, is put in ~/.local/bin, and started: the page is at http://127.0.0.1:5160. The dashboard of today stays at 5150, as it is, until the operator has it switched off; that is a task of its own (choice 12). After a power loss it is started by hand, as the others.</deploy>
+
+  <pr>
+    <body>One for each step. Each gate with its command and exit code; for each line of this file the step covers, which test holds it; every check of kind review of code.xml, the group "existing" aside, answered yes or no with file and line; what is not tested; every marker that is new, at most three beside those that came with copied files; what the builder made outside the diff and what became of it; the block CI reads, "## Skill compliance", its seven lines answered. That of step 1 has the line "Operator-approved:" (kernel, guard).</body>
+    <none>No attribution line, in it or in a commit. git add names each path. No picture of a page.</none>
+  </pr>
+  <forbid>crates/superx-kernel/**; crates/superx-mod-ui/**; crates/superx-antigravity/**; crates/superx-claude-code/**; schema/**; SUPERX_SCHEMA.md; crates/superx-jeffe/** but in step 1; every other crate; a write, a fetch or a checkout in any measured repository; the live database, but through the program in the live test.</forbid>
+
+  <!-- ============================================================ for the operator -->
+  <choices what="decided here; each is the operator's to overturn">
+    <choice n="1" at="held-in-memory">No database of its own. The standing rule is a schema of its own for each module; here nothing would be in it that is not already captured. Reading 30 days again takes seconds to a minute at each start, and the database's memory grows once by up to 2.7 GB of this Mac's 16. The other way is a database of its own with a schema: the start is at once and history can go past 60 days; against it a second record that must be kept equal to the first, and a schema to approve.</choice>
+    <choice n="2" at="kernel">superx-jeffe gets a reader: three calls that only read, in a file of their own, nothing that is there changed. It is a change of the kernel, so it is a pull request of its own, and approving this file is the yes to the text in the element kernel. The other way is queries inside the dashboard, past the kernel.</choice>
+    <choice n="3" at="measures, state">Running, paused and ended by 5 minutes and by one hour.</choice>
+    <choice n="4" at="github">Pull requests and issues are asked from GitHub by gh, with the operator's sign-in, every 5 minutes. It is the only thing that leaves this Mac: the names of the repositories asked about, to GitHub, which has them. A product on another host shows "not connected".</choice>
+    <choice n="5" at="git, landing">Only the operator's own landings are counted, by the names in a parameter; others' are said as a number.</choice>
+    <choice n="6" at="lines, antigravity">What Antigravity's lines do not hold, thinking tokens above all, shows as "not captured". Its adapter could take it from a file beside the transcript; that is a task of its own.</choice>
+    <choice n="7" at="System, lines captured">Lines are counted by the day they were captured, not by the day the agent wrote them, as the board had it. The two differ only for lines captured late, and counting by the other day would need the text of every line of every kind.</choice>
+    <choice n="8" at="charts">Charts are drawn as on the boards, by the page's own components, without a chart library. The interface standard so far is ECharts. The flow, the lanes and the reply chart are not in it in this form, and the page would load a megabyte for the rest.</choice>
+    <choice n="9" at="dependencies">No crate is new to the workspace; sysinfo and regex, which it holds through others, are named by this crate for the first time. The page has React alone; Mantine and the others of the old page are not taken over.</choice>
+    <choice n="10" at="look">The heading font of the boards, Space Grotesk, is put into the repository as a file with its licence (SIL Open Font License), since the page loads nothing from outside. Without it the headings are in the system's font.</choice>
+    <choice n="11" at="not-tested">The page has no automatic test: every number and sentence is made and tested in the program, and the drawing is looked at beside its board. A browser test would bring a large tool with it.</choice>
+    <choice n="12" at="not-in-this-task">What the old dashboard has and these pages have not stays where it is, at 5150: the whole conversation, its export, the search through every word, the live feed, commands and parameters. So the old one runs on until the operator says for each: into the new one, or gone. Pull request 622, which would only move the old pages into a program of their own, is then not needed; it is closed on the operator's word alone.</choice>
+  </choices>
+
+  <spec-checks of="code.xml, every check of kind spec">
+    <check rule="policy-is-a-parameter">parameters. Fixed, because it is the form of a file and not policy: the names of the agents' own fields, in claude.rs and antigravity.rs; and, each a constant with its reason, 12 s back, 7 days of logs, 32 answers held, and the spans and counts the pages show (24 hours, 7 and 30 days, ten tasks, ten turns, four sessions), which are the approved boards.</check>
+    <check rule="a-parameter-is-live-and-cheap">parameters: every pass, one call, by index.</check>
+    <check rule="no-turn-without-progress-or-a-wait">waits.</check>
+    <check rule="failure-backs-off">waits, failures.</check>
+    <check rule="every-call-is-named-and-costed">calls, kernel (costs).</check>
+    <check rule="the-database-is-shared">load-at-most, one-call-at-a-time.</check>
+    <check rule="batches-not-rows-not-everything">two-steps, attr_dashboard_batch_chars: 8 MB in 20 ms on the scratch server, far under batch-target-secs, and set by the socket's limit and not by time. It writes no rows but its marks.</check>
+    <check rule="backfill-is-the-same-path">reading, start 3: the first read is the ordinary pass; its size, pause and time in volume and calls.</check>
+    <check rule="save-the-position-after-every-batch">Does not apply: no position outlives the process (choice 1).</check>
+    <check rule="independent-work-runs-together-under-a-limit">together.</check>
+    <check rule="a-test-for-every-behaviour">tests.</check>
+    <check rule="a-spec-is-walked-as-running-code">The two-step read, the late rows, the reader's own trait, the unread bytes that must stand still before "behind", the loop whose end must end the process, and the batch that is taken apart when it is refused each came of it.</check>
+    <check rule="a-spec-states-volume">volume.</check>
+    <check rule="a-spec-leaves-no-choice-open">choices; where a board shows more than this file says, the builder stops (start).</check>
+  </spec-checks>
+</task>
