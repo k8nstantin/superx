@@ -28,7 +28,7 @@ impl Counted {
     #[must_use]
     pub fn size(&self, least: u64) -> Option<f64> {
         let is_enough = self.replies >= least.max(1) && self.tokens > 0;
-        is_enough.then(|| self.chars as f64 / self.tokens as f64)
+        is_enough.then_some(self.chars as f64 / self.tokens as f64)
     }
 }
 
