@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
-use crate::facts::{Act, Asked, Done, Fact, Given, Line, Piece, SessionName, Text, Tokens};
+use crate::facts::{Act, Asked, Done, Fact, Given, Line, Piece, SessionName, Text, Tokens, Wrote};
 use crate::{counts, NotRead};
 
 /// The efforts a model's name can end in.
@@ -30,6 +30,7 @@ struct Raw {
     status: Option<String>,
     created_at: DateTime<Utc>,
     content: Option<String>,
+    thinking: Option<Json>,
     model: Option<String>,
     input_tokens: Option<u64>,
     cache_read_tokens: Option<u64>,
@@ -104,6 +105,10 @@ fn reply(session: &SessionName, raw: &Raw) -> Vec<Fact> {
     for call in &raw.tool_calls {
         paths(call.args.as_ref(), &mut folders);
     }
+    let is_checkpoint = raw.r#type == "CHECKPOINT";
+    // What a checkpoint holds is the summary its context is emptied to: no
+    // text of a reply, so it counts for no size of a token.
+    let text = raw.content.as_deref().filter(|_| !is_checkpoint);
     let piece = Piece {
         id: id.clone(),
         at: raw.created_at,
@@ -118,7 +123,12 @@ fn reply(session: &SessionName, raw: &Raw) -> Vec<Fact> {
             written: raw.output_tokens.unwrap_or(0),
             ..Tokens::default()
         },
-        ends_turn: raw.tool_calls.is_empty() && raw.r#type != "CHECKPOINT",
+        wrote: Wrote {
+            chars: text.map_or(0, |text| crate::len64(text.chars().count())),
+            called: !raw.tool_calls.is_empty(),
+            thought: Some(raw.thinking.as_ref().is_some_and(holds_text)),
+        },
+        ends_turn: raw.tool_calls.is_empty() && !is_checkpoint,
     };
     let mut facts = vec![Fact::Reply(piece)];
     for (nth, call) in raw.tool_calls.iter().enumerate() {
@@ -126,6 +136,17 @@ fn reply(session: &SessionName, raw: &Raw) -> Vec<Fact> {
         facts.push(Fact::Asked(format!("{id}:{nth}").into(), asked));
     }
     facts
+}
+
+/// Whether a line's thinking holds anything: these lines keep its text and do
+/// not count its tokens.
+fn holds_text(thinking: &Json) -> bool {
+    match thinking {
+        Json::Null => false,
+        Json::String(text) => !text.is_empty(),
+        Json::Array(parts) => !parts.is_empty(),
+        Json::Bool(_) | Json::Number(_) | Json::Object(_) => true,
+    }
 }
 
 /// The model and the effort a name such as `gemini-4-argon-medium` says.

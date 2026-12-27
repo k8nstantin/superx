@@ -17,6 +17,54 @@ pub struct Amount {
     pub short: String,
     /// With every digit.
     pub whole: String,
+    /// Of tokens: the same in one size. None for what is no number of tokens,
+    /// and while no model has a size.
+    pub one: Option<Box<Amount>>,
+}
+
+/// What stands where a number in one size is not known.
+const NOT_SIZED: &str = "—";
+
+/// Which of the two sizes a number of tokens is said in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    /// As the agents counted them.
+    Counted,
+    /// In one size.
+    One,
+}
+
+impl Size {
+    /// `amount`, shortened, in this size.
+    #[must_use]
+    pub fn of(self, amount: &Amount) -> &str {
+        match (self, &amount.one) {
+            (Self::One, Some(one)) => &one.short,
+            (Self::Counted, _) | (Self::One, None) => &amount.short,
+        }
+    }
+}
+
+/// A sentence with numbers of tokens in it: as counted, and in one size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../ui/src/generated/")]
+pub struct Twice {
+    /// With the tokens as counted.
+    pub counted: String,
+    /// With the tokens in one size; none while nothing is in one size, and
+    /// for a sentence that holds no number of tokens.
+    pub one: Option<String>,
+}
+
+impl Twice {
+    /// What `form` says in each size; in one size only when `is_sized`.
+    #[must_use]
+    pub fn say(is_sized: bool, form: impl Fn(Size) -> String) -> Self {
+        Self {
+            counted: form(Size::Counted),
+            one: is_sized.then(|| form(Size::One)),
+        }
+    }
 }
 
 /// The moment an answer is of, on the clock on the wall.
@@ -89,18 +137,6 @@ pub fn tokens(n: u64) -> String {
     }
 }
 
-/// An estimated cost: $0.05, $4.0, $47, $1,042.
-#[must_use]
-pub fn cost(usd: f64) -> String {
-    if usd < 0.095 {
-        format!("${usd:.2}")
-    } else if usd < 9.95 {
-        format!("${usd:.1}")
-    } else {
-        format!("${}", count(whole(usd)))
-    }
-}
-
 /// `n`, which is not negative, to the nearest whole number.
 fn whole(n: f64) -> u64 {
     // A float has no checked way to a whole number; its text has.
@@ -151,16 +187,49 @@ impl Amount {
             n: n as f64,
             short: tokens(n),
             whole: format!("{} tokens", count(n)),
+            one: None,
         }
     }
 
-    /// An estimated cost.
+    /// An amount of tokens, and beside it `one`, the same in one size: none
+    /// when none of its models has a size. `without` names the models that
+    /// one leaves out.
     #[must_use]
-    pub fn cost(usd: f64) -> Self {
+    pub fn sized(n: u64, one: Option<f64>, without: &[String]) -> Self {
+        let names = without.join(", ");
+        let twin = match one.map(whole) {
+            Some(one) if without.is_empty() => Self {
+                whole: format!("{} tokens in one size", count(one)),
+                ..Self::tokens(one)
+            },
+            Some(one) => Self {
+                whole: format!(
+                    "{} tokens in one size, without {names}: too few replies",
+                    count(one)
+                ),
+                ..Self::tokens(one)
+            },
+            None => Self {
+                n: 0.0,
+                short: NOT_SIZED.to_string(),
+                whole: format!("not in one size: too few replies of {names}"),
+                one: None,
+            },
+        };
         Self {
-            n: usd,
-            short: cost(usd),
-            whole: format!("estimated cost ${usd:.2}"),
+            one: Some(Box::new(twin)),
+            ..Self::tokens(n)
+        }
+    }
+
+    /// ` (498k in one size)`, for a hover that says the number as counted;
+    /// nothing while nothing is in one size.
+    #[must_use]
+    pub fn beside(&self) -> String {
+        match &self.one {
+            Some(one) if one.short == NOT_SIZED => " (not in one size)".to_string(),
+            Some(one) => format!(" ({} in one size)", one.short),
+            None => String::new(),
         }
     }
 
@@ -171,6 +240,7 @@ impl Amount {
             n: span.as_seconds_f64(),
             short: time(span),
             whole: whole_time(span),
+            one: None,
         }
     }
 
@@ -181,6 +251,7 @@ impl Amount {
             n: n as f64,
             short: count(n),
             whole: count(n),
+            one: None,
         }
     }
 }
@@ -190,7 +261,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tokens_costs_and_times_as_the_pages_show_them() {
+    fn tokens_and_times_as_the_pages_show_them() {
         let shown = [
             0,
             987,
@@ -210,11 +281,6 @@ mod tests {
             "226.4M",
         ];
         assert_eq!(shown.map(tokens), expected);
-        let costs = [0.0, 0.05, 0.1, 4.0, 9.94, 9.95, 47.4, 1042.2].map(cost);
-        assert_eq!(
-            costs,
-            ["$0.00", "$0.05", "$0.1", "$4.0", "$9.9", "$10", "$47", "$1,042"]
-        );
         let times = [0, 12, 59, 60, 2040, 3569, 3570, 9000].map(|s| time(TimeDelta::seconds(s)));
         assert_eq!(
             times,
@@ -235,5 +301,43 @@ mod tests {
             (many(1, "turn", "turns"), many(2, "turn", "turns")),
             ("1 turn".into(), "2 turns".into())
         );
+    }
+
+    #[test]
+    fn tokens_in_one_size_stand_beside_those_counted() {
+        let names = ["M 2".to_string()];
+        let sized = Amount::sized(1_480_000, Some(1_810_640.4), &names);
+        assert_eq!(
+            (sized.short.as_str(), sized.whole.as_str()),
+            ("1.5M", "1,480,000 tokens")
+        );
+        assert_eq!(sized.beside(), " (1.8M in one size)");
+        let one = sized.one.as_deref().expect("the same in one size");
+        assert_eq!(one.short, "1.8M");
+        assert_eq!(
+            one.whole,
+            "1,810,640 tokens in one size, without M 2: too few replies"
+        );
+        let all = Amount::sized(12_000, Some(12_000.0), &[]);
+        assert_eq!(
+            all.one.as_deref().map(|one| one.whole.as_str()),
+            Some("12,000 tokens in one size")
+        );
+        // A number none of whose models has a size is not 0 in one size.
+        let none = Amount::sized(900, None, &names);
+        let one = none.one.as_deref().expect("what is said in its place");
+        assert_eq!(
+            (one.short.as_str(), one.whole.as_str()),
+            ("—", "not in one size: too few replies of M 2")
+        );
+        assert_eq!(none.beside(), " (not in one size)");
+        assert_eq!(
+            (Amount::tokens(7).one, Amount::tokens(7).beside()),
+            (None, String::new())
+        );
+        let said = |is_sized| Twice::say(is_sized, |size| format!("{} stored", size.of(&sized)));
+        assert_eq!(said(true).counted, "1.5M stored");
+        assert_eq!(said(true).one.as_deref(), Some("1.8M stored"));
+        assert_eq!(said(false).one, None);
     }
 }

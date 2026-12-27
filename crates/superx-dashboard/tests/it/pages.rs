@@ -65,7 +65,9 @@ async fn an_answer_is_sent_once_and_opening_a_page_asks_no_database() {
     assert_eq!(answer.status(), StatusCode::OK);
     let mark = answer.headers()[header::ETAG].clone();
     let page = json_of(answer).await;
-    assert_eq!(page["running"]["title"], json!("Running now: 1 session"));
+    // One session runs, and nothing says that none does.
+    assert_eq!(page["running"]["cards"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["running"]["none"], json!(null));
     let not_known =
         "The product of 1 folder is not known yet: the work there stands under “No product”.";
     assert_eq!(page["not_known"], json!([not_known]));

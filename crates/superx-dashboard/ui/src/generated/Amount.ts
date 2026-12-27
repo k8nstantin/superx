@@ -15,4 +15,9 @@ short: string,
 /**
  * With every digit.
  */
-whole: string, };
+whole: string, 
+/**
+ * Of tokens: the same in one size. None for what is no number of tokens,
+ * and while no model has a size.
+ */
+one: Amount | null, };

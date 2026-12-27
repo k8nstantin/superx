@@ -3,12 +3,12 @@ import { Bars } from '../charts/Bars'
 import { AsTable } from '../parts/AsTable'
 import { Section } from '../parts/Section'
 
-/** The operator's eight measures, each with a bar for every day. */
+/** The operator's eight measures over thirty days, each with a bar for every day. */
 export function OperatorSection({ operator }: { operator: Operator }) {
   const { tiles, notes } = operator
   const days = tiles[0]?.bars ?? []
   return (
-    <Section title="You, the operator" line={operator.line}>
+    <Section title="You · 30 days" id="you">
       <div className="tiles">
         {tiles.map((tile) => (
           <div key={tile.name} className="tile">

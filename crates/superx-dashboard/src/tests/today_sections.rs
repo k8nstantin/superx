@@ -3,9 +3,9 @@
 
 use super::*;
 use crate::facts::{Act, Fact};
-use crate::git::{Commit, MainLine};
+use crate::git::MainLine;
 use crate::hub::{Became, Checks, Hub, Issue, Pull};
-use crate::made::{asked, at, done, on, zone, Made, DAY};
+use crate::made::{asked, at, commit, done, on, zone, Made, DAY};
 use crate::states::State;
 
 fn page(made: &Made) -> Today {
@@ -26,21 +26,6 @@ fn one_box(made: &Made, name: &str) -> (Tone, String, String) {
 
 fn is(tone: Tone, word: &str, line: &str) -> (Tone, String, String) {
     (tone, word.to_string(), line.to_string())
-}
-
-/// A commit of this id, tree and subject that brought so many lines.
-fn commit((id, tree): (&str, &str), secs: i64, subject: &str, added: u64) -> Commit {
-    Commit {
-        id: id.into(),
-        tree: tree.into(),
-        has_parent: true,
-        author: "Ann".into(),
-        at: at(secs),
-        subject: subject.into(),
-        body: String::new(),
-        added,
-        removed: 0,
-    }
 }
 
 fn pull(number: u64, branch: &str, opened: i64) -> Pull {
@@ -95,11 +80,9 @@ fn work_that_was_taken_out_is_said_in_the_box_the_table_and_the_advice() {
         .iter()
         .find(|one| one.title == "Work that was taken out again");
     let advised = advised.unwrap();
-    assert_eq!(advised.amount, "5.0k tokens written");
-    // 5,000 tokens at 20 dollars a million.
-    assert_eq!(advised.cost_said, "Estimated cost $0.1 with what was read");
+    assert_eq!(advised.amount.counted, "5.0k tokens written, 0 read");
     assert_eq!(
-        advised.text,
+        advised.text.counted,
         "kite 7 landed 30 lines at 10:30; all of it was taken out at 11:00."
     );
     let quote = "no, the tail belongs in front";
@@ -211,10 +194,11 @@ fn a_card_says_what_its_session_does_now() {
         }
         let running = page(&made).running;
         let card = running.cards.into_iter().next().unwrap();
-        (running.line, card.state, card.doing)
+        assert_eq!((running.none, &card.key), (None, &None));
+        (card.state, card.hover)
     };
-    let runs = |doing: &str| ("None is paused.".into(), State::Running, doing.to_string());
-    let paused = |doing: &str| ("One is paused.".into(), State::Paused, doing.to_string());
+    let runs = |doing: &str| (State::Running, format!("{doing}\nNo task"));
+    let paused = |doing: &str| (State::Paused, format!("{doing}\nNo task"));
     assert_eq!(card(false, &[], -5), runs("Writing"));
     let command = [(Act::Run, "Bash", Some("Count the tails"))];
     let said = "Running a command: Count the tails";
@@ -346,6 +330,7 @@ fn a_model_is_judged_by_the_turns_it_answered() {
     let said: Vec<&str> = judged.cells.iter().map(|cell| cell.said.as_str()).collect();
     let expected = ["no command", "10", "0.1", "6 s", "not captured", "100"];
     assert_eq!(said, expected);
+    assert!(judged.cells.iter().all(|cell| cell.one.is_none()));
 }
 
 #[test]
@@ -375,17 +360,14 @@ fn the_four_sessions_that_stored_the_most_are_drawn() {
         ]
     );
     let first = &contexts.sessions[0];
-    // A million tokens stored for an hour, at twice the four dollars.
-    let said = (first.emptied.as_str(), first.stored.as_str());
-    let expected = (
-        "Emptied 1 time in 2 replies",
-        "1.0M stored, est. $8.0 of $8.0",
-    );
+    let said = (first.emptied.as_str(), first.stored.counted.as_str());
+    let expected = ("Emptied 1 time in 2 replies", "1.0M tokens stored");
     assert_eq!(said, expected);
     assert_eq!(first.replies[0].n, 500_000.0);
-    assert!(contexts
-        .line
-        .ends_with(" Storing is 100% of the estimated cost."));
+    assert_eq!(
+        first.replies[0].hover,
+        "11:50, Opus 5.6, high: 500k tokens read"
+    );
     assert_eq!(contexts.legend[0].name, "Opus 5.6");
 }
 
@@ -428,7 +410,7 @@ fn ten_tasks_are_shown_those_that_run_first_then_those_that_wait() {
     assert_eq!(table.more.as_deref(), Some("Show 1 more task"));
     let kite = &table.products[0];
     assert_eq!(
-        kite.line,
+        kite.line.counted,
         "14k tokens in 24 hours, of which 2.0k with no task, 1 agent running"
     );
     let keys: Vec<&str> = kite.tasks.iter().map(|row| row.key.as_str()).collect();
@@ -471,30 +453,33 @@ fn what_was_used_is_told_by_its_time_and_tokens() {
         piece.tokens.written = 30_000;
         piece.tokens.thinking = Some(12_000);
         piece.tokens.cached = 1_000_000;
+        piece.tokens.stored_hour = 200_000;
     });
     made.call("one", "c", asked("r1", -7_200, "x"), Some(done(-7_080)));
     let consumption = page(&made).consumption;
     let day = &consumption.spans[0];
-    assert_eq!(day.whole, "3 min of work, 30k tokens written, 1.0M read");
+    let whole = "3 min of work, 30k tokens written, 1.2M read, 200k stored";
+    assert_eq!(day.whole.counted, whole);
     let [row] = &day.tables[0][..] else {
         panic!("one model");
     };
     let said = [
         &row.time_said,
         &row.written_said,
-        &row.read_said,
-        &row.cost_said,
+        &row.read_said.counted,
+        &row.stored_said,
     ];
-    // 18,000 and 12,000 tokens at 20 dollars a million, a million read at 0.20.
+    // 200,000 of the 1,200,000 read were put into the store.
     let expected = [
         "1 min model, 2 min commands",
         "40% thinking",
-        "1.0M for each reply",
-        "45% writing",
+        "1.2M for each reply",
+        "17% of what was read",
     ];
     assert_eq!(said.map(String::as_str), expected);
-    assert_eq!(row.cost.as_ref().unwrap().short, "$0.8");
+    assert_eq!(row.stored.short, "200k");
     assert_eq!(row.rows[0].name, "kite 7");
     assert_eq!(day.tables[4][0].name, "10:00");
-    assert_eq!(row.cost_parts[2].hover, "Thinking: $0.2");
+    assert_eq!(row.written_parts[1].hover, "Thinking: 12k");
+    assert_eq!(row.stored_parts[0].hover, "Stored: 200k");
 }

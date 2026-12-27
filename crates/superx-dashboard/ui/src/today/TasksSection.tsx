@@ -3,6 +3,7 @@ import type { Product } from '../generated/Product'
 import type { Table } from '../generated/Table'
 import { largest } from '../charts/shapes'
 import { Legend } from '../parts/Legend'
+import { Said } from '../parts/Said'
 import { Section } from '../parts/Section'
 import { StateDot } from '../parts/Sign'
 import { TaskRow } from './TaskRow'
@@ -15,7 +16,7 @@ export function TasksSection({ table, notKnown }: { table: Table; notKnown: stri
     .filter((product) => product.tasks.length > 0)
   const most = largest(shown.flatMap((product) => product.tasks.map((task) => task.written.n)))
   return (
-    <Section title="Work by product and task" line="Click a task to see its branches and sessions.">
+    <Section title="Work by product and task" id="work">
       <div className="scroll">
         <table className="tasks">
           <thead>
@@ -62,7 +63,10 @@ function Tasks({ product, most }: { product: Product; most: number }) {
     <tbody>
       <tr>
         <th scope="rowgroup" colSpan={6} className="group">
-          {product.name} <span className="small">{product.line}</span>
+          {product.name}{' '}
+          <span className="small">
+            <Said of={product.line} />
+          </span>
         </th>
       </tr>
       {product.tasks.map((task) => (

@@ -40,6 +40,23 @@ fn piece(line: &Line) -> &Piece {
 }
 
 #[test]
+fn a_reply_says_what_it_wrote_for_the_size_of_a_token() {
+    let wrote = |more: Json| piece(&planner(more)).wrote;
+    let text = wrote(json!({ "content": "tail€" }));
+    assert_eq!(
+        (text.chars, text.called, text.thought),
+        (5, false, Some(false))
+    );
+    let call = json!({ "name": "run_command", "args": { "CommandLine": "ls" } });
+    let called = wrote(json!({ "content": "ok", "tool_calls": [call] }));
+    assert_eq!((called.chars, called.called), (2, true));
+    // These lines keep the text of thinking and do not count its tokens.
+    assert_eq!(wrote(json!({ "thinking": "hm" })).thought, Some(true));
+    assert_eq!(wrote(json!({ "thinking": "" })).thought, Some(false));
+    assert_eq!(wrote(json!({ "thinking": null })).thought, Some(false));
+}
+
+#[test]
 fn a_reply_says_its_model_its_effort_and_what_it_took() {
     let line = planner(json!({}));
     let piece = piece(&line);
@@ -55,6 +72,14 @@ fn a_reply_says_its_model_its_effort_and_what_it_took() {
     };
     assert_eq!(piece.tokens, tokens);
     assert_eq!(tokens.thinking, None, "not captured is not nothing");
+    assert_eq!(
+        piece.wrote,
+        Wrote {
+            chars: 0,
+            called: false,
+            thought: Some(false)
+        }
+    );
     assert!(piece.ends_turn, "a reply without a call hands over");
     let other = planner(json!({ "model": "gemini-3.8-flash" }));
     let Some(Fact::Reply(other)) = other.facts.first() else {
@@ -112,7 +137,7 @@ fn a_checkpoint_empties_the_context_and_is_a_reply_of_no_named_model() {
     let line = line(
         "CHECKPOINT",
         9,
-        json!({ "input_tokens": 5, "cache_read_tokens": 6, "output_tokens": 7 }),
+        json!({ "input_tokens": 5, "cache_read_tokens": 6, "output_tokens": 7, "content": "so far" }),
     );
     let piece = piece(&line);
     assert_eq!(
@@ -123,6 +148,8 @@ fn a_checkpoint_empties_the_context_and_is_a_reply_of_no_named_model() {
         ),
         (None, 7, false)
     );
+    // Its content is the summary the context is emptied to, not text it wrote.
+    assert_eq!(piece.wrote.chars, 0);
     assert_eq!(line.facts.last(), Some(&Fact::Emptied(at())));
 }
 

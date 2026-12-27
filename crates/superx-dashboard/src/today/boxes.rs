@@ -1,5 +1,5 @@
-//! The eight boxes, each one thing that can need a look, and the headline made
-//! of them.
+//! The eight boxes, each one thing that can need a look and a door to what it
+//! is about, and how many of them have each tone.
 
 use std::collections::BTreeMap;
 
@@ -8,13 +8,14 @@ use ts_rs::TS;
 
 use crate::adapters::Stands;
 use crate::board::LAST_DAY;
+use crate::doors::Door;
 use crate::facts::Done;
 use crate::hub::Became;
 use crate::params::{Params, Refusal};
-use crate::say::{count, many, percent, time, tokens, when};
+use crate::say::{count, many, percent, time, when};
 use crate::stage::Stage;
 use crate::states::State;
-use crate::sums::share;
+use crate::sums::{share, Sum};
 use crate::tasks::{Checked, Task};
 use crate::today::{running, Page, Tone};
 
@@ -30,56 +31,62 @@ pub struct Box {
     pub word: String,
     /// One line.
     pub line: String,
+    /// What a click opens.
+    pub opens: Door,
 }
 
+/// A box that opens the page Sessions.
 fn made(name: &str, tone: Tone, word: impl Into<String>, line: impl Into<String>) -> Box {
     Box {
         name: name.to_string(),
         tone,
         word: word.into(),
         line: line.into(),
+        opens: Door::sessions(),
+    }
+}
+
+impl Box {
+    /// The same box with another door.
+    fn at(self, opens: Door) -> Self {
+        Self { opens, ..self }
     }
 }
 
 pub(super) fn boxes(page: &Page<'_, '_>) -> Vec<Box> {
     vec![
-        waiting(page),
-        nothing_left(page),
-        unchecked(page),
+        waiting(page).at(Door::work()),
+        nothing_left(page).at(Door::better()),
+        unchecked(page).at(Door::work()),
         context(page),
-        capture(page),
-        adapters(page),
+        capture(page).at(Door::system()),
+        adapters(page).at(Door::system()),
         failed(page),
         same_branch(page),
     ]
 }
 
-/// "Nothing is broken. 3 things need a look.", and the worst tone.
-pub(super) fn headline(boxes: &[Box]) -> (String, Tone) {
-    let names = |tone: Tone| -> Vec<&str> {
-        let of = boxes.iter().filter(|one| one.tone == tone);
-        of.map(|one| one.name.as_str()).collect()
-    };
-    let (bad, look, not_known) = (names(Tone::Bad), names(Tone::Look), names(Tone::NotKnown));
-    let mut said = match bad.as_slice() {
-        [] => "Nothing is broken.".to_string(),
-        [one] => format!("1 thing is broken: {one}."),
-        all => format!("{} things are broken: {}.", all.len(), all.join(", ")),
-    };
-    said.push_str(&match look.len() {
-        0 => " Nothing needs a look.".to_string(),
-        1 => " 1 thing needs a look.".to_string(),
-        n => format!(" {n} things need a look."),
-    });
-    if !not_known.is_empty() {
-        said.push_str(&format!(" Not known: {}.", not_known.join(", ")));
+/// How many of the boxes have one tone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../ui/src/generated/")]
+pub struct Count {
+    /// The tone.
+    pub tone: Tone,
+    /// How many.
+    pub n: u32,
+}
+
+/// How many boxes are broken, need a look, are not known and are right: each
+/// tone that a box has, the worst first.
+pub(super) fn counts(boxes: &[Box]) -> Vec<Count> {
+    let tones = [Tone::Bad, Tone::Look, Tone::NotKnown, Tone::Good];
+    let mut counted = tones.map(|tone| Count { tone, n: 0 });
+    for one in boxes {
+        if let Some(count) = counted.iter_mut().find(|count| count.tone == one.tone) {
+            count.n += 1;
+        }
     }
-    let tone = match (bad.is_empty(), look.is_empty(), not_known.is_empty()) {
-        (false, ..) => Tone::Bad,
-        (true, true, true) => Tone::Good,
-        (true, ..) => Tone::Look,
-    };
-    (said, tone)
+    counted.into_iter().filter(|count| count.n > 0).collect()
 }
 
 /// Whether a time is in the last day.
@@ -160,8 +167,15 @@ fn nothing_left(page: &Page<'_, '_>) -> Box {
         (is_out && out.any(|at| is_new(page, at)))
             || (is_closed && closed.max().is_some_and(|at| is_new(page, at)))
     });
-    let gone: Vec<(&Task<'_, '_>, u64)> = gone.map(|task| (task, spent(task))).collect();
-    let all: u64 = gone.iter().map(|(_, written)| written).sum();
+    let gone: Vec<(&Task<'_, '_>, Sum)> = gone.map(|task| (task, spent(task))).collect();
+    let mut all = Sum::default();
+    for (_, sum) in &gone {
+        all.join(sum);
+    }
+    let written = |sum: &Sum| {
+        let written = page.work.amount(sum.written_both());
+        format!("{} tokens{}", written.short, written.beside())
+    };
     let why = |task: &Task<'_, '_>| {
         if task.stage() == Stage::Closed {
             "its pull request was closed"
@@ -176,20 +190,20 @@ fn nothing_left(page: &Page<'_, '_>) -> Box {
             "None",
             "Nothing was taken out in 24 hours",
         ),
-        [(task, written)] => {
-            let line = format!("{} tokens, {}", tokens(*written), why(task));
+        [(task, sum)] => {
+            let line = format!("{}, {}", written(sum), why(task));
             made(name, Tone::Look, task.label(), line)
         }
         more => {
-            let line = format!("{} tokens, all of it gone", tokens(all));
+            let line = format!("{}, all of it gone", written(&all));
             made(name, Tone::Look, format!("{} tasks", more.len()), line)
         }
     }
 }
 
-/// Tokens written for the landings of a task that were taken out: those written
+/// What was used for the landings of a task that were taken out: the replies
 /// before the last of them was; all of them when nothing landed.
-pub(super) fn spent(task: &Task<'_, '_>) -> u64 {
+pub(super) fn spent(task: &Task<'_, '_>) -> Sum {
     let out = task
         .landings
         .iter()
@@ -199,7 +213,7 @@ pub(super) fn spent(task: &Task<'_, '_>) -> u64 {
         .replies
         .iter()
         .filter(|worked| out.is_none_or(|out| worked.at() <= out));
-    before.map(|worked| worked.reply.piece.tokens.written).sum()
+    Sum::of(before.copied())
 }
 
 fn unchecked(page: &Page<'_, '_>) -> Box {
@@ -244,18 +258,20 @@ fn context(page: &Page<'_, '_>) -> Box {
         .filter(|seen| seen.state == State::Running);
     let shares = running.filter_map(|seen| {
         let (share, said) = running::context(page, seen)?;
-        Some((share?, said))
+        Some((share?, said, seen))
     });
-    let fullest = shares.max_by(|(a, _), (b, _)| a.total_cmp(b));
-    let Some((share, said)) = fullest else {
+    let fullest = shares.max_by(|(a, ..), (b, ..)| a.total_cmp(b));
+    let Some((share, said, seen)) = fullest else {
         return made("Context", Tone::Good, "Clear", "No session runs");
     };
     let line = format!("Fullest session {said}");
-    if share * 100.0 >= page.work.params.limits.context_pct {
-        made("Context", Tone::Look, "Filling up", line)
+    let is_full = share * 100.0 >= page.work.params.limits.context_pct;
+    let (tone, word) = if is_full {
+        (Tone::Look, "Filling up")
     } else {
-        made("Context", Tone::Good, "Clear", line)
-    }
+        (Tone::Good, "Clear")
+    };
+    made("Context", tone, word, line).at(Door::session(seen.name))
 }
 
 /// How each adapter that is asked stands, by its name; none when it did not say

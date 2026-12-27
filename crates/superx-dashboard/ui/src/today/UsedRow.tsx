@@ -6,9 +6,10 @@ import { Stack } from '../charts/Stack'
 import { Square } from '../parts/Legend'
 import { Num } from '../parts/Num'
 import { Opener } from '../parts/Opener'
+import { sentence, useSize } from '../size'
 
 /** The longest bar of each column. */
-export type Longest = { time: number; written: number; read: number; cost: number }
+export type Longest = { time: number; written: number; read: number; stored: number }
 
 /** One row; opened, its second level under it. */
 export function UsedRow({ used, longest, isOpenFirst }: { used: Used; longest: Longest; isOpenFirst: boolean }) {
@@ -46,16 +47,13 @@ function Named({ used }: { used: Used }) {
 }
 
 function Cells({ used, longest }: { used: Used; longest: Longest }) {
+  const { size } = useSize()
   return (
     <>
       <Cell amount={used.time} said={used.time_said} parts={used.time_parts} of={longest.time} />
       <Cell amount={used.written} said={used.written_said} parts={used.written_parts} of={longest.written} />
-      <Cell amount={used.read} said={used.read_said} parts={used.read_parts} of={longest.read} />
-      {used.cost ? (
-        <Cell amount={used.cost} said={used.cost_said} parts={used.cost_parts} of={longest.cost} />
-      ) : (
-        <td className="small">{used.cost_said}</td>
-      )}
+      <Cell amount={used.read} said={sentence(size, used.read_said)} parts={used.read_parts} of={longest.read} />
+      <Cell amount={used.stored} said={used.stored_said} parts={used.stored_parts} of={longest.stored} />
     </>
   )
 }

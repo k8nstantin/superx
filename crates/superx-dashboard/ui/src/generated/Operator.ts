@@ -6,10 +6,6 @@ import type { Tile } from "./Tile";
  */
 export type Operator = { 
 /**
- * What it shows.
- */
-line: string, 
-/**
  * The eight measures.
  */
 tiles: Array<Tile>, 

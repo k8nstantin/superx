@@ -2,17 +2,17 @@ import type { Quality } from '../generated/Quality'
 import { largest } from '../charts/shapes'
 import { Square } from '../parts/Legend'
 import { Section } from '../parts/Section'
+import { useSize } from '../size'
 
-const LINE =
-  '30 days. The models got different work, so this shows how each one behaves, not which one is better.'
 /** The longest bar of a column leaves a little of its track. */
 const FULL = 90
 
 /** How each model and effort behaves, a bar beside each number. */
 export function QualitySection({ quality }: { quality: Quality }) {
+  const { size } = useSize()
   const tops = quality.columns.map((_, column) => largest(quality.rows.map((row) => row.cells[column]?.n ?? 0)))
   return (
-    <Section title="How well the agents work" line={LINE}>
+    <Section title="How well the agents work · 30 days" id="models">
       <div className="scroll">
         <table className="quality">
           <thead>
@@ -47,7 +47,9 @@ export function QualitySection({ quality }: { quality: Quality }) {
                       <span className="small">{cell.said}</span>
                     ) : (
                       <span className="measure">
-                        <b>{cell.said}</b>
+                        <b title={cell.one !== null ? (size === 'one' ? cell.said : `${cell.one} in one size`) : undefined}>
+                          {size === 'one' && cell.one !== null ? cell.one : cell.said}
+                        </b>
                         <span className="track">
                           {cell.n > 0 && (
                             <span style={{ width: `${(cell.n / (tops[column] ?? 1)) * FULL}%`, background: '#8FB0FF' }} />

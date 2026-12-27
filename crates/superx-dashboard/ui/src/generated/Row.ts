@@ -4,6 +4,7 @@ import type { Branch } from "./Branch";
 import type { Part } from "./Part";
 import type { State } from "./State";
 import type { Tone } from "./Tone";
+import type { Twice } from "./Twice";
 
 /**
  * One task.
@@ -48,7 +49,7 @@ written: Amount,
 /**
  * Those of today, in words.
  */
-today: string, 
+today: Twice, 
 /**
  * The tokens by model.
  */

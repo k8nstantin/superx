@@ -15,6 +15,6 @@ by: Array<string>,
  */
 spans: Array<Span>, 
 /**
- * The kinds of tokens and their colours, for the bars of the cost.
+ * The kinds of tokens and their colours, for the bars.
  */
 kinds: Array<Kind>, };

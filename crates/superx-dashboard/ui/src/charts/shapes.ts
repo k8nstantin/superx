@@ -13,3 +13,13 @@ export function box(x: number, y: number, width: number, height: number): string
 export function largest(numbers: number[]): number {
   return Math.max(...numbers, 0) || 1
 }
+
+/** A circle around a point. */
+export function circle(x: number, y: number, r: number): string {
+  return `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`
+}
+
+/** How long the line around a circle is. */
+export function around(r: number): number {
+  return 2 * Math.PI * r
+}

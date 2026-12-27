@@ -1,7 +1,7 @@
 //! "What could be better": fixed sentences, each shown only when its condition
-//! holds, filled with numbers.
+//! holds, filled with numbers, in one fixed order.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
@@ -10,112 +10,48 @@ use ts_rs::TS;
 use crate::board::{month, LAST_DAY, WEEK};
 use crate::facts::{Act, Text};
 use crate::labels;
-use crate::rates::{Cost, Model};
-use crate::say::{cost, count, many, tokens, Amount};
-use crate::sums::{share, Sum};
+use crate::say::{count, many, tokens, Size, Twice};
+use crate::sums::{Both, Sum};
 use crate::tasks::Task;
 use crate::today::{boxes::spent, contexts, Page};
-use crate::work::{Place, Seen, Worked};
+use crate::work::{Seen, Worked};
 
 /// One sentence.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "../ui/src/generated/")]
 pub struct Advised {
     /// What it is about.
     pub title: String,
     /// Its tokens or its time.
-    pub amount: String,
-    /// Its estimated cost; none for one that costs time alone.
-    pub cost: Option<Amount>,
-    /// That cost in words.
-    pub cost_said: String,
+    pub amount: Twice,
     /// What was seen, and what to try.
-    pub text: String,
+    pub text: Twice,
     /// What the operator wrote then, as written.
     pub quote: Option<String>,
 }
 
 pub(super) fn advice(page: &Page<'_, '_>) -> Vec<Advised> {
-    let mut all: Vec<Advised> = another_model(page).into_iter().collect();
+    let sessions = page.work.sessions.iter();
+    let mut all: Vec<Advised> = Vec::new();
     all.extend(page.tasks.iter().filter_map(|task| taken_out(page, task)));
-    all.extend(
-        page.work
-            .sessions
-            .iter()
-            .filter_map(|seen| filled_again(page, seen)),
-    );
+    all.extend(sessions.filter_map(|seen| filled_again(page, seen)));
     all.extend(after_a_pause(page));
     all.extend(long_contexts(page));
     all.extend(waits_on_commands(page));
-    let size = |one: &Advised| one.cost.as_ref().map_or(-1.0, |cost| cost.n);
-    all.sort_by(|a, b| size(b).total_cmp(&size(a)));
     all
 }
 
-fn made(title: String, amount: String, usd: f64, text: String) -> Advised {
-    Advised {
-        title,
-        amount,
-        cost: Some(Amount::cost(usd)),
-        cost_said: format!("Estimated cost {}", cost(usd)),
-        text,
-        quote: None,
+/// The same words in both sizes: a sentence without a number of tokens.
+fn plain(text: String) -> Twice {
+    Twice {
+        one: None,
+        counted: text,
     }
 }
 
-/// The replies of the last day, and those of its own agent in each session.
+/// The replies of the last day.
 fn new<'w, 'a>(page: &Page<'w, 'a>) -> impl Iterator<Item = &'w Worked<'a>> {
     page.work.since(page.work.now - LAST_DAY)
-}
-
-/// The task whose tokens would have cost the least on the other model its own
-/// model's row names.
-fn another_model(page: &Page<'_, '_>) -> Option<Advised> {
-    struct Compared<'m> {
-        model: &'m Model,
-        other: &'m Model,
-        sum: Sum,
-        instead: Cost,
-    }
-    let mut tasks: BTreeMap<(&Place, &str), Compared<'_>> = BTreeMap::new();
-    for worked in new(page).filter(|worked| worked.place.task.is_some()) {
-        let Some(model) = page.work.model(worked.mind.model.as_deref()) else {
-            continue;
-        };
-        let Some(other) = page.work.model(model.other.as_deref()) else {
-            continue;
-        };
-        let compared = tasks.entry((&worked.place, &model.id)).or_insert(Compared {
-            model,
-            other,
-            sum: Sum::default(),
-            instead: Cost::default(),
-        });
-        compared.sum.add(worked);
-        compared.instead += other.cost(worked.at(), &worked.reply.piece.tokens);
-    }
-    let saved = |one: &Compared<'_>| one.sum.cost.total() - one.instead.total();
-    let largest = tasks
-        .iter()
-        .max_by(|(_, a), (_, b)| saved(a).total_cmp(&saved(b)));
-    let ((place, _), one) =
-        largest.filter(|(_, one)| saved(one) >= page.work.params.advice.min_usd)?;
-    let (usd, instead) = (one.sum.cost.total(), one.instead.total());
-    let mut advised = made(
-        format!("{} on {}", one.model.name, labels::place(place)),
-        format!(
-            "{} tokens in 24 hours",
-            tokens(one.sum.written + one.sum.read)
-        ),
-        usd,
-        "It may need more or fewer tokens for this work, so try it on one part first.".to_string(),
-    );
-    advised.cost_said.push_str(&format!(
-        "; the same tokens on {}, {}",
-        one.other.name,
-        cost(instead)
-    ));
-    Some(advised)
 }
 
 /// A task all of whose landings were taken out in the last day.
@@ -129,31 +65,31 @@ fn taken_out(page: &Page<'_, '_>, task: &Task<'_, '_>) -> Option<Advised> {
     let (landed, _) = task.standing.landed.last()?;
     let brought = task.landings.iter().filter(|landing| !landing.takes_out);
     let lines: u64 = brought.map(|landing| landing.added).sum();
-    let before = task
-        .replies
-        .iter()
-        .copied()
-        .filter(|worked| worked.at() <= out);
-    let usd = Sum::of(before).cost.total();
+    let sum = spent(task);
+    let written = page.work.amount(sum.written_both());
+    let read = page.work.amount(sum.read_both());
     let time = |at: DateTime<Utc>| page.work.zone.wall(at).format("%H:%M").to_string();
-    let mut advised = made(
-        "Work that was taken out again".to_string(),
-        format!("{} tokens written", tokens(spent(task))),
-        usd,
-        format!(
+    let is_of = |session| task.replies.iter().any(|worked| worked.session == session);
+    let mut turns = page.work.turns.iter().rev().filter(|turn| turn.at <= out);
+    let last = turns.find(|turn| is_of(turn.session));
+    Some(Advised {
+        title: "Work that was taken out again".to_string(),
+        amount: page.work.twice(|size| {
+            format!(
+                "{} tokens written, {} read",
+                size.of(&written),
+                size.of(&read)
+            )
+        }),
+        text: plain(format!(
             "{} landed {} lines at {}; all of it was taken out at {}.",
             task.label(),
             count(lines),
             time(*landed),
             time(out)
-        ),
-    );
-    advised.cost_said.push_str(" with what was read");
-    let is_of = |session| task.replies.iter().any(|worked| worked.session == session);
-    let mut turns = page.work.turns.iter().rev().filter(|turn| turn.at <= out);
-    let last = turns.find(|turn| is_of(turn.session));
-    advised.quote = last.map(|turn| turn.text.to_string());
-    Some(advised)
+        )),
+        quote: last.map(|turn| turn.text.to_string()),
+    })
 }
 
 /// A session whose context was emptied often in the last day.
@@ -164,26 +100,31 @@ fn filled_again(page: &Page<'_, '_>, seen: &Seen<'_>) -> Option<Advised> {
     }
     let replies = contexts::new_replies(page, seen);
     let sum = Sum::of(replies.iter().copied());
+    let stored = page.work.amount(sum.stored_both());
     let name = labels::session(page.work, page.tasks, seen);
-    let mut text = format!(
-        "{name} filled its context {} in {} and stored {} tokens.",
-        many(times, "time", "times"),
-        many(sum.replies, "reply", "replies"),
-        tokens(sum.stored)
-    );
-    if let Some((file, reads)) = one_file(&replies) {
-        text.push_str(&format!(
+    let file = one_file(&replies).map(|(file, reads)| {
+        format!(
             " Most of what it read is {file}, in {}. A session that needs one part should load one part.",
             many(reads, "read", "reads")
-        ));
-    }
-    let amount = format!("{} tokens stored", tokens(sum.stored));
-    Some(made(
-        "Filling a context again and again".to_string(),
-        amount,
-        sum.cost.storing,
-        text,
-    ))
+        )
+    });
+    let text = |size: Size| {
+        format!(
+            "{name} filled its context {} in {} and stored {} tokens.{}",
+            many(times, "time", "times"),
+            many(sum.replies, "reply", "replies"),
+            size.of(&stored),
+            file.as_deref().unwrap_or("")
+        )
+    };
+    Some(Advised {
+        title: "Filling a context again and again".to_string(),
+        amount: page
+            .work
+            .twice(|size| format!("{} tokens stored", size.of(&stored))),
+        text: page.work.twice(text),
+        quote: None,
+    })
 }
 
 /// The file that is half or more of the text that reading put into a context,
@@ -235,16 +176,54 @@ fn after_a_pause(page: &Page<'_, '_>) -> Option<Advised> {
     }
     let since = page.work.now - LAST_DAY;
     let sum = Sum::of(back.iter().copied().filter(|worked| worked.at() >= since));
-    (sum.replies > 0).then(|| {
-        made(
-            "Coming back after more than an hour".to_string(),
-            format!("{} tokens stored again in 24 hours", tokens(sum.stored)),
-            sum.cost.storing,
-            format!(
-                "{} in 30 days. Empty the context before a long break.",
-                many(crate::len64(back.len()), "time", "times")
-            ),
+    let stored = page.work.amount(sum.stored_both());
+    (sum.replies > 0).then(|| Advised {
+        title: "Coming back after more than an hour".to_string(),
+        amount: page
+            .work
+            .twice(|size| format!("{} tokens stored again in 24 hours", size.of(&stored))),
+        text: plain(format!(
+            "{} in 30 days. Empty the context before a long break.",
+            many(crate::len64(back.len()), "time", "times")
+        )),
+        quote: None,
+    })
+}
+
+/// Tokens read above a size in one reply, in the last day.
+fn long_contexts(page: &Page<'_, '_>) -> Option<Advised> {
+    let limit = page.work.params.advice.read_above_tokens;
+    let mut above = Both::default();
+    let mut replies = 0_u64;
+    let mut sessions = BTreeSet::new();
+    for worked in new(page) {
+        let more = worked.reply.piece.tokens.read().saturating_sub(limit);
+        if more > 0 {
+            above.add(more, worked.scale);
+            replies += 1;
+            sessions.insert(worked.session);
+        }
+    }
+    if above.n == 0 {
+        return None;
+    }
+    let above = page.work.amount(above);
+    let amount = |size: Size| {
+        format!(
+            "{} tokens read above {} in 24 hours",
+            size.of(&above),
+            tokens(limit)
         )
+    };
+    Some(Advised {
+        title: "Long contexts".to_string(),
+        amount: page.work.twice(amount),
+        text: plain(format!(
+            "In {} of {}.",
+            many(replies, "reply", "replies"),
+            many(crate::len64(sessions.len()), "session", "sessions")
+        )),
+        quote: None,
     })
 }
 
@@ -265,58 +244,13 @@ fn waits_on_commands(page: &Page<'_, '_>) -> Vec<Advised> {
     waits.sort_by_key(|(_, sum)| std::cmp::Reverse(sum.command_time));
     let advised = waits.into_iter().map(|(product, sum)| Advised {
         title: format!("{product} waits on its commands"),
-        amount: format!("{:.0} h in 7 days", hours(sum.command_time)),
-        cost: None,
-        cost_said: "Time, not tokens".to_string(),
-        text: format!(
+        amount: plain(format!("{:.0} h in 7 days", hours(sum.command_time))),
+        text: plain(format!(
             "They ran {:.1} hours, the models worked {:.1}.",
             hours(sum.command_time),
             hours(sum.model_time)
-        ),
+        )),
         quote: None,
     });
     advised.collect()
-}
-
-/// Tokens read above a size in one reply, and what emptying costs instead.
-fn long_contexts(page: &Page<'_, '_>) -> Option<Advised> {
-    let limit = page.work.params.advice.read_above_tokens;
-    let (mut above, mut usd) = (0_u64, 0.0);
-    for worked in new(page) {
-        let read = worked.reply.piece.tokens.read();
-        let more = read.saturating_sub(limit);
-        above += more;
-        let part = share(more as f64, read as f64).unwrap_or(0.0);
-        usd += worked.cost.map_or(0.0, |cost| cost.reading * part);
-    }
-    if above == 0 {
-        return None;
-    }
-    let mut again: Vec<f64> = Vec::new();
-    for seen in &page.work.sessions {
-        let replies = contexts::new_replies(page, seen);
-        for at in &seen.facts.emptied {
-            let next = replies.partition_point(|worked| worked.at() < *at);
-            let is_new = page.work.now - *at <= LAST_DAY;
-            let cost = replies
-                .get(next)
-                .filter(|_| is_new)
-                .and_then(|worked| worked.cost);
-            again.extend(cost.map(|cost| cost.storing));
-        }
-    }
-    let each = share(again.iter().sum(), again.len() as f64);
-    let text = match each {
-        Some(each) => format!(
-            "Emptying a context and storing it again cost {} each time.",
-            cost(each)
-        ),
-        None => "No context was emptied in that time.".to_string(),
-    };
-    let amount = format!(
-        "{} tokens read above {} in 24 hours",
-        tokens(above),
-        tokens(limit)
-    );
-    Some(made("Long contexts".to_string(), amount, usd, text))
 }

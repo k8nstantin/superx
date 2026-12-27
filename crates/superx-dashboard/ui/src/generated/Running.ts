@@ -7,17 +7,13 @@ import type { Ended } from "./Ended";
  */
 export type Running = { 
 /**
- * How many run.
- */
-title: string, 
-/**
- * How many are paused.
- */
-line: string, 
-/**
- * A card for each session that runs, then each that is paused.
+ * A tile for each session that runs, then each that is paused.
  */
 cards: Array<Card>, 
+/**
+ * What the one tile says when none runs or is paused.
+ */
+none: string | null, 
 /**
  * Those that ended in the last day.
  */

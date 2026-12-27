@@ -25,10 +25,19 @@ pub const LEAST_TURNS: u64 = 10; // skill-allow: §9-const — fixed by the appr
 pub const LEAST_REPLIES: usize = 5; // skill-allow: §9-const — fixed by the approved boards
 /// The tasks shown before the button for the rest.
 pub const TASKS: usize = 10; // skill-allow: §9-const — fixed by the approved boards
-/// Products with a smaller part of the estimated cost stand together.
+/// Products with a smaller part of the tokens of a flow stand together.
 pub const SMALL_PART: f64 = 0.01; // skill-allow: §9-const — fixed by the approved boards
 /// The sessions whose contexts are drawn.
 pub const CONTEXTS: usize = 4; // skill-allow: §9-const — fixed by the approved boards
+
+/// How many usual days a spoke of the picture You is long.
+pub const USUAL_TIMES: f64 = 3.0; // skill-allow: §9-const — fixed by the approved boards
+/// The powers of ten from which a scale is marked at each power alone.
+pub const WIDE_SCALE: i32 = 3; // skill-allow: §9-const — fixed by the approved boards
+/// The most steps of a scale that begins at none.
+pub const SCALE_STEPS: f64 = 4.0; // skill-allow: §9-const — fixed by the approved boards
+/// The marks between two powers of ten.
+pub const SCALE_MARKS: [f64; 3] = [1.0, 2.0, 5.0];
 
 /// The first moment of the longest span that ends at `now`.
 #[must_use]

@@ -1,14 +1,15 @@
-//! The sessions that run, those that are paused, and those that ended in the
-//! last day.
+//! The sessions that run and those that are paused, a tile each, and those
+//! that ended in the last day.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use ts_rs::TS;
 
 use crate::board::{CARD_BAR, CARD_SPAN, LAST_DAY, LEAST_REPLIES};
+use crate::doors::Door;
 use crate::facts::Act;
 use crate::labels;
-use crate::say::{self, percent, Amount};
+use crate::say::{self, percent, when, Amount};
 use crate::states::State;
 use crate::sums::Sum;
 use crate::today::{Bar, Page};
@@ -18,12 +19,10 @@ use crate::work::{Called, Place, Seen};
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "../ui/src/generated/")]
 pub struct Running {
-    /// How many run.
-    pub title: String,
-    /// How many are paused.
-    pub line: String,
-    /// A card for each session that runs, then each that is paused.
+    /// A tile for each session that runs, then each that is paused.
     pub cards: Vec<Card>,
+    /// What the one tile says when none runs or is paused.
+    pub none: Option<String>,
     /// Those that ended in the last day.
     pub ended: Vec<Ended>,
 }
@@ -40,12 +39,12 @@ pub struct Card {
     pub ago: String,
     /// Its product.
     pub product: String,
-    /// Its task and what that is about.
-    pub task: String,
-    /// Its branch.
-    pub branch: Option<String>,
-    /// What it does now.
-    pub doing: String,
+    /// Its task; none on the main line or without a branch.
+    pub key: Option<String>,
+    /// What it does now, its task with what that is about, and its branch.
+    pub hover: String,
+    /// What a click opens: its conversation, at its newest line.
+    pub opens: Door,
     /// Its replies, a bar for each five minutes of the last two hours.
     pub bars: Vec<Bar>,
     /// Its model.
@@ -58,6 +57,8 @@ pub struct Card {
     pub written: Amount,
     /// The share of thinking.
     pub thinking: String,
+    /// The same as a share of 1, for its bar; none when it is not captured.
+    pub thinking_at: Option<f64>,
     /// Working time.
     pub time: Amount,
     /// How many replies.
@@ -87,8 +88,13 @@ pub(super) fn running(page: &Page<'_, '_>) -> Running {
         .iter()
         .filter(|s| s.state != State::Ended)
         .collect();
-    open.sort_by_key(|seen| (seen.state, std::cmp::Reverse(seen.last.at)));
-    let count = |state: State| crate::len64(open.iter().filter(|seen| seen.state == state).count());
+    // Those that run, then those that are paused; in each the one that began
+    // first, so that a tile keeps its place while its session goes on.
+    let began = |seen: &Seen<'_>| {
+        let first = work.replies_of(seen).first();
+        first.map_or(seen.last.at, |worked| worked.at())
+    };
+    open.sort_by_key(|seen| (seen.state, began(seen), seen.name.to_string()));
     let is_new = |seen: &&Seen<'_>| {
         seen.state == State::Ended
             && work.now - seen.last.at <= LAST_DAY
@@ -96,16 +102,16 @@ pub(super) fn running(page: &Page<'_, '_>) -> Running {
     };
     let mut ended: Vec<&Seen<'_>> = work.sessions.iter().filter(is_new).collect();
     ended.sort_by_key(|seen| std::cmp::Reverse(seen.last.at));
-    Running {
-        title: format!(
-            "Running now: {}",
-            say::many(count(State::Running), "session", "sessions")
+    let last = work.sessions.iter().map(|seen| seen.last.at).max();
+    let none = open.is_empty().then(|| match last {
+        Some(at) => format!(
+            "No session runs or is paused. The last one ended {}.",
+            when(at, work.now, work.zone)
         ),
-        line: match count(State::Paused) {
-            0 => "None is paused.".to_string(),
-            1 => "One is paused.".to_string(),
-            paused => format!("{paused} are paused."),
-        },
+        None => "No session runs or is paused.".to_string(),
+    });
+    Running {
+        none,
         cards: open.into_iter().map(|seen| card(page, seen)).collect(),
         ended: ended.into_iter().map(|seen| gone(page, seen)).collect(),
     }
@@ -144,6 +150,11 @@ fn card(page: &Page<'_, '_>, seen: &Seen<'_>) -> Card {
         (Some(key), None) => key.to_string(),
         (None, _) => "No task".to_string(),
     };
+    let branch = last.and_then(|last| last.reply.piece.branch.as_deref());
+    let mut hover = format!("{}\n{task}", doing(page, seen));
+    if let Some(branch) = branch {
+        hover.push_str(&format!("\n{branch}"));
+    }
     let sum = Sum::of(work.replies_of(seen));
     let mind = last.map(|last| labels::mind(work, &last.mind));
     let (context, context_said) = context(page, seen).unwrap_or((None, "none yet".to_string()));
@@ -152,9 +163,9 @@ fn card(page: &Page<'_, '_>, seen: &Seen<'_>) -> Card {
         state: seen.state,
         ago: format!("{} ago", say::time(work.now - seen.last.at)),
         product: product(place.product.as_deref()),
-        task,
-        branch: last.and_then(|last| last.reply.piece.branch.as_deref().map(str::to_string)),
-        doing: doing(page, seen),
+        key: place.task.as_ref().map(ToString::to_string),
+        hover,
+        opens: Door::talk(seen.name),
         bars: bars(
             work.replies_of(seen).iter().map(|worked| worked.at()),
             work.now,
@@ -168,8 +179,9 @@ fn card(page: &Page<'_, '_>, seen: &Seen<'_>) -> Card {
         effort: mind
             .and_then(|mind| mind.effort)
             .map(|effort| format!("{effort} effort")),
-        written: Amount::tokens(sum.written),
+        written: work.amount(sum.written_both()),
         thinking: thinking(&sum),
+        thinking_at: sum.thinking_share(),
         time: Amount::time(sum.working_time()),
         replies: say::many(sum.replies, "reply", "replies"),
         context,

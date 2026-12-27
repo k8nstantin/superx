@@ -1,5 +1,6 @@
 import type { Filled } from '../generated/Filled'
 import type { Part } from '../generated/Part'
+import { sentence, type Size } from '../size'
 import { Chart, type Mark } from './Chart'
 import { box, largest } from './shapes'
 
@@ -12,7 +13,7 @@ const LINE = 60
 const TALL = 48
 
 /** For each session a shape of its replies, as high as the context each read. */
-export function FillChart({ sessions }: { sessions: Filled[] }) {
+export function FillChart({ sessions, size }: { sessions: Filled[]; size: Size }) {
   const top = largest(sessions.flatMap((one) => one.replies.map((reply) => reply.n)))
   const height = sessions.length * ROW + 22
   const marks = sessions.flatMap((one, row) => {
@@ -37,7 +38,7 @@ export function FillChart({ sessions }: { sessions: Filled[] }) {
             {one.emptied}
           </text>
           <text x={0} y={row * ROW + 57} className="row-line">
-            {one.stored}
+            {sentence(size, one.stored)}
           </text>
         </g>
       ))}

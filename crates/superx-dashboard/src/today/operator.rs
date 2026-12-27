@@ -1,23 +1,19 @@
 //! The operator's eight measures: the last 24 hours, the usual day, and a bar
 //! for each of thirty days.
 
-use chrono::{NaiveDate, TimeDelta};
+use chrono::NaiveDate;
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::board::{DAYS, LAST_DAY};
-use crate::days::Day;
+use crate::days::{stop_at, Day, Days};
 use crate::ground::Ground;
 use crate::say;
-use crate::time::{last_days, middle};
 use crate::today::{Bar, Page};
 
 /// The section "You, the operator".
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "../ui/src/generated/")]
 pub struct Operator {
-    /// What it shows.
-    pub line: String,
     /// The eight measures.
     pub tiles: Vec<Tile>,
     /// What landed and is not counted, or not known.
@@ -150,51 +146,67 @@ const MEASURES: [Measure; 8] = [
     },
 ];
 
+/// One measure, taken: the last 24 hours and the usual day.
+pub(super) struct Taken {
+    /// Its name.
+    pub name: &'static str,
+    /// The last 24 hours, as shown.
+    pub word: String,
+    /// The last 24 hours, as its value is written; none when it has none.
+    pub last: Option<(f64, String)>,
+    /// The usual day, the same.
+    pub usual: Option<(f64, String)>,
+}
+
+/// The eight measures, taken.
+pub(super) fn taken(page: &Page<'_, '_>) -> Vec<Taken> {
+    let days = page.days;
+    let said = |measure: &Measure, n: f64| (n, format!("{}{}", (measure.say)(n), measure.each));
+    let taken = MEASURES.iter().map(|measure| Taken {
+        name: measure.name,
+        word: word(measure, &days.last),
+        last: (measure.of)(&days.last).map(|n| said(measure, n)),
+        usual: days.usual(measure.of).map(|n| said(measure, n)),
+    });
+    taken.collect()
+}
+
 pub(super) fn operator(page: &Page<'_, '_>) -> Operator {
-    let work = page.work;
-    let last = Day::of(
-        work,
-        page.grounds,
-        work.now - LAST_DAY,
-        work.now + TimeDelta::seconds(1),
-    );
-    let days = last_days(work.zone, work.now, DAYS);
-    let day = |day: &NaiveDate| {
-        let next = day.succ_opt().unwrap_or(*day);
-        let (from, to) = (work.zone.start_of(*day), work.zone.start_of(next));
-        (*day, Day::of(work, page.grounds, from, to))
-    };
-    let days: Vec<(NaiveDate, Day)> = days.iter().map(day).collect();
-    let pause = say::time(work.params.sitting).replace("min", "minutes");
+    let days = page.days;
     Operator {
-        line: format!(
-            "The last 24 hours against your usual day, which is the middle one of the {} days before. Your time counts turns no more than {pause} apart. Bars: {DAYS} days.",
-            DAYS - 1
-        ),
-        tiles: MEASURES.iter().map(|measure| tile(measure, &last, &days)).collect(),
+        tiles: MEASURES.iter().map(|measure| tile(measure, days)).collect(),
         notes: notes(page),
     }
 }
 
-fn tile(measure: &Measure, last: &Day, days: &[(NaiveDate, Day)]) -> Tile {
-    let before = days.split_last().map_or(&[][..], |(_, before)| before);
+/// The last 24 hours of a measure, as shown.
+fn word(measure: &Measure, last: &Day) -> String {
+    let value = (measure.of)(last).map_or_else(|| "—".to_string(), measure.say);
+    measure.word.map_or(value, |word| word(last))
+}
+
+fn tile(measure: &Measure, days: &Days) -> Tile {
     let of = |(_, day): &(NaiveDate, Day)| (measure.of)(day);
-    let usual = middle(before.iter().filter_map(of).collect());
+    let usual = days.usual(measure.of);
     let limit = usual.filter(|_| measure.is_cut).and_then(stop_at);
     let usual = match usual {
         Some(value) => format!("{} {}", measure.usual, (measure.say)(value)),
         None => "no usual day yet".to_string(),
     };
+    let last = &days.last;
     let mut line = format!("{}{usual}{}", (measure.before)(last), (measure.after)(last));
-    if let Some(limit) = limit.filter(|limit| days.iter().filter_map(of).any(|n| n > *limit)) {
+    if let Some(limit) = limit.filter(|limit| days.each.iter().filter_map(of).any(|n| n > *limit)) {
         line.push_str(&format!(" · bars stop at {}", whole(limit)));
     }
-    let value = (measure.of)(last).map_or_else(|| "—".to_string(), measure.say);
     Tile {
         name: measure.name.to_string(),
-        word: measure.word.map_or(value, |word| word(last)),
+        word: word(measure, last),
         line,
-        bars: days.iter().map(|day| bar(measure, day, limit)).collect(),
+        bars: days
+            .each
+            .iter()
+            .map(|day| bar(measure, day, limit))
+            .collect(),
     }
 }
 
@@ -209,13 +221,6 @@ fn bar(measure: &Measure, (day, values): &(NaiveDate, Day), limit: Option<f64>) 
         when: day.format("%-d %b").to_string(),
         said,
     }
-}
-
-/// Four times the usual day, rounded up to one figure.
-fn stop_at(usual: f64) -> Option<f64> {
-    let four = usual * 4.0;
-    let figure = 10_f64.powf(four.log10().floor());
-    (four > 0.0).then(|| (four / figure).ceil() * figure)
 }
 
 /// What of the landings is not in the numbers.

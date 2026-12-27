@@ -1,7 +1,12 @@
 use super::*;
 use crate::adapters::Stands;
 use crate::facts::{Fact, Tokens};
-use crate::made::{asked, at, done, on, zone, Made, DAY};
+use crate::made::{asked, at, done, on, text_alone, zone, Made, DAY};
+
+/// The page of a world whose reading goes well.
+pub(super) fn page_of(made: &Made) -> Today {
+    page(made, &Going::default())
+}
 
 fn page(made: &Made, going: &Going) -> Today {
     today(
@@ -13,7 +18,7 @@ fn page(made: &Made, going: &Going) -> Today {
 }
 
 /// Three products, four models, a week of replies and one adapter that is up.
-fn week() -> Made {
+pub(super) fn week() -> Made {
     let mut made = Made::new();
     made.products(&["kite", "string", "tail"]);
     let models = [
@@ -52,69 +57,180 @@ fn week() -> Made {
     made
 }
 
+/// Twenty replies of text alone for two of the models, two days ago: Opus 5.6
+/// writes 3 characters a token in 100 tokens, Fable 5.2 writes 2.5 in 80.
+pub(super) fn sized(made: &mut Made) {
+    for n in 0..20_i64 {
+        let at = -2 * DAY + n;
+        made.reply(
+            "o",
+            (&format!("o{n}"), at),
+            text_alone("claude-opus-5-6", 300, 100),
+        );
+        made.reply(
+            "f",
+            (&format!("f{n}"), at),
+            text_alone("claude-fable-5-2", 200, 80),
+        );
+    }
+}
+
 fn near(a: f64, b: f64) {
     assert!((a - b).abs() < 1e-9 * a.abs().max(1.0), "{a} is not {b}");
 }
 
-/// The cost of a row, whose parts and second level are each the whole of it.
-fn adds_up(row: &consumption::Used) -> f64 {
-    let cost = |row: &consumption::Used| row.cost.as_ref().map_or(0.0, |cost| cost.n);
-    let inner = |n: fn(&consumption::Used) -> f64| row.rows.iter().map(n).sum::<f64>();
+/// A number of tokens, as counted and in one size.
+fn both(amount: &crate::say::Amount) -> [f64; 2] {
+    [amount.n, amount.one.as_ref().map_or(0.0, |one| one.n)]
+}
+
+/// Six numbers of each row, added up.
+fn added(rows: impl Iterator<Item = [f64; 6]>) -> [f64; 6] {
+    rows.fold([0.0; 6], |sum, row| {
+        std::array::from_fn(|n| sum[n] + row[n])
+    })
+}
+
+/// What a row used, whose parts and second level are each the whole of it:
+/// written, read and stored, each as counted and in one size.
+fn adds_up(row: &consumption::Used) -> [f64; 6] {
+    let used = |row: &consumption::Used| {
+        let (written, read, stored) = (both(&row.written), both(&row.read), both(&row.stored));
+        [
+            written[0], written[1], read[0], read[1], stored[0], stored[1],
+        ]
+    };
     let parts = |parts: &[Part]| parts.iter().map(|part| part.n).sum::<f64>();
-    near(inner(|inner| inner.written.n), row.written.n);
-    near(inner(|inner| inner.read.n), row.read.n);
-    near(row.rows.iter().map(cost).sum(), cost(row));
-    near(parts(&row.cost_parts), cost(row));
+    let inner = added(row.rows.iter().map(used));
+    for (inner, whole) in inner.iter().zip(used(row)) {
+        // What is in one size is rounded to a whole token in each row.
+        assert!(
+            (inner - whole).abs() <= row.rows.len() as f64,
+            "{inner} is not {whole}"
+        );
+    }
     near(parts(&row.written_parts), row.written.n);
     near(parts(&row.read_parts), row.read.n);
+    near(parts(&row.stored_parts), row.stored.n);
     near(parts(&row.time_parts), row.time.n);
-    cost(row)
+    used(row)
 }
 
 #[test]
 fn the_parts_of_every_table_add_up_to_the_same_whole() {
-    let made = week();
+    let mut made = week();
+    sized(&mut made);
     let page = page(&made, &Going::default());
     for span in &page.consumption.spans {
-        let sums = span.tables.iter().map(|rows| {
-            let of = |n: fn(&consumption::Used) -> f64| rows.iter().map(n).sum::<f64>();
-            let cost = rows.iter().map(adds_up).sum::<f64>();
-            [of(|row| row.written.n), of(|row| row.read.n), cost]
-        });
+        let sums = span
+            .tables
+            .iter()
+            .map(|rows| (added(rows.iter().map(adds_up)), rows.len() as f64));
         let sums: Vec<_> = sums.collect();
-        for (sum, first) in sums.iter().flat_map(|sum| sum.iter().zip(&sums[0])) {
-            near(*sum, *first);
+        for (sum, rows) in &sums {
+            for (sum, first) in sum.iter().zip(sums[0].0) {
+                assert!(
+                    (sum - first).abs() <= rows + sums[0].1,
+                    "{sum} is not {first}"
+                );
+            }
         }
     }
-    let flow = &page.flow;
-    let whole: Vec<f64> = flow
-        .columns
-        .iter()
-        .map(|c| c.iter().map(|node| node.cost.n).sum())
-        .collect();
-    near(whole[0], whole[1]);
-    near(whole[1], whole[2]);
-    let bands = |column| {
-        flow.bands
-            .iter()
-            .filter(|b| b.column == column)
-            .map(|b| b.cost)
-            .sum::<f64>()
-    };
-    near(bands(0), whole[0]);
-    near(bands(1), whole[0]);
     let week = &page.consumption.spans[1].tables[1];
+    let used = |of: fn(&consumption::Used) -> f64| week.iter().map(of).sum::<f64>();
+    let wholes = [used(|row| row.written.n), used(|row| row.read.n)];
+    for (side, whole) in page.flow.sides.iter().zip(wholes) {
+        near(side.whole.n, whole);
+        for column in &side.columns {
+            near(column.iter().map(|node| node.tokens.n).sum(), whole);
+        }
+        for column in [0, 1] {
+            let bands = side.bands.iter().filter(|band| band.column == column);
+            near(bands.map(|band| band.tokens).sum(), whole);
+        }
+    }
+    let names: Vec<&str> = page.flow.sides.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Written", "Read"]);
+    // Thirty days of the chart of the days are the thirty days of the tables.
+    let month = &page.consumption.spans[2].tables[1];
+    let days = &page.value.days;
     near(
-        week.iter()
-            .filter_map(|row| row.cost.as_ref())
-            .map(|cost| cost.n)
-            .sum(),
-        whole[0],
+        days.iter().map(|day| day.written.n).sum(),
+        month.iter().map(|row| row.written.n).sum(),
+    );
+    for day in days {
+        near(
+            day.wrote.iter().map(|part| part.tokens.n).sum(),
+            day.written.n,
+        );
+    }
+    let left_out = "In one size without Gemini 4 Argon, unheard-of: too few replies to size.";
+    assert_eq!(page.flow.left_out.as_deref(), Some(left_out));
+}
+
+#[test]
+fn a_sum_in_one_size_holds_the_models_with_a_size_and_names_the_others() {
+    let mut made = week();
+    sized(&mut made);
+    let page = page(&made, &Going::default());
+    // Opus 5.6 wrote the most, so its token is the one size.
+    let said = "In one size: every token as a token of Opus 5.6, which holds 3.0 characters";
+    assert_eq!(
+        (page.one_size.is_known, page.one_size.said.as_str()),
+        (true, said)
+    );
+    let written = &page.flow.sides[0];
+    let model = |name: &str| {
+        let found = written.columns[1].iter().find(|node| node.name == name);
+        found
+            .unwrap_or_else(|| panic!("{name} is no model of the flow"))
+            .tokens
+            .clone()
+    };
+    // In seven days each model has 10 replies of 5,000 tokens, Opus 5.6 20
+    // more of 100 and Fable 5.2 20 more of 80.
+    let opus = model("Opus 5.6, high");
+    assert_eq!(
+        (opus.n, opus.one.as_ref().map(|one| one.n)),
+        (52_000.0, Some(52_000.0))
+    );
+    // A token of Fable 5.2 holds 2.5 characters: five sixths of one of 3.
+    let fable = model("Fable 5.2, high");
+    assert_eq!(
+        (fable.n, fable.one.as_ref().map(|one| one.n)),
+        (51_600.0, Some(43_000.0))
+    );
+    let argon = model("Gemini 4 Argon, high")
+        .one
+        .expect("what is said in its place");
+    assert_eq!(
+        (argon.short.as_str(), argon.whole.as_str()),
+        ("—", "not in one size: too few replies of Gemini 4 Argon")
+    );
+    let all = written.whole.one.as_ref().expect("the sum in one size");
+    assert_eq!(
+        all.whole,
+        "95,000 tokens in one size, without Gemini 4 Argon, unheard-of: too few replies"
+    );
+    // While no model has a size, nothing is in one size and the page says so.
+    let none = page_of(&week());
+    assert!(!none.one_size.is_known);
+    assert_eq!(
+        none.one_size.said,
+        "Nothing is in one size: no model has a size, too few replies"
     );
     assert_eq!(
-        flow.left_out.as_deref(),
-        Some("Without 2.4M tokens of unheard-of, whose rates are not known.")
+        (none.flow.sides[0].whole.one.clone(), &none.flow.left_out),
+        (None, &None)
     );
+}
+
+/// How many boxes have each tone, the worst first.
+fn counted(page: &Today) -> Vec<(Tone, u32)> {
+    page.counts
+        .iter()
+        .map(|count| (count.tone, count.n))
+        .collect()
 }
 
 fn one_box(page: &Today, name: &str) -> (Tone, String, String) {
@@ -126,11 +242,8 @@ fn one_box(page: &Today, name: &str) -> (Tone, String, String) {
 fn a_quiet_world_is_not_broken_and_needs_no_look() {
     let made = week();
     let page = page(&made, &Going::default());
-    assert_eq!(
-        (page.headline.as_str(), page.tone),
-        ("Nothing is broken. Nothing needs a look.", Tone::Good)
-    );
-    assert_eq!(page.running.title, "Running now: 1 session");
+    assert_eq!(counted(&page), [(Tone::Good, 8)]);
+    assert_eq!((page.running.cards.len(), &page.running.none), (1, &None));
     assert_eq!(page.running.cards[0].bars.len(), 24);
     assert_eq!(page.running.cards[0].context_said, "23%");
     assert_eq!((page.boxes.len(), page.operator.tiles.len()), (8, 8));
@@ -152,18 +265,12 @@ fn what_does_not_answer_is_said_and_never_up_to_date() {
         "Claude Code gives no answer".into(),
     );
     assert_eq!(one_box(&silent, "Adapters"), adapters);
-    assert_eq!(
-        silent.headline,
-        "Nothing is broken. Nothing needs a look. Not known: Capture, Adapters."
-    );
+    assert_eq!(counted(&silent), [(Tone::NotKnown, 2), (Tone::Good, 6)]);
     let known = made.outside.adapters.get_mut(&agent).unwrap();
     known.take(Ok(Stands::Stopped), at(0), pace);
     let stopped = page(&made, &Going::default());
     assert_eq!(one_box(&stopped, "Adapters").2, "Claude Code does not run");
-    assert_eq!(
-        stopped.headline,
-        "2 things are broken: Capture, Adapters. Nothing needs a look."
-    );
+    assert_eq!(counted(&stopped), [(Tone::Bad, 2), (Tone::Good, 6)]);
     let behind = Stands::Behind {
         bytes: 1_234,
         since: at(-600),
@@ -219,36 +326,11 @@ fn titles(page: &Today) -> Vec<&str> {
     page.advice.iter().map(|one| one.title.as_str()).collect()
 }
 
-fn said(page: &Today, title: &str) -> (String, String, String) {
+/// The amount and the sentence of one row, with the tokens as counted.
+fn said(page: &Today, title: &str) -> (String, String) {
     let one = page.advice.iter().find(|one| one.title == title);
     let one = one.unwrap_or_else(|| panic!("{title} is not among {:?}", titles(page)));
-    (one.amount.clone(), one.cost_said.clone(), one.text.clone())
-}
-
-#[test]
-fn the_same_tokens_on_the_other_model_are_named_from_a_dollar_on() {
-    let world = |written| {
-        let mut made = Made::new();
-        made.products(&["kite"]);
-        made.reply("one", ("r1", -60), |piece| {
-            on("kite", "7-a")(piece);
-            piece.model = Some("claude-fable-5-2".into());
-            piece.tokens.written = written;
-        });
-        page(&made, &Going::default())
-    };
-    // 40 dollars a million against 20: a dollar is saved from 50,000 on.
-    assert!(titles(&world(49_999)).is_empty());
-    let expected = (
-        "50k tokens in 24 hours",
-        "Estimated cost $2.0; the same tokens on Opus 5.6, $1.0",
-        "It may need more or fewer tokens for this work, so try it on one part first.",
-    );
-    let said = said(&world(50_000), "Fable 5.2 on kite 7");
-    assert_eq!(
-        (said.0.as_str(), said.1.as_str(), said.2.as_str()),
-        expected
-    );
+    (one.amount.counted.clone(), one.text.counted.clone())
 }
 
 #[test]
@@ -276,18 +358,15 @@ fn a_context_filled_often_says_which_file_filled_it() {
     };
     let title = "Filling a context again and again";
     assert!(!titles(&world(4, 100)).contains(&title));
-    let (amount, cost, text) = said(&world(5, 100), title);
-    assert_eq!(
-        (amount.as_str(), cost.as_str()),
-        ("1.0M tokens stored", "Estimated cost $8.0")
-    );
+    let (amount, text) = said(&world(5, 100), title);
+    assert_eq!(amount, "1.0M tokens stored");
     assert_eq!(text, "No product filled its context 5 times in 1 reply and stored 1.0M tokens. Most of what it read is long.txt, in 1 read. A session that needs one part should load one part.");
-    let (_, _, text) = said(&world(5, 99), title);
+    let (_, text) = said(&world(5, 99), title);
     assert!(!text.contains("Most of what it read"), "{text}");
 }
 
 #[test]
-fn coming_back_after_a_pause_and_long_contexts_are_said_with_their_cost() {
+fn coming_back_after_a_pause_and_long_contexts_are_said_with_their_tokens() {
     let world = |pause: i64, stored: u64| {
         let mut made = Made::new();
         made.reply("one", ("r0", -3 * DAY), |_| {});
@@ -304,14 +383,8 @@ fn coming_back_after_a_pause_and_long_contexts_are_said_with_their_cost() {
     for (pause, stored) in [(3_600, 60_000), (3_601, 50_000)] {
         assert!(!titles(&world(pause, stored)).contains(&title));
     }
-    let (amount, cost, text) = said(&world(3_601, 100_000), title);
-    assert_eq!(
-        (amount.as_str(), cost.as_str()),
-        (
-            "100k tokens stored again in 24 hours",
-            "Estimated cost $0.8"
-        )
-    );
+    let (amount, text) = said(&world(3_601, 100_000), title);
+    assert_eq!(amount, "100k tokens stored again in 24 hours");
     assert_eq!(
         text,
         "2 times in 30 days. Empty the context before a long break."
@@ -319,15 +392,13 @@ fn coming_back_after_a_pause_and_long_contexts_are_said_with_their_cost() {
     assert!(!titles(&world(0, 150_000)).contains(&"Long contexts"));
     let mut made = Made::new();
     made.reply("one", ("r1", -60), |piece| piece.tokens.cached = 1_150_000);
-    let (amount, cost, text) = said(&page(&made, &Going::default()), "Long contexts");
-    assert_eq!(
-        (amount.as_str(), cost.as_str()),
-        (
-            "1.0M tokens read above 150k in 24 hours",
-            "Estimated cost $0.2"
-        )
-    );
-    assert_eq!(text, "No context was emptied in that time.");
+    made.reply("one", ("r2", -50), |piece| piece.tokens.cached = 150_000);
+    made.reply("two", ("r3", -40), |piece| piece.tokens.cached = 400_000);
+    let (amount, text) = said(&page(&made, &Going::default()), "Long contexts");
+    // A million above the 150,000 in one reply, 250,000 in another, none in
+    // the one that read just 150,000.
+    assert_eq!(amount, "1.2M tokens read above 150k in 24 hours");
+    assert_eq!(text, "In 2 replies of 2 sessions.");
 }
 
 #[test]
@@ -353,7 +424,6 @@ fn a_product_waits_on_its_commands_from_two_hours_on_and_stands_last() {
     );
     let expected = (
         "2 h in 7 days".into(),
-        "Time, not tokens".into(),
         "They ran 2.0 hours, the models worked 0.0.".into(),
     );
     assert_eq!(said(&page, "kite waits on its commands"), expected);

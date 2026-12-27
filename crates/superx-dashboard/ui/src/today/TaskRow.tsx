@@ -4,6 +4,7 @@ import type { Row } from '../generated/Row'
 import { Stack } from '../charts/Stack'
 import { Num } from '../parts/Num'
 import { Opener } from '../parts/Opener'
+import { Said } from '../parts/Said'
 import { Sign, StateDot } from '../parts/Sign'
 
 /** One task; opened, its branches under it. */
@@ -31,7 +32,9 @@ export function TaskRow({ task, most }: { task: Row; most: number }) {
           <b>
             <Num of={task.written} />
           </b>{' '}
-          <span className="small">{task.today}</span>
+          <span className="small">
+            <Said of={task.today} />
+          </span>
           <Stack parts={task.parts} of={most} width={170} height={10} whole={task.written.whole} />
         </td>
         <td>
@@ -83,7 +86,9 @@ function Cells({ of }: { of: Branch }) {
       <td>
         {of.state && <StateDot state={of.state} />} <span className="small">{of.minds}</span>
       </td>
-      <td>{of.tokens}</td>
+      <td>
+        <Said of={of.tokens} />
+      </td>
       <td className="small">{of.thinking}</td>
       <td className="right">{of.replies}</td>
     </>

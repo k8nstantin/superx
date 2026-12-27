@@ -74,6 +74,30 @@ impl Tokens {
     }
 }
 
+/// What a reply wrote, as far as the size of a token asks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Wrote {
+    /// The characters of its text.
+    pub chars: u64,
+    /// Whether it called a tool.
+    pub called: bool,
+    /// Whether its lines hold thinking, for an agent whose lines do not count
+    /// the tokens of it; none for an agent whose lines do ([`Tokens::thinking`]).
+    pub thought: Option<bool>,
+}
+
+impl Wrote {
+    /// Takes in another line of the same reply.
+    fn join(&mut self, more: Self) {
+        self.chars = self.chars.saturating_add(more.chars);
+        self.called |= more.called;
+        self.thought = match (self.thought, more.thought) {
+            (Some(one), Some(other)) => Some(one || other),
+            (one, other) => one.or(other),
+        };
+    }
+}
+
 /// One line of a reply: its blocks come one to a line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Piece {
@@ -93,6 +117,8 @@ pub struct Piece {
     pub branch: Option<Text>,
     /// Its tokens, as this line counts them.
     pub tokens: Tokens,
+    /// What it wrote; of a reply, what all its lines wrote together.
+    pub wrote: Wrote,
     /// Whether the agent ended its turn with it.
     pub ends_turn: bool,
 }
@@ -301,6 +327,7 @@ impl Session {
         };
         reply.last = reply.last.max(piece.at);
         reply.piece.ends_turn |= piece.ends_turn;
+        reply.piece.wrote.join(piece.wrote);
         let weight = |t: &Tokens| (t.written, t.read());
         if weight(&piece.tokens) > weight(&reply.piece.tokens) {
             reply.piece.tokens = piece.tokens;

@@ -11,4 +11,8 @@ n: number | null,
 /**
  * As it is shown.
  */
-said: string, };
+said: string, 
+/**
+ * Of tokens: as it is shown in one size.
+ */
+one: string | null, };

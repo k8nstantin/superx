@@ -12,6 +12,8 @@ export type Mark = {
   /** Where its words stand. */
   x: number
   y: number
+  /** The address a click on it opens, where it has its own. */
+  opens?: string | null
 }
 
 type Props = {
@@ -20,6 +22,10 @@ type Props = {
   height: number
   marks: Mark[]
   minWidth?: number
+  /** The address a click on the drawing opens. */
+  opens?: string | null
+  /** What is drawn under the marks. */
+  under?: ReactNode
   /** What is drawn over the marks: lines and names. */
   children?: ReactNode
 }
@@ -34,7 +40,7 @@ const NEAR_TOP = 0.35
  * A drawing whose marks say what they are, to the pointer and, one after the
  * other with the arrow keys, to the keyboard.
  */
-export function Chart({ label, width, height, marks, minWidth, children }: Props) {
+export function Chart({ label, width, height, marks, minWidth, opens, under, children }: Props) {
   const [looked, setLooked] = useState<Looked | null>(null)
   const mark = looked === null ? undefined : marks[looked.place]
   const onKeyDown = (event: KeyboardEvent) => {
@@ -51,24 +57,39 @@ export function Chart({ label, width, height, marks, minWidth, children }: Props
     if (!box) return
     setLooked({ place, left: (event.clientX - box.left) / box.width, top: (event.clientY - box.top) / box.height })
   }
+  const go = (to: string | null | undefined) => {
+    if (to) window.location.assign(to)
+  }
+  const onEnter = (event: KeyboardEvent) => {
+    if (event.key === 'Enter') go(mark?.opens ?? opens)
+    else onKeyDown(event)
+  }
   return (
     <div
-      className="chart"
+      className={opens ? 'chart opens' : 'chart'}
       style={{ minWidth }}
       role="group"
       aria-label={`${label}. The arrow keys go through it.`}
       tabIndex={0}
-      onKeyDown={onKeyDown}
+      onKeyDown={onEnter}
+      onClick={() => go(mark?.opens ?? opens)}
       onBlur={() => setLooked(null)}
       onPointerLeave={() => setLooked(null)}
     >
       <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+        {under}
         {marks.map((one, place) => (
           <path key={place} d={one.d} fill={one.fill} fillOpacity={place === looked?.place ? 1 : one.opacity} />
         ))}
         {children}
         {marks.map((one, place) => (
-          <path key={place} d={one.hit ?? one.d} fill="transparent" onPointerMove={onPointer(place)} />
+          <path
+            key={place}
+            d={one.hit ?? one.d}
+            fill="transparent"
+            className={one.opens ? 'opens' : undefined}
+            onPointerMove={onPointer(place)}
+          />
         ))}
       </svg>
       {mark && looked && <Words said={mark.hover} at={looked} />}

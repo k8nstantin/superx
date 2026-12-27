@@ -95,23 +95,29 @@ pub fn session(work: &Work<'_>, tasks: &[Task<'_, '_>], seen: &Seen<'_>) -> Stri
     title.map_or_else(|| place(&at), |title| format!("{}, {title}", place(&at)))
 }
 
-/// What the sums of a page leave out: tokens of models not in the table.
+/// The names of the models without a size whose bits are in `mask`.
+#[must_use]
+pub fn unsized_names(work: &Work<'_>, mask: u64) -> Vec<String> {
+    let name = |model: &Option<Text>| {
+        let row = work.model(model.as_deref());
+        let own = || model.as_deref().unwrap_or(NO_MODEL).to_string();
+        row.map_or_else(own, |row| row.name.clone())
+    };
+    work.sizes.without(mask).map(name).collect()
+}
+
+/// What the sums of a page leave out in one size: the tokens of models that
+/// have too few replies of text alone to have a size. None while nothing is in
+/// one size, which the page says once for all of it.
 #[must_use]
 pub fn left_out(work: &Work<'_>, sum: &Sum) -> Option<String> {
-    if sum.without_cost == 0 {
-        return None;
-    }
-    let unknown = work.replies.iter().filter(|worked| worked.cost.is_none());
-    let mut names: Vec<String> = unknown
-        .map(|worked| mind(work, &worked.mind).model)
-        .collect();
-    names.sort();
-    names.dedup();
-    Some(format!(
-        "Without {} tokens of {}, whose rates are not known.",
-        crate::say::tokens(sum.without_cost),
-        names.join(", ")
-    ))
+    let names = unsized_names(work, sum.without);
+    (work.sizes.one.is_some() && !names.is_empty()).then(|| {
+        format!(
+            "In one size without {}: too few replies to size.",
+            names.join(", ")
+        )
+    })
 }
 
 /// The ground of a product.

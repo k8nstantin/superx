@@ -2,12 +2,11 @@ import { useState } from 'react'
 import type { Consumption } from '../generated/Consumption'
 import { largest } from '../charts/shapes'
 import { Legend } from '../parts/Legend'
+import { Said } from '../parts/Said'
 import { Section } from '../parts/Section'
 import { Switch } from '../parts/Switch'
 import { type Longest, UsedRow } from './UsedRow'
 
-const LINE =
-  'Written, read and stored tokens weigh differently. The estimated cost puts them on one scale, from each model’s public rates. It is not your bill.'
 /** Rows shown before the button for all of them. */
 const FIRST = 12
 
@@ -26,10 +25,15 @@ export function ConsumptionSection({ consumption }: { consumption: Consumption }
     time: largest(rows.map((row) => row.time.n)),
     written: largest(rows.map((row) => row.written.n)),
     read: largest(rows.map((row) => row.read.n)),
-    cost: largest(rows.map((row) => row.cost?.n ?? 0)),
+    stored: largest(rows.map((row) => row.stored.n)),
   }
+  const title = (
+    <>
+      Consumption: <Said of={shown.whole} />
+    </>
+  )
   return (
-    <Section title={`Consumption: ${shown.whole}`} line={LINE}>
+    <Section title={title}>
       <div className="switches">
         <Switch name="By" of={by} chosen={way} choose={setWay} />
         <Switch name="Over" of={spans.map((one) => one.name)} chosen={span} choose={setSpan} />
@@ -42,7 +46,7 @@ export function ConsumptionSection({ consumption }: { consumption: Consumption }
               <th scope="col">Time</th>
               <th scope="col">Tokens written</th>
               <th scope="col">Tokens read</th>
-              <th scope="col">Estimated cost</th>
+              <th scope="col">Tokens stored</th>
             </tr>
           </thead>
           <tbody>

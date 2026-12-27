@@ -9,7 +9,7 @@ export type Band = {
  */
 column: number, 
 /**
- * Its place in that column, and in the next.
+ * Its place in that column.
  */
 from: number, 
 /**
@@ -17,9 +17,13 @@ from: number,
  */
 to: number, 
 /**
- * Its estimated cost, which is its width.
+ * Its tokens as counted, which are its width.
  */
-cost: number, 
+tokens: number, 
+/**
+ * Whether a session that runs now feeds it.
+ */
+is_live: boolean, 
 /**
  * Its names and numbers.
  */

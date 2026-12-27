@@ -1,5 +1,5 @@
 use super::*;
-use crate::facts::{Fact, Given, Line, Tokens};
+use crate::facts::{Fact, Given, Line};
 use crate::made::{asked, at, done, on, piece, Made, DAY};
 
 fn secs(span: TimeDelta) -> i64 {
@@ -149,7 +149,12 @@ fn a_result_that_names_no_call_is_of_the_newest_reply_before_it() {
         work.replies[1].mind, work.replies[0].mind,
         "of the model before it"
     );
-    assert_eq!(work.replies[1].cost, None, "a model without a row");
+    let label = crate::labels::mind(&work, &work.replies[1].mind);
+    assert_eq!(
+        (label.model.as_str(), label.colour.as_str()),
+        ("m", crate::labels::NO_ROW),
+        "a model without a row is named by its id"
+    );
 }
 
 #[test]
@@ -176,28 +181,4 @@ fn a_session_runs_waits_or_has_ended() {
     made.turn("one", 3440, "more");
     assert_eq!(state(&made, 3441), State::Running);
     assert_eq!(state(&made, 3440 + DAY), State::Ended);
-}
-
-#[test]
-fn a_reply_costs_by_its_models_row() {
-    let mut made = Made::new();
-    made.reply("one", ("r1", 0), |piece| {
-        piece.tokens = Tokens {
-            new: 1_000_000,
-            cached: 1_000_000,
-            stored_hour: 1_000_000,
-            stored_five: 1_000_000,
-            written: 1_000_000,
-            thinking: Some(250_000),
-        };
-    });
-    let work = made.work(1);
-    let cost = work.replies[0].cost.unwrap();
-    let expected = Cost {
-        storing: 13.0,
-        writing: 15.0,
-        thinking: 5.0,
-        reading: 4.2,
-    };
-    assert_eq!(cost, expected);
 }

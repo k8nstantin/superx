@@ -1,17 +1,21 @@
 //! The facts of one moment, each reply with what is not in its own lines: its
-//! model, its product and task, the time it took and its estimated cost.
+//! model, its product and task, the time it took, and what its tokens are in
+//! one size.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::facts::{Asked, Done, Facts, Piece, Reply, Session, SessionName, Text};
+use crate::models::Model;
 use crate::outside::Outside;
 use crate::params::Params;
 use crate::product::task_of;
-use crate::rates::{Cost, Model};
+use crate::say::{Amount, Size, Twice};
+use crate::size::{Scale, Sizes};
 use crate::states::{state, Last, State};
-use crate::time::Zone;
+use crate::sums::Both;
+use crate::time::{window, Zone};
 
 /// A model's answer that took longer, while it wrote next to nothing, was this
 /// Mac asleep.
@@ -60,8 +64,8 @@ pub struct Worked<'a> {
     pub mind: Mind,
     /// What it is of.
     pub place: Place,
-    /// Its estimated cost; none for a model that is not in the table.
-    pub cost: Option<Cost>,
+    /// What its tokens are against the one size.
+    pub scale: Scale,
     /// How long the model took.
     pub model_time: TimeDelta,
     /// How long its calls ran.
@@ -116,10 +120,13 @@ pub struct Seen<'a> {
     replies: std::ops::Range<usize>,
 }
 
-/// Every reply, turn and session of one moment.
+/// Every reply, turn and session of one moment: those of its window. What is
+/// older is held until it is forgotten, and is no part of it.
 pub struct Work<'a> {
     /// The moment.
     pub now: DateTime<Utc>,
+    /// The first moment of the window.
+    pub from: DateTime<Utc>,
     /// The clock on the wall.
     pub zone: Zone,
     /// The parameters in force.
@@ -132,6 +139,8 @@ pub struct Work<'a> {
     pub turns: Vec<Turned<'a>>,
     /// Every session.
     pub sessions: Vec<Seen<'a>>,
+    /// The size of each model's token, and the one size.
+    pub sizes: Sizes,
 }
 
 impl<'a> Work<'a> {
@@ -145,20 +154,24 @@ impl<'a> Work<'a> {
     ) -> Self {
         let mut work = Self {
             now,
+            from: window(zone, now, params.days),
             zone,
             params,
             outside,
             replies: Vec::new(),
             turns: Vec::new(),
             sessions: Vec::new(),
+            sizes: Sizes::default(),
         };
         let mains = mains(outside, params);
         for (name, session) in facts.sessions() {
-            let Some(last) = session.last else { continue };
+            let Some(last) = session.last.filter(|last| *last >= work.from) else {
+                continue;
+            };
             let from = work.replies.len();
             work.replies.extend(replies(name, session, &work, &mains));
             let own = work.replies.get(from..).unwrap_or(&[]);
-            work.turns.extend(turns(name, session, own));
+            work.turns.extend(turns((name, session), own, work.from));
             let last = last_of(last, session, own, &params.asking);
             let state = state(last, now, params.quiet);
             work.sessions.push(Seen {
@@ -170,6 +183,10 @@ impl<'a> Work<'a> {
             });
         }
         work.turns.sort_by_key(|turn| turn.at);
+        work.sizes = Sizes::of(&work.replies, &params.size);
+        for worked in &mut work.replies {
+            worked.scale = work.sizes.scale(&worked.mind.model);
+        }
         work
     }
 
@@ -203,6 +220,25 @@ impl<'a> Work<'a> {
     pub fn model(&self, id: Option<&str>) -> Option<&'a Model> {
         row(self.params, id)
     }
+
+    /// A number of tokens as the pages show it, the same in one size beside
+    /// it. While no model has a size, nothing is in one size.
+    #[must_use]
+    pub fn amount(&self, both: Both) -> Amount {
+        if self.sizes.one.is_none() {
+            return Amount::tokens(both.n);
+        }
+        let without = crate::labels::unsized_names(self, both.without);
+        // Nothing left out and nothing sized is nothing at all: 0 in any size.
+        let one = both.one.or(without.is_empty().then_some(0.0));
+        Amount::sized(both.n, one, &without)
+    }
+
+    /// A sentence with numbers of tokens in it, said in each size.
+    #[must_use]
+    pub fn twice(&self, form: impl Fn(Size) -> String) -> Twice {
+        Twice::say(self.sizes.one.is_some(), form)
+    }
 }
 
 fn row<'a>(params: &'a Params, id: Option<&str>) -> Option<&'a Model> {
@@ -230,7 +266,8 @@ fn replies<'a>(
     mains: &HashMap<Text, String>,
 ) -> Vec<Worked<'a>> {
     let mut calls = calls(session);
-    let mut ordered: Vec<&Reply> = session.replies.values().collect();
+    let in_window = |reply: &&Reply| reply.last >= work.from;
+    let mut ordered: Vec<&Reply> = session.replies.values().filter(in_window).collect();
     ordered.sort_by_key(|reply| (reply.piece.at, &reply.piece.id));
     let products = products(&ordered, work);
     let mut model = None;
@@ -248,12 +285,11 @@ fn replies<'a>(
         let model_time = model_time(session, reply, before);
         let slept = is_asleep(model_time, piece.tokens.written);
         let calls: Vec<Called<'_>> = calls.remove(&piece.id).into_iter().flatten().collect();
-        let row = row(work.params, mind.model.as_deref());
         worked.push(Worked {
             session: name,
             reply,
             place: Place { product, task },
-            cost: row.map(|row| row.cost(piece.at, &piece.tokens)),
+            scale: Scale::Without(0),
             model_time: if slept { TimeDelta::zero() } else { model_time },
             command_time: command_time(reply, &calls, &work.params.asking),
             slept,
@@ -392,11 +428,11 @@ fn asks(called: &Called<'_>, asking: &[String]) -> bool {
     asking.iter().any(|tool| **tool == *called.asked.tool)
 }
 
-/// The turns of a session, each with the first reply after it.
+/// The turns of a session from `from` on, each with the first reply after it.
 fn turns<'a>(
-    name: &'a SessionName,
-    session: &'a Session,
+    (name, session): (&'a SessionName, &'a Session),
     replies: &[Worked<'a>],
+    from: DateTime<Utc>,
 ) -> Vec<Turned<'a>> {
     let is_own = |worked: &&Worked<'a>| worked.reply.piece.helper.is_none();
     let own: Vec<&Worked<'a>> = replies.iter().filter(is_own).collect();
@@ -411,7 +447,8 @@ fn turns<'a>(
             place: answer.map_or_else(Place::default, |worked| worked.place.clone()),
         }
     };
-    session.turns.iter().map(turned).collect()
+    let in_window = session.turns.iter().filter(|(at, _)| *at >= from);
+    in_window.map(turned).collect()
 }
 
 /// The last reply of the session's own agent.

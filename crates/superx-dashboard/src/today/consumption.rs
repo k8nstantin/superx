@@ -1,5 +1,5 @@
-//! What was used: time, tokens and their estimated cost, by model, product,
-//! task, session or hour, over a day, a week or thirty days.
+//! What was used: time, and tokens written, read and stored, by model,
+//! product, task, session or hour, over a day, a week or thirty days.
 
 use std::collections::BTreeMap;
 
@@ -9,10 +9,9 @@ use ts_rs::TS;
 
 use crate::board::{month, LAST_DAY, WEEK};
 use crate::labels;
-use crate::rates::Cost;
-use crate::say::{percent, tokens, Amount};
-use crate::sums::{share, Sum};
-use crate::today::{flow::KINDS, running::thinking, Kind, Page, Part};
+use crate::say::{percent, Amount, Size, Twice};
+use crate::sums::{share, Both, Sum};
+use crate::today::{flow, running::thinking, Kind, Page, Part};
 use crate::work::Worked;
 
 /// The section.
@@ -23,7 +22,7 @@ pub struct Consumption {
     pub by: Vec<String>,
     /// The spans, in the order of the buttons.
     pub spans: Vec<Span>,
-    /// The kinds of tokens and their colours, for the bars of the cost.
+    /// The kinds of tokens and their colours, for the bars.
     pub kinds: Vec<Kind>,
 }
 
@@ -34,8 +33,8 @@ pub struct Span {
     /// Its name.
     pub name: String,
     /// All that was used in it.
-    pub whole: String,
-    /// The tokens the costs leave out.
+    pub whole: Twice,
+    /// The models that what is in one size leaves out.
     pub left_out: Option<String>,
     /// The rows, for each way of making them.
     pub tables: Vec<Vec<Used>>,
@@ -66,13 +65,13 @@ pub struct Used {
     /// The same, as the one part of its bar.
     pub read_parts: Vec<Part>,
     /// How many for each reply.
-    pub read_said: String,
-    /// The estimated cost; none when no rate is known.
-    pub cost: Option<Amount>,
-    /// Its parts by kind of token.
-    pub cost_parts: Vec<Part>,
-    /// The largest of them.
-    pub cost_said: String,
+    pub read_said: Twice,
+    /// Tokens put into the store.
+    pub stored: Amount,
+    /// The same, as the one part of its bar.
+    pub stored_parts: Vec<Part>,
+    /// Its share of the tokens read.
+    pub stored_said: String,
     /// Its second level.
     pub rows: Vec<Used>,
 }
@@ -105,14 +104,10 @@ pub(super) fn consumption(page: &Page<'_, '_>) -> Consumption {
         ("7 days", now - WEEK),
         ("30 days", month(page.work.zone, now)),
     ];
-    let kind = |(name, colour, ..): &(&str, &str, _, _)| Kind {
-        name: (*name).to_string(),
-        colour: (*colour).to_string(),
-    };
     Consumption {
         by: WAYS.iter().map(|(_, name)| (*name).to_string()).collect(),
         spans: spans.map(|(name, from)| span(page, name, from)).to_vec(),
-        kinds: KINDS.iter().map(kind).collect(),
+        kinds: flow::kinds(),
     }
 }
 
@@ -120,14 +115,21 @@ fn span(page: &Page<'_, '_>, name: &str, from: DateTime<Utc>) -> Span {
     let replies: Vec<&Worked<'_>> = page.work.since(from).collect();
     let sum = Sum::of(replies.iter().copied());
     let names = session_names(page);
+    let amount = |both: Both| page.work.amount(both);
+    let (written, read) = (amount(sum.written_both()), amount(sum.read_both()));
+    let stored = amount(sum.stored_both());
+    let whole = |size: Size| {
+        format!(
+            "{} of work, {} tokens written, {} read, {} stored",
+            Amount::time(sum.working_time()).short,
+            size.of(&written),
+            size.of(&read),
+            size.of(&stored)
+        )
+    };
     Span {
         name: name.to_string(),
-        whole: format!(
-            "{} of work, {} tokens written, {} read",
-            Amount::time(sum.working_time()).short,
-            tokens(sum.written),
-            tokens(sum.read)
-        ),
+        whole: page.work.twice(whole),
         left_out: labels::left_out(page.work, &sum),
         tables: WAYS
             .iter()
@@ -181,15 +183,11 @@ fn rows(page: &Page<'_, '_>, replies: &[&Worked<'_>], by: By, names: &Names) -> 
     let second = if by == By::Mind { By::Task } else { By::Mind };
     let open = |((name, colour), group): (Key, Vec<&Worked<'_>>)| {
         let inner = grouped(page, &group, second, names);
-        let inner = inner.into_iter().map(|((name, colour), group)| {
-            used(name, colour, &Sum::of(group.iter().copied()), Vec::new())
-        });
-        used(
-            name,
-            colour,
-            &Sum::of(group.iter().copied()),
-            inner.collect(),
-        )
+        let inner = inner
+            .into_iter()
+            .map(|(key, group)| used(page, key, &Sum::of(group.iter().copied()), Vec::new()));
+        let sum = Sum::of(group.iter().copied());
+        used(page, (name, colour), &sum, inner.collect())
     };
     grouped(page, replies, by, names)
         .into_iter()
@@ -197,8 +195,8 @@ fn rows(page: &Page<'_, '_>, replies: &[&Worked<'_>], by: By, names: &Names) -> 
         .collect()
 }
 
-/// `replies` by their keys: the hours in their order, all else by the estimated
-/// cost, the largest first.
+/// `replies` by their keys: the hours in their order, all else by the tokens
+/// written, the most first, and by those read where they are as many.
 fn grouped<'r, 'a>(
     page: &Page<'_, '_>,
     replies: &[&'r Worked<'a>],
@@ -212,40 +210,38 @@ fn grouped<'r, 'a>(
     }
     let mut groups: Vec<_> = groups.into_values().collect();
     if by != By::Hour {
-        let size = |group: &[&Worked<'_>]| {
+        groups.sort_by_cached_key(|(_, group)| {
             let sum = Sum::of(group.iter().copied());
-            (sum.cost.total(), sum.written as f64)
-        };
-        groups.sort_by(|(_, a), (_, b)| {
-            let (a, b) = (size(a), size(b));
-            b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1))
+            std::cmp::Reverse((sum.written, sum.read))
         });
     }
     groups
 }
 
 /// The colours of the bars, those of the kinds of tokens: what a model makes,
-/// what it thinks, and what is read or waited for.
-const MADE: &str = "#8FB0FF";
-const THOUGHT: &str = "#5B82F0";
-const TAKEN: &str = "#4C64B4";
+/// what it thinks, what is read or waited for, and what is stored.
+const MADE: &str = flow::WRITING;
+const THOUGHT: &str = flow::THINKING;
+const TAKEN: &str = flow::READING;
+const KEPT: &str = flow::STORING;
 
+/// A part of a bar; of tokens, with the same in one size in its hover.
 fn part(name: &str, colour: &str, amount: &Amount) -> Part {
     Part {
         n: amount.n,
         colour: colour.to_string(),
-        hover: format!("{name}: {}", amount.short),
+        hover: format!("{name}: {}{}", amount.short, amount.beside()),
     }
 }
 
-fn used(name: String, colour: Option<String>, sum: &Sum, rows: Vec<Used>) -> Used {
+fn used(page: &Page<'_, '_>, (name, colour): Key, sum: &Sum, rows: Vec<Used>) -> Used {
+    let amount = |both: Both| page.work.amount(both);
     let (model, commands) = (Amount::time(sum.model_time), Amount::time(sum.command_time));
-    let text = Amount::tokens(sum.written.saturating_sub(sum.thinking));
-    let read = Amount::tokens(sum.read);
-    let cost_part = |(name, colour, of, _): &(&str, &str, fn(&Cost) -> f64, _)| {
-        part(name, colour, &Amount::cost(of(&sum.cost)))
-    };
-    let is_known = sum.cost.total() > 0.0 || sum.without_cost == 0;
+    let (read, stored) = (amount(sum.read_both()), amount(sum.stored_both()));
+    let each = sum.read.checked_div(sum.replies).map(|each| {
+        let one = sum.one.read / sum.replies as f64;
+        amount(sum.both(each, one))
+    });
     Used {
         name,
         colour,
@@ -259,38 +255,24 @@ fn used(name: String, colour: Option<String>, sum: &Sum, rows: Vec<Used>) -> Use
             part("Model", MADE, &model),
             part("Commands", TAKEN, &commands),
         ],
-        written: Amount::tokens(sum.written),
+        written: amount(sum.written_both()),
         written_parts: vec![
-            part("Text and code", MADE, &text),
-            part("Thinking", THOUGHT, &Amount::tokens(sum.thinking)),
+            part("Text and code", MADE, &amount(sum.text_both())),
+            part("Thinking", THOUGHT, &amount(sum.thinking_both())),
         ],
         written_said: thinking(sum),
         read_parts: vec![part("Read", TAKEN, &read)],
+        read_said: page.work.twice(|size| match &each {
+            Some(each) => format!("{} for each reply", size.of(each)),
+            None => String::new(),
+        }),
         read,
-        read_said: match sum.read.checked_div(sum.replies) {
-            Some(each) => format!("{} for each reply", tokens(each)),
+        stored_parts: vec![part("Stored", KEPT, &stored)],
+        stored_said: match share(sum.stored as f64, sum.read as f64) {
+            Some(part) => format!("{} of what was read", percent(part)),
             None => String::new(),
         },
-        cost: is_known.then(|| Amount::cost(sum.cost.total())),
-        cost_said: largest(sum),
-        cost_parts: KINDS.iter().map(cost_part).collect(),
+        stored,
         rows,
-    }
-}
-
-/// `61% storing`: the largest part of a cost.
-fn largest(sum: &Sum) -> String {
-    let parts = [
-        (sum.cost.storing, "storing"),
-        (sum.cost.writing, "writing"),
-        (sum.cost.thinking, "thinking"),
-        (sum.cost.reading, "reading"),
-    ];
-    let of = parts.iter().max_by(|(a, _), (b, _)| a.total_cmp(b));
-    let share = of.and_then(|(part, word)| Some((share(*part, sum.cost.total())?, word)));
-    match share {
-        Some((share, word)) => format!("{} {word}", percent(share)),
-        None if sum.without_cost > 0 => "its rates are not known".to_string(),
-        None => String::new(),
     }
 }

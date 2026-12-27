@@ -3,12 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 
-use crate::board::{LEAST_OF_YOURS, LEAST_TURNS, SLOT};
+use crate::board::{DAYS, LAST_DAY, LEAST_OF_YOURS, LEAST_TURNS, SLOT};
 use crate::ground::Ground;
-use crate::sums::{share, Sum};
-use crate::time::sittings;
+use crate::sums::{share, Both, Sum};
+use crate::time::{last_days, middle, sittings};
 use crate::work::Work;
 
 /// What happened from one moment to another.
@@ -32,6 +32,8 @@ pub struct Day {
     pub takers: u64,
     /// Lines that landed and stayed; none when nothing landed.
     pub stayed: Option<i64>,
+    /// Tokens written.
+    pub written: Both,
 }
 
 impl Day {
@@ -66,13 +68,15 @@ impl Day {
         let landings = grounds.iter().flat_map(Ground::own_landings);
         let landings: Vec<_> = landings.filter(|landing| is_in(landing.at)).collect();
         let stayed = landings.iter().map(|landing| landing.stayed()).sum();
+        let sum = Sum::of(replies());
         Self {
             yours: sat.iter().sum(),
             longest: sat.iter().max().copied().unwrap_or(TimeDelta::zero()),
             agents: slots.iter().map(|_| SLOT).sum(),
             turns: count,
             stops: crate::len64(stops.filter(|at| is_in(**at)).count()),
-            work: Sum::of(replies()).working_time(),
+            work: sum.working_time(),
+            written: sum.written_both(),
             landings: crate::len64(landings.len()),
             takers: crate::len64(landings.iter().filter(|landing| landing.takes_out).count()),
             stayed: (!landings.is_empty()).then_some(stayed),
@@ -102,6 +106,63 @@ impl Day {
     fn enough_turns(&self) -> Option<f64> {
         (self.turns >= LEAST_TURNS).then_some(self.turns as f64)
     }
+
+    /// The lines that stayed for a million tokens written, the tokens as
+    /// counted and in one size; none for a span with under `least` written.
+    #[must_use]
+    pub fn lines_for_a_million(&self, least: u64) -> Option<(f64, Option<f64>)> {
+        if self.written.n < least.max(1) {
+            return None;
+        }
+        let lines = self.stayed.unwrap_or(0) as f64;
+        let of = |tokens: f64| lines / tokens * 1e6;
+        let one = self.written.one.filter(|one| *one > 0.0);
+        Some((of(self.written.n as f64), one.map(of)))
+    }
+}
+
+/// The last 24 hours, and each day of the longest span.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Days {
+    /// The last 24 hours.
+    pub last: Day,
+    /// Each day, the oldest first; the last is today.
+    pub each: Vec<(NaiveDate, Day)>,
+}
+
+impl Days {
+    /// The days that end at the moment of `work`.
+    #[must_use]
+    pub fn of(work: &Work<'_>, grounds: &[Ground<'_>]) -> Self {
+        let to = work.now + TimeDelta::seconds(1);
+        let day = |day: NaiveDate| {
+            let next = day.succ_opt().unwrap_or(day);
+            let (from, to) = (work.zone.start_of(day), work.zone.start_of(next));
+            (day, Day::of(work, grounds, from, to))
+        };
+        let each = last_days(work.zone, work.now, DAYS).into_iter();
+        Self {
+            last: Day::of(work, grounds, work.now - LAST_DAY, to),
+            each: each.map(day).collect(),
+        }
+    }
+
+    /// The usual day of a measure: its middle value over the whole days
+    /// before today that have one.
+    #[must_use]
+    pub fn usual(&self, of: impl Fn(&Day) -> Option<f64>) -> Option<f64> {
+        let before = self.each.split_last().map_or(&[][..], |(_, before)| before);
+        middle(before.iter().filter_map(|(_, day)| of(day)).collect())
+    }
+}
+
+/// Where the bars of a measure stop: four times its usual day, rounded up to
+/// one figure.
+#[must_use]
+pub fn stop_at(usual: f64) -> Option<f64> {
+    let four = usual * 4.0;
+    let figure = 10_f64.powf(four.log10().floor());
+    (four > 0.0).then(|| (four / figure).ceil() * figure)
 }
 
 #[cfg(test)]

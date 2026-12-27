@@ -23,7 +23,8 @@
 //!   [`commands`] is the one way out to other programs, [`known`] what each
 //!   source said last and [`outside`] all of it;
 //! - [`work`] joins the two: every reply with its product, its task, its time
-//!   and its estimated cost, at one moment; [`sums`] adds replies up;
+//!   and what its tokens are in one size, at one moment; [`sums`] adds
+//!   replies up; [`size`] is the size of each model's token;
 //!   [`ground`] is what landed of a product and its pull requests; [`tasks`]
 //!   its tasks and [`stage`] where each stands; [`say`] writes a number as
 //!   the pages show it and [`labels`] what a model, a task and a session are
@@ -32,7 +33,7 @@
 //!   sections, [`days`] the measures of a day, [`board`] what the approved
 //!   pages fix;
 //! - [`params`] the parameters, [`waits`] every wait, [`time`] the clock on
-//!   the wall, [`rates`] the estimated cost, [`states`] whether a session
+//!   the wall, [`models`] the table of models, [`states`] whether a session
 //!   runs.
 
 use std::future::Future;
@@ -50,6 +51,7 @@ pub mod counts;
 pub mod cursor;
 pub mod daemon;
 pub mod days;
+pub mod doors;
 pub mod facts;
 pub mod first;
 pub mod git;
@@ -66,14 +68,15 @@ pub mod looks;
 #[cfg(test)]
 #[path = "tests/made.rs"]
 pub(crate) mod made;
+pub mod models;
 pub mod names;
 pub mod outside;
 pub mod params;
 pub mod product;
-pub mod rates;
 pub mod read;
 pub mod say;
 pub mod serve;
+pub mod size;
 pub mod stage;
 pub mod start;
 pub mod states;

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
-use crate::facts::{Act, Asked, Done, Fact, Line, Piece, Text, Tokens};
+use crate::facts::{Act, Asked, Done, Fact, Line, Piece, Text, Tokens, Wrote};
 use crate::{counts, NotRead};
 
 /// How the text begins of a line that says the operator stopped the agent.
@@ -175,6 +175,7 @@ fn reply(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
             .clone()
             .filter(|name| &**name != NO_BRANCH && !name.is_empty()),
         tokens: message.usage.as_ref().map_or(Tokens::default(), tokens),
+        wrote: wrote(message),
         ends_turn: message.stop_reason.as_ref().is_some_and(ends),
     };
     let mut facts = vec![Fact::Reply(piece)];
@@ -184,6 +185,27 @@ fn reply(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
         }
     }
     Ok(facts)
+}
+
+/// What one line of a reply wrote. Whether the reply thought is its usage's to
+/// say, so it is not said here.
+fn wrote(message: &Message) -> Wrote {
+    let count = |text: &str| crate::len64(text.chars().count());
+    let blocks = blocks(message);
+    let texts = blocks.iter().filter(|block| block.r#type == "text");
+    let chars: u64 = texts
+        .filter_map(|block| block.text.as_deref())
+        .map(count)
+        .sum();
+    let alone = match &message.content {
+        Some(Content::Text(text)) => count(text),
+        Some(Content::Blocks(_)) | None => 0,
+    };
+    Wrote {
+        chars: chars + alone,
+        called: blocks.iter().any(|block| block.r#type == "tool_use"),
+        thought: None,
+    }
 }
 
 fn tokens(usage: &Usage) -> Tokens {

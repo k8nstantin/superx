@@ -7,10 +7,6 @@ import type { Kind } from "./Kind";
  */
 export type Contexts = { 
 /**
- * What it shows, and what storing takes of the whole.
- */
-line: string, 
-/**
  * The sessions, the most stored first.
  */
 sessions: Array<Filled>, 

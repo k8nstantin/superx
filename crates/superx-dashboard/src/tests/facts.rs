@@ -21,6 +21,11 @@ fn piece(id: &str, secs: i64, written: u64) -> Fact {
             written,
             ..Tokens::default()
         },
+        wrote: Wrote {
+            chars: written,
+            called: written == 20,
+            thought: None,
+        },
         ends_turn: written == 30,
     })
 }
@@ -101,6 +106,13 @@ fn a_reply_of_several_blocks_is_one_with_its_largest_count() {
         (at(5), at(9), 30)
     );
     assert!(reply.piece.ends_turn);
+    // What its three lines wrote, together.
+    let wrote = Wrote {
+        chars: 60,
+        called: true,
+        thought: None,
+    };
+    assert_eq!(reply.piece.wrote, wrote);
     assert!(held.calls["t1"].asked.is_some() && held.calls["t1"].done.is_some());
     assert_eq!(held.last, Some(at(12)));
 }

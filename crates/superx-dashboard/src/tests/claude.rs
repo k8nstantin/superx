@@ -64,6 +64,7 @@ fn a_block_of_a_reply_says_who_wrote_it_and_what_it_took() {
             written: 40,
             thinking: Some(25),
         },
+        wrote: Wrote::default(),
         ends_turn: false,
     };
     assert_eq!(piece, &wanted);
@@ -75,6 +76,28 @@ fn a_block_of_a_reply_says_who_wrote_it_and_what_it_took() {
             "{why}"
         );
     }
+}
+
+#[test]
+fn a_block_says_what_the_reply_wrote_for_the_size_of_a_token() {
+    let wrote = |block: Json| {
+        let said = facts("assistant", message(json!({ "content": [block] })));
+        match said.first() {
+            Some(Fact::Reply(piece)) => piece.wrote,
+            other => panic!("a reply, not {other:?}"),
+        }
+    };
+    // Characters, not bytes: four letters and a sign of three bytes.
+    let text = wrote(json!({ "type": "text", "text": "tail€" }));
+    assert_eq!((text.chars, text.called, text.thought), (5, false, None));
+    let call = wrote(json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": {} }));
+    assert_eq!((call.chars, call.called), (0, true));
+    // Thinking is no text of the reply: its tokens are in the usage.
+    let thinking = wrote(json!({ "type": "thinking", "thinking": "hm", "text": "hm" }));
+    assert_eq!((thinking.chars, thinking.called), (0, false));
+    // A reply whose content is its text, without blocks.
+    let said = facts("assistant", message(json!({ "content": "tail" })));
+    assert!(matches!(&said[0], Fact::Reply(piece) if piece.wrote.chars == 4));
 }
 
 #[test]

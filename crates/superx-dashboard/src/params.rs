@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use superx_jeffe::value::Value;
 
-use crate::rates::Model;
+use crate::models::Model;
 use crate::states::Quiet;
 use crate::waits::Pace;
 
@@ -120,14 +120,25 @@ pub struct Limits {
     pub unchecked_lines: u64,
     /// Under this many turns a model is not judged.
     pub few_turns: u64,
+    /// Under this many tokens written a day has no lines for a million tokens.
+    pub value_tokens: u64,
+}
+
+/// Which model's token is the one size, and when a model has a size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SizeOf {
+    /// The id of the model of the one size; empty for the one that wrote the
+    /// most.
+    pub model: String,
+    /// The least replies of text alone a size is made of.
+    pub min_replies: u64,
 }
 
 /// When a sentence of "What could be better" is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Advice {
-    /// The least difference of two models, in dollars.
-    pub min_usd: f64,
     /// Emptied this often in a day.
     pub emptied_times: u64,
     /// A pause this long.
@@ -192,6 +203,8 @@ pub struct Params {
     pub document_files: Vec<String>,
     /// The models.
     pub models: Vec<Model>,
+    /// The one size.
+    pub size: SizeOf,
     /// The adapters.
     pub adapters: Vec<Adapter>,
     /// When a box turns.
@@ -260,9 +273,8 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
         limits: from.read("limits", |l: &Limits| {
             l.context_pct >= 0.0 && l.failed_pct >= 0.0
         })?,
-        advice: from.read("advice", |a: &Advice| {
-            a.min_usd >= 0.0 && a.commands_hours >= 0.0
-        })?,
+        advice: from.read("advice", |a: &Advice| a.commands_hours >= 0.0)?,
+        size: from.read("size", |s: &SizeOf| s.min_replies >= 1)?,
     };
     Ok(Resolved {
         params,
@@ -423,11 +435,16 @@ mod tests {
             ("refusals", json!([{ "begins": "", "by": "x" }])),
             (
                 "models",
-                json!([{ "id": "m", "name": "M", "in": -1, "out": 1, "cached": 1, "colour": "#000000" }]),
+                json!([{ "id": "m", "name": "M", "in": 4, "out": 20, "cached": 1, "colour": "#000000" }]),
             ),
             ("adapters", json!([{ "name": "A" }])),
             ("limits", json!({ "behind_secs": 1 })),
             ("advice", json!(null)),
+            (
+                "advice",
+                json!({ "min_usd": 1, "emptied_times": 5, "pause_secs": 3600, "stored_again_tokens": 50000, "commands_hours": 2, "read_above_tokens": 150000 }),
+            ),
+            ("size", json!({ "model": "", "min_replies": 0 })),
         ] {
             let name = format!("attr_dashboard_{name}");
             let resolved = with(&name, &wrong);

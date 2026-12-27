@@ -11,7 +11,7 @@ use ts_rs::TS;
 use crate::board::{month, LAST_DAY, TASKS, WEEK};
 use crate::hub::Became;
 use crate::labels;
-use crate::say::{self, change, count, many, tokens, when, Amount};
+use crate::say::{self, change, count, many, when, Amount, Twice};
 use crate::stage::Stage;
 use crate::states::State;
 use crate::sums::Sum;
@@ -39,7 +39,7 @@ pub struct Product {
     /// Its name.
     pub name: String,
     /// Its tokens today and who is on it.
-    pub line: String,
+    pub line: Twice,
     /// Its tasks.
     pub tasks: Vec<Row>,
 }
@@ -67,7 +67,7 @@ pub struct Row {
     /// Tokens written in 30 days.
     pub written: Amount,
     /// Those of today, in words.
-    pub today: String,
+    pub today: Twice,
     /// The tokens by model.
     pub parts: Vec<Part>,
     /// Whether it was checked.
@@ -95,7 +95,7 @@ pub struct Branch {
     /// The models.
     pub minds: String,
     /// Tokens written, and read.
-    pub tokens: String,
+    pub tokens: Twice,
     /// The share of thinking.
     pub thinking: String,
     /// How many replies.
@@ -152,28 +152,30 @@ pub(super) fn table(page: &Page<'_, '_>) -> Table {
 }
 
 /// `751k tokens today, 1 agent running, of which 74k with no task`.
-fn product_line(page: &Page<'_, '_>, product: &str) -> String {
+fn product_line(page: &Page<'_, '_>, product: &str) -> Twice {
     let new = || {
         let since = page.work.since(page.work.now - LAST_DAY);
         since.filter(|worked| worked.place.product.as_deref() == Some(product))
     };
-    let all = Sum::of(new()).written;
-    let loose = Sum::of(new().filter(|worked| worked.place.task.is_none())).written;
-    let mut line = format!("{} tokens in 24 hours", tokens(all));
-    if loose > 0 {
-        line.push_str(&format!(", of which {} with no task", tokens(loose)));
-    }
+    let loose = Sum::of(new().filter(|worked| worked.place.task.is_none()));
+    let all = page.work.amount(Sum::of(new()).written_both());
+    let loose = Some(page.work.amount(loose.written_both())).filter(|loose| loose.n > 0.0);
     let running = page.work.sessions.iter().filter(|seen| {
         let last = page.work.last_own(seen);
         let at = last.and_then(|last| last.place.product.as_deref());
         seen.state == State::Running && at == Some(product)
     });
-    match running.count() {
-        0 => {}
-        1 => line.push_str(", 1 agent running"),
-        n => line.push_str(&format!(", {n} agents running")),
-    }
-    line
+    let running = match running.count() {
+        0 => String::new(),
+        1 => ", 1 agent running".to_string(),
+        n => format!(", {n} agents running"),
+    };
+    page.work.twice(|size| {
+        let loose = loose.as_ref().map_or_else(String::new, |loose| {
+            format!(", of which {} with no task", size.of(loose))
+        });
+        format!("{} tokens in 24 hours{loose}{running}", size.of(&all))
+    })
 }
 
 /// Tokens written by model, the most first.
@@ -181,10 +183,17 @@ fn parts<'r, 'a: 'r>(
     page: &Page<'_, '_>,
     replies: impl Iterator<Item = &'r Worked<'a>>,
 ) -> Vec<Part> {
-    let part = |(model, (colour, written)): (String, (String, u64))| Part {
-        n: written as f64,
-        colour,
-        hover: format!("{model}: {} tokens written", tokens(written)),
+    let part = |(model, (colour, sum)): (String, (String, Sum))| {
+        let written = page.work.amount(sum.written_both());
+        Part {
+            n: written.n,
+            colour,
+            hover: format!(
+                "{model}: {} tokens written{}",
+                written.short,
+                written.beside()
+            ),
+        }
     };
     by_model(page, replies).into_iter().map(part).collect()
 }
@@ -222,8 +231,8 @@ fn row(page: &Page<'_, '_>, task: &Task<'_, '_>, is_first: bool) -> Row {
         new.iter()
             .copied()
             .filter(|w| work.now - w.at() <= LAST_DAY),
-    )
-    .written;
+    );
+    let today = work.amount(today.written_both());
     let (checked, checked_said) = checked(page, task);
     let (stayed, lines) = lines(task);
     Row {
@@ -239,11 +248,14 @@ fn row(page: &Page<'_, '_>, task: &Task<'_, '_>, is_first: bool) -> Row {
         } else {
             what_it_does(&new, work.params)
         },
-        written: Amount::tokens(Sum::of(new.iter().copied()).written),
-        today: match today {
-            0 => "none in 24 hours".to_string(),
-            some => format!("{} in 24 hours", tokens(some)),
-        },
+        written: work.amount(Sum::of(new.iter().copied()).written_both()),
+        today: work.twice(|size| {
+            if today.n > 0.0 {
+                format!("{} in 24 hours", size.of(&today))
+            } else {
+                "none in 24 hours".to_string()
+            }
+        }),
         parts: parts(page, new.iter().copied()),
         checked,
         checked_said,
@@ -365,7 +377,12 @@ fn one(
         does: what_it_does(replies, page.work.params),
         state: on_it.map(|seen| seen.state).min(),
         minds: minds(page, replies),
-        tokens: format!("{} written, {} read", tokens(sum.written), tokens(sum.read)),
+        tokens: {
+            let amount = |both| page.work.amount(both);
+            let (written, read) = (amount(sum.written_both()), amount(sum.read_both()));
+            page.work
+                .twice(|size| format!("{} written, {} read", size.of(&written), size.of(&read)))
+        },
         thinking: thinking(&sum),
         replies: many(sum.replies, "reply", "replies"),
         sessions,
