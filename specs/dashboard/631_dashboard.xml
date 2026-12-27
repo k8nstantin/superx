@@ -8,7 +8,7 @@
   Version 4 is that order: the whole UI. Everything the dashboard of today shows and every click of it, on the new kernel, as
   the board W1 draws it, with what versions 2 and 3 added. What is new: the element carried, the facts of the work (lines,
   work), the pages Status, Activity and Console, the search and the export, the steps 5 to 12 and the choices 21 to 36.
-  Version 4 is not approved: nothing is built to it before the operator's yes to the issue and to this file.
+  Version 4 was approved by the operator on 2026-12-27, as written, its choices 21 to 36 with it, and the issue with it.
   Its GitHub issue is 631: https://github.com/k8nstantin/superx/issues/631 ; the issue names this file.
   How a claim was checked is said by "proof": read (the code at origin/main 4dbd49c9: crates/superx-mod-ui, the dashboard of
   today, and crates/superx-dashboard, the new one), run (on this machine, 2026-12-26 and 2026-12-27: files read as counts, sizes
