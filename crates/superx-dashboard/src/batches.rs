@@ -1,0 +1,115 @@
+//! Which captured rows are read whole, and how many together.
+
+use superx_jeffe::value::Uuid;
+use superx_jeffe::{LineHead, Lines};
+
+/// The event an adapter writes for a line that is not of a conversation.
+const TRANSCRIPT_EVENT: &str = "transcript_event";
+/// The kinds of such lines that give facts.
+const KINDS: [&str; 3] = ["attachment", "system", "pr-link"];
+
+/// A row whose text is wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wanted {
+    /// Its id.
+    pub id: Uuid,
+    /// How many characters its text has.
+    pub chars: u64,
+}
+
+/// Whether a row's text can give facts.
+#[must_use]
+pub fn is_wanted(lines: Lines, head: &LineHead) -> bool {
+    match lines {
+        Lines::Message => true,
+        Lines::Event => {
+            head.event.as_deref() == Some(TRANSCRIPT_EVENT)
+                && head
+                    .kind
+                    .as_deref()
+                    .is_some_and(|kind| KINDS.contains(&kind))
+        }
+    }
+}
+
+/// `wanted` in its order, parted so that each part has at most `most_chars`
+/// characters and `most_rows` rows; a row that is longer is a part alone.
+#[must_use]
+pub fn batches(wanted: &[Wanted], most_chars: u64, most_rows: usize) -> Vec<&[Wanted]> {
+    let mut parts = Vec::new();
+    let mut rest = wanted;
+    while !rest.is_empty() {
+        let mut chars = 0_u64;
+        let fits = rest.iter().take(most_rows).take_while(|row| {
+            chars = chars.saturating_add(row.chars);
+            chars <= most_chars
+        });
+        let (part, after) = rest.split_at(fits.count().max(1));
+        parts.push(part);
+        rest = after;
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made::row;
+
+    fn rows(chars: &[u64]) -> Vec<Wanted> {
+        let id = row();
+        chars
+            .iter()
+            .map(|chars| Wanted { id, chars: *chars })
+            .collect()
+    }
+
+    fn parted(chars: &[u64]) -> Vec<Vec<u64>> {
+        let rows = rows(chars);
+        let parts = batches(&rows, 10, 3);
+        parts
+            .iter()
+            .map(|part| part.iter().map(|row| row.chars).collect())
+            .collect()
+    }
+
+    #[test]
+    fn no_part_is_larger_than_asked_but_for_one_row_alone_and_no_row_is_left() {
+        assert!(parted(&[]).is_empty());
+        assert_eq!(parted(&[4, 6]), [vec![4, 6]]);
+        assert_eq!(parted(&[4, 7, 3]), [vec![4], vec![7, 3]]);
+        assert_eq!(parted(&[1, 20, 1]), [vec![1], vec![20], vec![1]]);
+        assert_eq!(parted(&[20, 20]), [vec![20], vec![20]]);
+        assert_eq!(parted(&[1, 1, 1, 1]), [vec![1, 1, 1], vec![1]]);
+        assert_eq!(parted(&[u64::MAX, u64::MAX]).len(), 2);
+    }
+
+    #[test]
+    fn every_message_and_of_the_events_three_kinds_of_lines() {
+        let head = |event: Option<&str>, kind: Option<&str>| LineHead {
+            id: row(),
+            at: chrono::DateTime::UNIX_EPOCH,
+            event: event.map(ToString::to_string),
+            kind: kind.map(ToString::to_string),
+            chars: 1,
+        };
+        assert!(is_wanted(Lines::Message, &head(None, None)));
+        for kind in KINDS {
+            assert!(is_wanted(
+                Lines::Event,
+                &head(Some("transcript_event"), Some(kind))
+            ));
+        }
+        for (event, kind) in [
+            (Some("transcript_event"), Some("progress")),
+            (Some("transcript_event"), None),
+            (Some("message_captured"), Some("system")),
+            (None, Some("system")),
+        ] {
+            assert!(
+                !is_wanted(Lines::Event, &head(event, kind)),
+                "{event:?} {kind:?}"
+            );
+        }
+    }
+}

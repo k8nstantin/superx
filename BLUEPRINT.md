@@ -181,6 +181,7 @@ gates.
 | D25 | Dependency semantics (2026-08-19, epic #189) | `depends_on` edges among task nodes; runnable = all deps done THIS firing; the runnable frontier dispatches in parallel up to `attr_runner_max_parallel`; failed deps block dependents (never dispatched) |
 | D26 | Executor v1 (2026-08-19, epic #189) | One contract: spawn `attr_runner_agent_cmd` (NO default — unset refuses loudly) with the assembled prompt (task name · instructs · product describes · 1-hop linked context); stdout writes back as `task —produced→ text`; recurrence `every:<n><s\|m\|h\|d>` |
 | D27 | In-flight steering (2026-08-19, epic #189) | The subgraph re-reads at every frontier re-evaluation — mid-run graph/instruction edits apply to everything not yet dispatched; every run row pins the instruct version it dispatched; cancel halts future dispatch, in-flight finishes and records |
+| D28 | The dashboard is its own program (2026-12-26, issue #631) | `superx-dashboard`, its own executable and port (6001), linked into nothing: Today, Long view, Sessions and System, computed in memory from the captured lines of the last 30 days. It reads through `superx-jeffe`, by the shape of `specs/adapters/contract.xml`, and writes only its own registration and state; when it stops or hangs, capture goes on. Build spec: `specs/dashboard/631_dashboard.xml` |
 
 ## 8. Binding rules (unchanged from v1, restated)
 
