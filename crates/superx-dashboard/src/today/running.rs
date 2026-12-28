@@ -226,6 +226,9 @@ pub(crate) fn context(work: &Work<'_>, seen: &Seen<'_>) -> Option<(Option<f64>, 
 
 /// What a session does now.
 fn doing(work: &Work<'_>, seen: &Seen<'_>) -> String {
+    if seen.state == State::Ended {
+        return "Ended".to_string();
+    }
     if seen.state == State::Paused {
         let waits = seen.last.turn_ended || seen.last.asks;
         return if waits { "Waiting for you" } else { "Quiet" }.to_string();

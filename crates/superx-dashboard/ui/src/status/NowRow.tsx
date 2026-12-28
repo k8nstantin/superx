@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react'
 import type { Doing } from '../generated/Doing'
 import type { NowRow as Row } from '../generated/NowRow'
+import type { State } from '../generated/State'
 import { Num } from '../parts/Num'
-import { Live, Paused } from './Signs'
+import { Ended, Live, Paused } from './Signs'
 
 const COLOUR: Record<Doing, string> = {
   verifying: '#3D63DB',
@@ -14,13 +16,17 @@ const COLOUR: Record<Doing, string> = {
 
 const NOTHING = '—'
 
+const STATES: Record<State, { said: string; sign: ReactNode }> = {
+  running: { said: 'It runs', sign: <Live size={14} /> },
+  paused: { said: 'It is paused', sign: <Paused /> },
+  ended: { said: 'It has ended', sign: <Ended /> },
+}
+
 /** One session; a click anywhere on it opens its conversation. */
 export function NowRow({ row }: { row: Row }) {
   return (
     <tr onClick={() => window.location.assign(row.opens)}>
-      <td title={row.state === 'running' ? 'It runs' : 'It is paused'}>
-        {row.state === 'running' ? <Live size={14} /> : <Paused />}
-      </td>
+      <td title={STATES[row.state].said}>{STATES[row.state].sign}</td>
       <td title={row.hover}>
         <a className="s-session" href={row.opens} onClick={(click) => click.stopPropagation()}>
           <div className="s-product">

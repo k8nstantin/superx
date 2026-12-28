@@ -249,8 +249,6 @@ pub struct Params {
     pub talk: Talking,
     /// The bounds of a search.
     pub find: Finding,
-    /// Where all sessions are listed until their page is built.
-    pub sessions_at: String,
 }
 
 /// The parameters in force, and which were refused.
@@ -333,7 +331,6 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
         })?,
         talk: from.read("talk", Talking::is_sound)?,
         find: from.read("find", Finding::is_sound)?,
-        sessions_at: from.read("sessions_at", |at: &String| is_on_this_mac(at))?,
     };
     Ok(Resolved {
         params,
@@ -353,12 +350,6 @@ fn seconds(count: u64) -> TimeDelta {
 fn is_open_to_browsers(port: u16) -> bool {
     BLOCKED.first().is_some_and(|first| port >= *first.start())
         && !BLOCKED.iter().any(|range| range.contains(&port))
-}
-
-/// Whether an address is a page on this Mac.
-fn is_on_this_mac(address: &str) -> bool {
-    let own = ["http://127.0.0.1:", "http://localhost:"];
-    own.iter().any(|begins| address.starts_with(begins))
 }
 
 /// Whether a name can be a ref, and is not taken for an option.
@@ -525,8 +516,6 @@ mod tests {
                 "work",
                 json!({ "steering_secs": 600, "revisit_at": 0, "files_now": 4, "files_of_a_call": 8, "at_once_secs": 300, "by_day_after_hours": 72 }),
             ),
-            ("sessions_at", json!("https://example.org/")),
-            ("sessions_at", json!("javascript:alert(1)")),
         ] {
             refuses(name, &wrong);
         }

@@ -37,6 +37,10 @@ capture: Light,
  */
 adapters: Light, 
 /**
+ * How many sessions run.
+ */
+running: number, 
+/**
  * Its name, `AGENT/KEY`.
  */
 session: string, 

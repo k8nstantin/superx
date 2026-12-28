@@ -15,12 +15,13 @@ use crate::outside::Outside;
 use crate::params::Params;
 use crate::range::Range;
 use crate::say::{count, when};
+use crate::states::State;
 use crate::stats::{stats, Stats};
 use crate::tasks::tasks;
 use crate::time::Zone;
 use crate::today::boxes::stands;
 use crate::today::{one_size, OneSize, Page, Tone};
-use crate::work::Work;
+use crate::work::{Seen, Work};
 
 pub mod changed;
 pub mod doing;
@@ -46,6 +47,8 @@ pub struct Status {
     pub capture: Light,
     /// How many adapters run.
     pub adapters: Light,
+    /// How many sessions run.
+    pub running: usize,
     /// The sessions that run or are paused.
     pub now: now::Now,
     /// Every other section, of the range.
@@ -93,9 +96,16 @@ pub fn status(
         said: range.said(&work),
         capture: capture(&work, going),
         adapters: adapters(&work),
+        running: running(&work),
         now: now::now(&work, &tasks, range.from(&work)),
         stats: stats(&page, &facts.rows, range),
     }
+}
+
+/// How many sessions run, for the menu.
+pub(crate) fn running(work: &Work<'_>) -> usize {
+    let runs = |seen: &&Seen<'_>| seen.state == State::Running;
+    work.sessions.iter().filter(runs).count()
 }
 
 /// Whether everything is captured, by the database and by what each adapter

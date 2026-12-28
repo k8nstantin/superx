@@ -11,6 +11,7 @@ body:has(.s-app) { background-attachment: fixed; }
 .s-menu a { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; font-size: 15px; color: #b9c8f7; text-align: left; text-decoration: none; }
 .s-menu a:hover { background: rgba(61, 99, 219, 0.35); }
 .s-menu a[aria-current] { background: #3d63db; color: #fff; font-weight: 700; }
+.s-run { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #3ee08b; color: #0a1a55; }
 .s-foot { margin-top: auto; border-top: 1px solid #2c459f; padding: 12px 6px; font-size: 12.5px; display: grid; gap: 8px; color: #eaf0ff; }
 .s-foot > * { color: #c9d5fa; }
 .s-dot { display: inline-block; width: 10px; height: 10px; border-radius: 9px; margin-right: 6px; vertical-align: -1px; }

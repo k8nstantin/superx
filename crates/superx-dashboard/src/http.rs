@@ -23,6 +23,7 @@ use crate::front::{status, Status};
 use crate::held::Held;
 use crate::looks::{unless_stopped, Clock};
 use crate::range::Range;
+use crate::sessions::{sessions, Sessions, OPENS_WITH, RANGES};
 use crate::system::system;
 use crate::time::Zone;
 use crate::today::{today, Today};
@@ -30,9 +31,9 @@ use crate::{apart, MODULE_NAME};
 
 /// The port HTTP leaves out of a request's Host.
 const HTTP_DEFAULT_PORT: u16 = 80; // skill-allow: §9-const — HTTP's own default port (RFC 9110), not a policy tunable
-/// The addresses of the pages, which are no files: Status, and Today until its
-/// sections have moved to their own pages.
-const PAGES: [&str; 2] = ["/", "/today"];
+/// The addresses of the pages, which are no files: Status, Sessions, and Today
+/// until its sections have moved to their own pages.
+const PAGES: [&str; 3] = ["/", "/sessions", "/today"];
 /// The page's own file.
 const INDEX: &str = "index.html";
 /// The page loads nothing from any other address, and stands in no other page.
@@ -90,6 +91,16 @@ impl Pages {
         let clock = (now, self.zone);
         status(clock, (&facts, &going), &outside, &resolved.params, range)
     }
+
+    /// The page Sessions, of the facts of one moment and one range.
+    fn sessions(&self, now: chrono::DateTime<chrono::Utc>, range: Range) -> Sessions {
+        let resolved = self.held.params();
+        let going = self.held.going();
+        let facts = self.held.facts();
+        let outside = self.held.outside();
+        let clock = (now, self.zone);
+        sessions(clock, (&facts, &going), &outside, &resolved.params, range)
+    }
 }
 
 /// A failure, as it is answered.
@@ -111,6 +122,7 @@ fn failed(status: StatusCode, error: impl Into<String>) -> Response {
 pub fn router(pages: Pages, port: u16) -> Router {
     Router::new()
         .route("/api/status", get(status_page))
+        .route("/api/sessions", get(sessions_page))
         .route("/api/today", get(today_page))
         .route("/api/system", get(system_page))
         .route("/api/session/{agent}/{key}", get(session::head_answer))
@@ -210,16 +222,33 @@ async fn system_page(State(pages): State<Pages>) -> Response {
 
 async fn today_page(State(pages): State<Pages>, headers: HeaderMap) -> Response {
     let page = PageOf {
-        held_as: "today",
+        held_as: ("today", ""),
         said: "the page Today",
     };
     computed_page(pages, &headers, page, Pages::today).await
 }
 
-/// What the page Status is asked for.
+/// What a page of a range is asked for.
 #[derive(serde::Deserialize)]
 struct Asked {
     range: Option<String>,
+}
+
+impl Asked {
+    /// The range asked for, `else_it` without one; none when it is none of `of`.
+    fn range(&self, of: &[Range], else_it: Range) -> Option<Range> {
+        let Some(name) = self.range.as_deref() else {
+            return Some(else_it);
+        };
+        Range::named(name).filter(|range| of.contains(range))
+    }
+}
+
+/// The answer to a range that is none of `of`.
+fn no_such_range(of: &[Range]) -> Response {
+    let names: Vec<&str> = of.iter().map(|range| range.name()).collect();
+    let error = format!("a range is one of {}", names.join(", "));
+    failed(StatusCode::BAD_REQUEST, error)
 }
 
 async fn status_page(
@@ -227,29 +256,38 @@ async fn status_page(
     Query(asked): Query<Asked>,
     headers: HeaderMap,
 ) -> Response {
-    let range = match asked.range.as_deref() {
-        None => Some(pages.held.params().params.default_range),
-        Some(name) => Range::named(name),
-    };
-    let Some(range) = range else {
-        let names = Range::EVERY.map(Range::name).join(", ");
-        return failed(
-            StatusCode::BAD_REQUEST,
-            format!("a range is one of {names}"),
-        );
+    let opens_with = pages.held.params().params.default_range;
+    let Some(range) = asked.range(&Range::EVERY, opens_with) else {
+        return no_such_range(&Range::EVERY);
     };
     let made = move |pages: &Pages, now| pages.status(now, range);
     let page = PageOf {
-        held_as: range.name(),
+        held_as: ("status", range.name()),
         said: "the page Status",
+    };
+    computed_page(pages, &headers, page, made).await
+}
+
+async fn sessions_page(
+    State(pages): State<Pages>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(range) = asked.range(&RANGES, OPENS_WITH) else {
+        return no_such_range(&RANGES);
+    };
+    let made = move |pages: &Pages, now| pages.sessions(now, range);
+    let page = PageOf {
+        held_as: ("sessions", range.name()),
+        said: "the page Sessions",
     };
     computed_page(pages, &headers, page, made).await
 }
 
 /// Which page is computed.
 struct PageOf {
-    /// What its answer is held under.
-    held_as: &'static str,
+    /// What its answer is held under: its name, and its range.
+    held_as: (&'static str, &'static str),
     /// What an error calls it.
     said: &'static str,
 }

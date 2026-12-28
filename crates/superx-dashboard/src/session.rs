@@ -5,7 +5,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::facts::SessionName;
-use crate::front::{adapters, capture, Light};
+use crate::front::{adapters, capture, running, Light};
 use crate::ground::grounds;
 use crate::held::Held;
 use crate::labels;
@@ -34,6 +34,8 @@ pub struct SessionHead {
     pub capture: Light,
     /// How many adapters run.
     pub adapters: Light,
+    /// How many sessions run.
+    pub running: usize,
     /// Its name, `AGENT/KEY`.
     pub session: String,
     /// The beginning of its key.
@@ -129,6 +131,7 @@ pub fn head(held: &Held, clock: Clock, session: &SessionName) -> Option<SessionH
         one_size: one_size(&work),
         capture: capture(&work, &going),
         adapters: adapters(&work),
+        running: running(&work),
         session: session.to_string(),
         short: crate::front::now::short(&session.key),
         product: labels::product(&place),

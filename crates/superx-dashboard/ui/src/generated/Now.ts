@@ -13,8 +13,4 @@ rows: Array<NowRow>,
 /**
  * Those that ended in the last day.
  */
-ended: Array<Ended>, 
-/**
- * The address of all of them.
- */
-all: string, };
+ended: Array<Ended>, };

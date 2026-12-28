@@ -100,6 +100,5 @@
     { "name": "Old SuperX program", "does": "Serves the dashboard of today", "port": 5150, "known_by": "port" }
   ],
   "attr_dashboard_talk": { "lines": 200, "fold_chars": 4000, "strip_bars": 1000, "tool_lines": 20 },
-  "attr_dashboard_find": { "hits": 50, "secs": 20, "around_chars": 90 },
-  "attr_dashboard_sessions_at": "http://127.0.0.1:5150/#page=sessions"
+  "attr_dashboard_find": { "hits": 50, "secs": 20, "around_chars": 90 }
 }

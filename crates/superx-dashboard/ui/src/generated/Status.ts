@@ -42,6 +42,10 @@ capture: Light,
  */
 adapters: Light, 
 /**
+ * How many sessions run.
+ */
+running: number, 
+/**
  * The sessions that run or are paused.
  */
 now: Now, 

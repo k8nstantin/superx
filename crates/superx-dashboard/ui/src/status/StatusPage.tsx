@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
 import type { Range } from '../generated/Range'
 import type { Status } from '../generated/Status'
 import { SizeHolder, useSize } from '../size'
+import { useInAddress } from '../useInAddress'
 import { usePage } from '../usePage'
 import { Menu } from './Menu'
+import { Reading } from './Reading'
 import { Seg } from './Seg'
 import { Sections } from './Sections'
 import { Tabs, type Tab } from './Tabs'
@@ -28,33 +29,15 @@ const TABS: Tab[] = [
   { id: 'systems', name: 'Systems' },
 ]
 
-/** The name of the range in the page's address. */
-const KEY = 'range'
-
-function inAddress(): string | null {
-  return new URLSearchParams(window.location.search).get(KEY)
-}
-
 /** The page Status: the menu, the head, and its sections. */
 export function StatusPage() {
-  const [range, setRange] = useState<string | null>(inAddress)
-  useEffect(() => {
-    const back = () => setRange(inAddress())
-    window.addEventListener('popstate', back)
-    return () => window.removeEventListener('popstate', back)
-  }, [])
-  const asked = range === null ? '/api/status' : `/api/status?${KEY}=${encodeURIComponent(range)}`
+  const [range, choose] = useInAddress('range')
+  const asked = range === null ? '/api/status' : `/api/status?range=${encodeURIComponent(range)}`
   const { page, firstRead, failed } = usePage<Status>(asked)
-  const choose = (next: Range) => {
-    const address = new URL(window.location.href)
-    address.searchParams.set(KEY, next)
-    window.history.replaceState(null, '', address)
-    setRange(next)
-  }
   return (
     <SizeHolder>
       <div className="s-app">
-        <Menu page={page} isStatus />
+        <Menu page={page} open="status" />
         <main className="s-main">
           <Head page={page} chosen={range} choose={choose} />
           {failed !== null && (
@@ -106,15 +89,5 @@ function Head({ page, chosen, choose }: HeadProps) {
       </div>
       {page && <Tabs of={TABS} />}
     </div>
-  )
-}
-
-/** While the first read goes on: how far it is. */
-function Reading({ far }: { far: number }) {
-  return (
-    <section className="s-now s-reading" role="status">
-      <h2>Reading what was captured</h2>
-      <progress max={1} value={far} />
-    </section>
   )
 }

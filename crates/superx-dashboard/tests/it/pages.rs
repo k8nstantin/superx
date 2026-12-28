@@ -122,13 +122,41 @@ async fn status_answers_for_each_range_and_asks_no_database() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sessions_answers_for_each_of_its_ranges_and_asks_no_database() {
+    let rig = read().await;
+    rig.gate.made();
+    let router = pages(&rig, clock());
+    for range in ["24h", "7d", "30d"] {
+        // Asked first, so that an answer held for it would be seen here.
+        let status = ask(&router, get(&format!("/api/status?range={range}"))).await;
+        assert!(json_of(status).await["now"].is_object());
+        let answer = ask(&router, get(&format!("/api/sessions?range={range}"))).await;
+        assert_eq!(answer.status(), StatusCode::OK, "{range}");
+        let page = json_of(answer).await;
+        assert_eq!(page["range"], json!(range));
+        let rows = page["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["opens"], json!("/session/claude_code/one/talk"));
+    }
+    let without = json_of(ask(&router, get("/api/sessions")).await).await;
+    assert_eq!(without["range"], json!("7d"));
+    for wrong in ["1h", "all", ""] {
+        let answer = ask(&router, get(&format!("/api/sessions?range={wrong}"))).await;
+        assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{wrong}");
+    }
+    assert!(rig.gate.made().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn it_answers_get_alone_under_its_own_name_alone() {
     let rig = read().await;
     let router = pages(&rig, clock());
     for path in [
         "/",
         "/today",
+        "/sessions",
         "/api/status",
+        "/api/sessions",
         "/api/today",
         "/api/system",
         "/index.html",

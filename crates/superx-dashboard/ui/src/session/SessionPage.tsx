@@ -63,7 +63,7 @@ function Conversation({ session }: { session: string }) {
   const why = held.failed ?? failed
   return (
     <div className="s-app t-app">
-      <Menu page={head} isStatus={false} />
+      <Menu page={head} open="sessions" />
       <main className="s-main t-main">
         <Top
           head={head}
@@ -134,8 +134,8 @@ function Top({ head, isEverything, choose, typed, type, save }: TopProps) {
   const { size, choose: chooseSize } = useSize()
   return (
     <div className="s-top">
-      <a className="t-back" href="/">
-        ← Status
+      <a className="t-back" href="/sessions">
+        ← All sessions
       </a>
       <span className="s-space" />
       <Seg

@@ -30,8 +30,6 @@ pub struct Now {
     pub rows: Vec<NowRow>,
     /// Those that ended in the last day.
     pub ended: Vec<Ended>,
-    /// The address of all of them.
-    pub all: String,
 }
 
 /// One session.
@@ -129,12 +127,11 @@ pub fn now(work: &Work<'_>, tasks: &[Task<'_, '_>], from: DateTime<Utc>) -> Now 
     Now {
         rows: rows.into_iter().map(|(_, row)| row).collect(),
         ended: ended(work),
-        all: work.params.sessions_at.clone(),
     }
 }
 
-/// How many messages a session has, and its row.
-fn row(
+/// How many messages a session has from `from` on, and its row.
+pub(crate) fn row(
     work: &Work<'_>,
     tasks: &[Task<'_, '_>],
     seen: &Seen<'_>,
@@ -178,7 +175,7 @@ fn row(
         context,
         context_said,
         files: changed.files.iter().map(|path| file(path)).collect(),
-        waits: !is_running && (seen.last.turn_ended || seen.last.asks),
+        waits: seen.state == State::Paused && (seen.last.turn_ended || seen.last.asks),
         shipped: shipped.map(|(what, ago)| Shipped {
             what,
             ago: brief(ago),
@@ -198,6 +195,10 @@ fn row(
     (messages, row)
 }
 
+/// From how long on a time is said in whole hours.
+const IN_WHOLE_HOURS: TimeDelta = TimeDelta::hours(10);
+/// From how long on a time is said in days.
+const IN_DAYS: TimeDelta = TimeDelta::days(2);
 /// Stands where there is nothing to say.
 const NOTHING: &str = "—";
 
@@ -238,7 +239,13 @@ fn circling(work: &Work<'_>, changed: &Changed<'_>) -> (String, String) {
     }
 }
 
-/// `25 m`: a time where there is little room.
+/// `25 m`, `3.2 h`, `12 h`, `4 d`: a time where there is little room.
 fn brief(span: TimeDelta) -> String {
+    if span >= IN_DAYS {
+        return format!("{} d", span.num_days());
+    }
+    if span >= IN_WHOLE_HOURS {
+        return format!("{} h", span.num_hours());
+    }
     say::time(span).replace(" min", " m")
 }

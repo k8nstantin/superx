@@ -30,7 +30,7 @@
 //!   the pages show it and [`labels`] what a model, a task and a session are
 //!   called;
 //! - [`front`] is the answer of the page Status, [`range`] the spans it can
-//!   be asked for; [`today`] is the answer of the page Today, a file for each of its
+//!   be asked for; [`sessions`] is the answer of the page Sessions; [`today`] is the answer of the page Today, a file for each of its
 //!   sections, [`days`] the measures of a day, [`board`] what the approved
 //!   pages fix;
 //! - [`params`] the parameters, [`waits`] every wait, [`time`] the clock on
@@ -91,6 +91,7 @@ pub mod rows;
 pub mod say;
 pub mod serve;
 pub mod session;
+pub mod sessions;
 pub mod shown;
 pub(crate) mod shown_antigravity;
 pub(crate) mod shown_claude;
