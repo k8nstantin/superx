@@ -249,6 +249,22 @@ async fn lines_of_a_session_without_a_name_are_kept_back_until_it_has_one() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_file_of_no_session_is_asked_for_twice_and_never_again() {
+    let mut rig = Rig::new().await;
+    let file = Some(r#"{"type":"file"}"#);
+    rig.store.row(Lines::Event, 7, at(-100), Some("file"), file);
+    let mut reading = rig.begin().await;
+    reading.pass(at(0)).await.unwrap();
+    assert_eq!(rig.held.going().left, 1);
+    reading.pass(at(2)).await.unwrap();
+    assert_eq!((rig.held.going().left, rig.store.asked().len()), (0, 2));
+    for secs in [10, 100, 1_000, 5_000] {
+        reading.pass(at(secs)).await.unwrap();
+    }
+    assert!(rig.store.asked().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_parameter_set_while_it_runs_is_in_force_from_the_next_pass_on() {
     let mut rig = Rig::new().await;
     rig.store

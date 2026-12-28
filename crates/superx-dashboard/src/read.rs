@@ -15,7 +15,7 @@ use superx_jeffe::{Kernel, LineHead, LineText, Lines, Reader};
 use crate::batches::{batches, is_of_talk, is_wanted, kind, Wanted};
 use crate::cursor::Cursor;
 use crate::first::{self, Amount, First};
-use crate::held::{Held, Owned};
+use crate::held::Held;
 use crate::left::{Left, Why};
 use crate::names::{Names, Whose};
 use crate::time::{window, Zone};
@@ -346,43 +346,34 @@ impl Reading {
             let given = self.held.turn.of(self.reader.sessions(after)).await??;
             self.names.take(given);
         }
-        let (mut owned, mut unnamed) = (Vec::new(), 0);
-        let mut missing: BTreeMap<Uuid, Wanted> = batch.iter().map(|w| (w.id, *w)).collect();
-        for line in texts {
-            match self.names.whose(&line) {
-                Whose::Session(session) => {
-                    missing.remove(&line.id);
-                    owned.push(Owned { session, line });
-                }
-                Whose::Unnamed => {
-                    missing.remove(&line.id);
-                    unnamed += 1;
-                }
-                Whose::NotKnown => {}
-            }
-        }
+        let sorted = self.names.sort(texts, |id| self.left.has_no_session(id));
         self.count(turn, |amount| amount.add(batch));
+        let (owned, unnamed) = (sorted.owned, sorted.unnamed);
         let unreadable = self
             .aside(move |held| held.put(lines, &owned, unnamed))
             .await?;
         for kind in unreadable {
             self.warn_once_a_day(kind, turn.now);
         }
+        if sorted.of_none > 0 {
+            log_of_none(sorted.of_none);
+        }
+        let pace = self.held.params().params.paces.passes;
+        let mut waits: BTreeMap<Duration, u64> = BTreeMap::new();
         for wanted in batch {
             self.place.of(lines).took(wanted.id);
-            if missing.contains_key(&wanted.id) {
-                self.keep_back(lines, *wanted, turn.now);
-            } else {
+            if sorted.read.contains(&wanted.id) {
                 self.left.found(wanted.id);
+                continue;
+            }
+            let left = &mut self.left;
+            let wait = left.leave(lines, *wanted, Why::NoSession, turn.now, pace);
+            if !sorted.files.contains(&wanted.id) {
+                *waits.entry(wait).or_default() += 1;
             }
         }
+        waits.into_iter().for_each(log_kept_back);
         Ok(())
-    }
-
-    fn keep_back(&mut self, lines: Lines, wanted: Wanted, now: DateTime<Utc>) {
-        let pace = self.held.params().params.paces.passes;
-        let wait = self.left.leave(lines, wanted, Why::NoSession, now, pace);
-        log_kept_back(wanted.id, wait);
     }
 
     /// The lines left out that are due: those without a session together, one
@@ -479,8 +470,12 @@ fn log_left(row: Uuid, e: &Error, wait: Duration) {
     tracing::warn!(target: MODULE_NAME, row = %*row, error = %e, retry_in_secs = wait.as_secs(), "a line is left out; it is asked for again");
 }
 
-fn log_kept_back(row: Uuid, wait: Duration) {
-    tracing::warn!(target: MODULE_NAME, row = %*row, retry_in_secs = wait.as_secs(), "a line's session has no name yet; the line is asked for again");
+fn log_kept_back((wait, rows): (Duration, u64)) {
+    tracing::warn!(target: MODULE_NAME, rows, retry_in_secs = wait.as_secs(), "the session of some lines has no name yet; they are asked for again");
+}
+
+fn log_of_none(rows: u64) {
+    tracing::info!(target: MODULE_NAME, rows, "files an agent keeps for itself are of no session: they are in the counts of rows and in no conversation");
 }
 
 fn log_unreadable(kind: &str) {

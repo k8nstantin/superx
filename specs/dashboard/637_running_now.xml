@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  SuperX, build spec: the first screen of the new dashboard. The whole page Status. File version 2 (2026-12-28).
+  SuperX, build spec: the first screen of the new dashboard. The whole page Status, and the conversation a session of it opens. File version 3 (2026-12-28).
   Its GitHub issue is 637: https://github.com/k8nstantin/superx/issues/637 . Its parent is specs/dashboard/631_dashboard.xml, version 4,
   which holds for everything this file does not say. This file changes the parent in one point, the order of the work: the operator
   ordered on 2026-12-28 that the dashboard is built one screen at a time, each with an issue, a spec, a branch and a pull request of its
   own, each looked at by the operator before the next begins. Version 1 held the table Running now alone; the operator ordered the whole
-  page the same day, and adopted a sample of it with live rows. For what is built here it takes the place of the parent's steps 5, 6, 8, 9,
-  10 and 12, as far as they build the page Status.
+  page the same day, and adopted a sample of it with live rows. Version 2 held the page Status alone; having looked at it running, the operator liked it and ordered
+  that a click on a session opens it in this dashboard, live, with its export: version 3 adds the parent's page of a conversation. For what is built here it takes the place of the parent's steps 5, 6, 8, 9,
+  10 and 12, as far as they build the page Status, and of those that build a conversation, the search in it and its export.
   The design is locked by the operator, 2026-12-28: nothing in it is changed.
   This repository is public. No product's name, no turn's text and no personal figure stands in this file, and none goes into the code, a
   fixture, a commit or a pull request.
 -->
-<task id="d02" name="The page Status" issue="637" parent="631" version="2" date="2026-12-28"
+<task id="d02" name="The page Status and the conversation it opens" issue="637" parent="631" version="3" date="2026-12-28"
       program="superx-dashboard" branch="feat/637-running-now" builds="crates/superx-dashboard/ specs/dashboard/637_running_now.xml">
 
   <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">Both bind this file and the code: every group but "existing", with the values of the parameters element.</code-rules>
@@ -31,6 +32,7 @@
     <part name="head">Status; the range in words and "as of" with the time; the seven ranges; the two sizes of a token; the fifteen tabs of the element sections, which stay at the top, and of which the one in view is marked.</part>
     <part name="table">The section Running now, as the locked page has it, with its foot: what ended in the last day.</part>
     <part name="the sections">Those of the element sections, as the sample the operator adopted draws them. The sample is private and stays out of this repository.</part>
+    <part name="the conversation">The page of a conversation and the box of its export, as the design draws them: the element conversation.</part>
     <not-shown>The page Today stays at /today, without a link, until the operator says what becomes of it; nothing of it is deleted here. The link Long view comes with that screen.</not-shown>
   </design>
 
@@ -98,10 +100,27 @@
 
   <http>
     <route path="/api/status" query="range">The answer, every section in it, JSON with its types written by ts-rs, computed once for each state of the facts and each range, 304 for one already held, 503 with how far while the first read goes on, 400 for a range that is none of the seven, 500 with what failed. Without a range: attr_dashboard_default_range.</route>
-    <route path="/">The page Status. <also>/today: the page Today. /api/today stays with it: the page Status asks it for Models, You, the flow of the tokens, Consumption and the work by product and task.</also></route>
+    <route path="/api/session/AGENT/KEY">The head and the strip. No call to the database. 404 for a session that is not held.</route>
+    <route path="/api/session/AGENT/KEY/talk" query="end, n=PLACE, before=PLACE, id=ROW, at=MILLISECONDS, or after=ROW with n=PLACE; everything; only=MARKS">A stretch of lines, at most lines of them and attr_dashboard_batch_chars characters, with how many there are. 400 for two stretches or a mark that is none, 404 for a row that is not held.</route>
+    <route path="/api/line/ROW">One line, nothing of it folded.</route>
+    <route path="/api/find" query="q=WORDS, session=AGENT/KEY, before=ROW, everything">The lines that hold the words, how many were looked through, and the row to look on from.</route>
+    <route path="/api/session/AGENT/KEY/export" query="include, tools, form, only">The file, as it is made. 400 for a choice that is missing or none of its values; 503 when the export before it is not over within attr_dashboard_command_secs.</route>
+    <failed>Each of these answers 500 with what failed when the database refuses or does not answer: never an empty page.</failed>
+    <route path="/">The page Status. <also>/session/AGENT/KEY/talk: the page of a conversation.</also> <also>/today: the page Today. /api/today stays with it: the page Status asks it for Models, You, the flow of the tokens, Consumption and the work by product and task.</also></route>
   </http>
 
-  <opens>A row opens that session in the dashboard of today, and "All sessions" its list, at attr_dashboard_sessions_at, until the screens that take them (choice 2). A row whose session has no entity yet opens the list.</opens>
+  <opens>A row of Running now, a session named in Deviations, Quality or Fleet, and one that ended in the last day open its conversation in this dashboard, at its newest line. "All sessions" opens the list in the dashboard of today, at attr_dashboard_sessions_at, until the screen that takes it.</opens>
+
+  <conversation address="/session/AGENT/KEY/talk" files="places.rs, desk.rs, shown.rs with shown_claude.rs and shown_antigravity.rs, who.rs, talk.rs, session.rs, find.rs, export.rs with export/, http/session.rs, http/files.rs">
+    <held>Of every captured line of the window, beside the facts: its row, its table, its time, its number, how long it is and which of the fourteen marks it has. Never its text: a text is asked for when it is shown, by the id of its row.</held>
+    <head>Product, task and title of the session; whether it runs, is paused or has ended, and since when; model and effort. The strip: when the operator wrote, and the context of each reply, at most strip_bars bars, the highest of those that stand together. A click in it goes to that moment.</head>
+    <lines>In the order the agent wrote them. Conversation: the messages, and the lines of the program that belong to it; Everything: every captured line. One line shows its parts as the model and the program made them: the operator's turn, queued or put in by the program; what the model wrote and thought; a call with its fields; its answer, failed or refused, and by whom; a context emptied; what was carried over; a pull request. A part longer than fold_chars is folded, says how long it is, and opens whole. A line of a form that is not known is shown as it was captured.</lines>
+    <marks>Each sign of the legend shows its lines alone; those the session has none of are pale.</marks>
+    <live>While the session goes on the page asks for what came after its last line, every attr_dashboard_page_secs, and stays at the newest line when it stands there. Older lines are asked for as the operator scrolls, and no more than 2,000 are kept in the browser.</live>
+    <search>Words in any letter case, as they were typed, one after the other, in what a line shows: its texts, its fields, the names of its tools. The newest first; hits lines an answer; it looks for secs at most and then says where it goes on. A click on a line opens the conversation there.</search>
+    <export>Every row held when it begins, in the order of the page. Choices: the conversation or everything; what tools were asked and answered in full, its first tool_lines lines, or left out with their number; plain text, Markdown, or each line as it was captured, byte for byte; only rows with some words. The first line says what it is; the last counts rows, messages, lines and characters, and the rows left out with the reason. A file that ends otherwise says "export not whole", where and why, and the page keeps no file without its last line. No line is named as a repetition of another: each is written. A picture is named by its type and size, a signature is not written; the form as captured holds both.</export>
+    <of-none>A file an agent keeps for itself, as its memory, is a row of no session. It is in the counts of rows, is asked for twice, because a session has its name before its first row is written, and is in no conversation.</of-none>
+  </conversation>
 
   <facts-new held="for each session, beside those of the parent">
     <f name="did">Of a call, read once from its line: the lines it says it puts in and takes out; of a command, whether it verifies, whether it only looks, what it writes, what it looks at, what it means to ship. Of its answer: the recorded diff, when the line holds one answer; what it says of commits, pushes and pull requests. Call and answer are put together when a page is made, so they may come in either order and in different batches.</f>
@@ -116,10 +135,13 @@
   </facts-new>
 
   <volume measured="2026-12-26 and 2026-12-27, by the parent's element volume">30 days hold 24,805 calls, of which about half run a command. What they did: about half a kilobyte a call, 12 MB (worked out). The rows that are no reply: at most 82,000 of 16 bytes, 1.3 MB. The marks, heard and counts: under 3 MB more (worked out). At ten times it, 160 MB more; at a hundred times the parent's many-times-it holds.
+    <lines measured="2026-12-28">441,331 rows in the window, 355,720 of them with a text to read, 2.32 billion characters. The first read takes 72 to 86 s, where that of version 2, which skipped the lines of no fact, took 44 to 50 s; the program holds about 150 MB. The longest session has 28,655 rows. The head answers in 0.03 s, a stretch in 0.02 to 0.09 s, a line in 0.003 s. An export of 5,150 rows and 41 million characters takes 0.7 s, a search through 2,058 rows 0.3 s. At ten times it, the first read takes about a quarter of an hour, during which the page says how far it is.</lines>
     <answers measured="2026-12-28, 58 sessions">24h 0.05 s and 61 kB; 7d 0.10 s and 85 kB; 30d 0.18 s and 113 kB. Each is made once for each state of the facts, off the async runtime.</answers>
     <blames measured="2026-12-28">96 landings in six repositories touched 1,435 files: 13 to 20 s of git in all, once after a start; the slowest repository 4 to 6 s. After that, only the repository whose main line moved. At ten times it, three minutes, beside everything else; past standing_files files the rest is counted as not read.</blames></volume>
 
-  <calls what="to the database">None new, and none larger: the facts come from the lines the passes read today. Opening the page, a change of range and every later answer make no call.
+  <calls what="to the database">The page Status makes none: the facts come from the lines the passes read. The passes now read the text of every transcript line, not of those that give facts alone, once.
+    <call name="the texts of a stretch, of a line, of a batch of a search or an export" when="the operator opens, scrolls, searches or exports; while a page follows a session, only when a line came">Reader::texts, by the ids of the rows, at most its own number of rows and attr_dashboard_batch_chars characters: one for each of the two tables that has a row in it. Over a connection of its own, made with the first of them and again after one without an answer.</call>
+    <turn>One call at a time in the whole program: the passes and the pages wait for each other's call, never for more than one. Between two batches of a search or an export attr_dashboard_catchup_pause_ms goes by, and the turn is free.</turn>
     <load>As the parent's load-at-most: one call at a time, 8,000,000 characters at most.</load>
     <outside what="git, for each repository with work, only when its main line moved, the window's first day changed or one of its parameters did; none while nothing moved">One git rev-list of the commits of the window, one git ls-tree of the newest, then one git blame for each file the landings touched, blames_at_once at a time, at most standing_files. Each only reads, runs no program the repository names, and is under attr_dashboard_command_secs. A failed repository waits git_secs, then twice as long each time, at most retry_max_secs, and keeps its last answer; a failed file is counted as not read.</outside>
     <ports>Each port of attr_dashboard_programs known by its port: a connection on this Mac that is made and closed, every adapters_secs.</ports>
@@ -132,7 +154,9 @@
     <param name="attr_dashboard_tools" fallback='{"write": ["Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file"], "read": ["Read", "Glob", "Grep", "NotebookRead", "read_file"], "shell": ["Bash", "run_shell_command", "Shell", "run_terminal_cmd", "run_command"], "helper": ["Agent", "Task"], "web": ["WebFetch", "WebSearch", "web_fetch", "google_web_search"]}' shape="as there, each a list of texts">What a tool does.</param>
     <param name="attr_dashboard_work" fallback='{"steering_secs": 600, "revisit_at": 3, "files_now": 4, "files_of_a_call": 8, "at_once_secs": 300, "by_day_after_hours": 72}' shape="as there, each 1 or more">The spans and counts of the columns and sections. A range longer than by_day_after_hours is drawn by the day.</param>
     <param name="attr_dashboard_scratch" fallback='{"begins": ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"], "holds": ["/.claude/"]}' shape="as there, each a list of texts, none empty">Where an agent keeps what is not the work.</param>
-    <param name="attr_dashboard_sessions_at" fallback='"http://127.0.0.1:5150/#page=sessions"' shape="an address that begins with http://127.0.0.1: or http://localhost:">Where a session opens until its own screen is built.</param>
+    <param name="attr_dashboard_talk" fallback='{"lines": 200, "fold_chars": 4000, "strip_bars": 1000, "tool_lines": 20}' shape="as there, each 1 or more; lines at most 500">How many lines a stretch has, from when a part is folded, how many bars the strip has, and what "first lines" keeps in an export.</param>
+    <param name="attr_dashboard_find" fallback='{"hits": 50, "secs": 20, "around_chars": 90}' shape="as there, each 1 or more; hits at most 500">How many lines a search gives at once, how long it looks, and how much of a line is shown on each side.</param>
+    <param name="attr_dashboard_sessions_at" fallback='"http://127.0.0.1:5150/#page=sessions"' shape="an address that begins with http://127.0.0.1: or http://localhost:">Where all sessions are listed until that screen is built.</param>
     <param name="attr_dashboard_gates" fallback='[{"name": "test", "label": "cargo test", "passes": "test result: ok", "fails": "FAILED"}, {"name": "lint", "label": "cargo clippy", "passes": "Finished", "fails": "error:"}, {"name": "audit", "holds": "skill_audit", "passes": "SKILL AUDIT CLEAN"}]' shape="each a name, what passes it, and a label or what its command holds">The gates of a pull request.</param>
     <param name="attr_dashboard_secrets" fallback='["AKIA[A-Z0-9]{16}", "ghp_[A-Za-z0-9]{36}", "github_pat_[A-Za-z0-9_-]{22}", "xoxb-[A-Za-z0-9_-]{10}", "sk-ant-[A-Za-z0-9_-]{20}", "ATATT[A-Za-z0-9_=-]{30}"]' shape="a list of expressions">How a credential looks.</param>
     <param name="attr_dashboard_bands" fallback='{"churn_ok": 25, "churn_bad": 50, "directed_bad": 40, "directed_ok": 70, "pass_ok": 85, "pass_bad": 60, "tool_fail_warn": 5, "tool_fail_bad": 15, "context_warn": 70, "context_bad": 90, "lag_warn": 300, "lag_bad": 1800, "self_churn_bad": 50, "revisited_bad": 2}' shape="as there, 0 or more">Where a number turns from right to wrong.</param>
@@ -144,8 +168,10 @@
     <param name="attr_dashboard_programs" fallback='[{"name": "Database", "does": "Holds everything captured", "port": 8000, "known_by": "passes"}, {"name": "Claude Code adapter", "does": "Copies every line of Claude Code", "known_by": {"adapter": "claude_code"}}, {"name": "Antigravity adapter", "does": "Copies every line of Antigravity", "known_by": {"adapter": "antigravity"}}, {"name": "This dashboard", "does": "Shows it; changes nothing", "port": 6001, "known_by": "itself"}, {"name": "Old SuperX program", "does": "Serves the dashboard of today", "port": 5150, "known_by": "port"}]' shape="each a name, what it does and how it is known to run; one known by its port has one">The programs of the section Systems.</param>
   </parameters>
 
-  <waits>One loop is added, of git for the comparison: it turns every attr_dashboard_poll_secs, compares in memory what it asked with what is held, and asks nothing when they agree. The page asks again every attr_dashboard_page_secs while it is in front, and 2 s after a try that gave nothing, as today.</waits>
+  <waits>A page of a conversation asks as the page Status does. What a page asks waits for its turn, at most one call long, which the kernel limits; an export for the one before it, at most attr_dashboard_command_secs. Nothing is tried again by the program: the operator or the page's next turn does. One loop is added, of git for the comparison: it turns every attr_dashboard_poll_secs, compares in memory what it asked with what is held, and asks nothing when they agree. The page asks again every attr_dashboard_page_secs while it is in front, and 2 s after a try that gave nothing, as today.</waits>
   <failures>
+    <failure of="a call for texts">The page keeps its lines, says what failed, and asks again at its next turn; a search says that it failed; an export ends with "export not whole", the row it stopped at and why, and nothing is saved.</failure>
+    <failure of="the page is closed during an export">Its call is dropped, the turn is given back, and the log says it was cut off.</failure>
     <failure of="the program does not answer, or the answer is an error">The page keeps its numbers and says so with the time they are of.</failure>
     <failure of="the database gives no answer">The foot of the menu says since when; the numbers are of the last pass.</failure>
     <failure of="an adapter does not say how it stands">The foot of the menu counts it as not running and the hover names it.</failure>
@@ -166,6 +192,11 @@
     <prove n="11" of="the sections">Gates before and after a change; copies and what is put back; a new file; a read in another repository; a change until its check; a refused call beside a failed one; hours and days with the empty ones; a landing past the bound; a program up, down and not known, with its lamp; marks; as many weeks and minutes as the parameter says; every row in its day and its hour of the week; a window with nothing in it.</prove>
     <prove n="12" of="whose a landing is">By the shares of its task; without a task; work still written to; work in no repository; a product not read yet; what is enough to compare; after a switch.</prove>
     <prove n="13" of="still there" on="repositories the test makes, with the real git">A first commit, a merge, a moved file, a changed line, a file that is no code; a file without an answer and one past the bound; no program of the repository runs. That git is asked once for each newest commit and never while nothing moved.</prove>
+    <prove n="14" of="a line shown">Every form of a line of each agent and its marks; folded and whole; a line of no known form.</prove>
+    <prove n="15" of="a conversation">Its order, also with rows that come late; each stretch at its edges, with rows of one long text; what came after a row, and that nothing new makes no call; the strip and what a click in it means.</prove>
+    <prove n="16" of="search">Any letter case, letters that are longer in small ones; the newest first; full, at the end, and when its time is over, and on from there; one call for each batch.</prove>
+    <prove n="17" of="export">Each kind of line and each choice, line for line; rows byte for byte; many batches, and how many rows each asks for; a call refused and one never answered in the middle; a second one at the same time; each reason a row is left out.</prove>
+    <prove n="18" of="the routes">Each status; a call that fails or hangs is an error, and the next question is answered; a file of no session is asked for twice.</prove>
     <not-tested>The page's drawing: it is held beside the locked page by pictures. What an answer takes at a hundred times the volume. The live database.</not-tested>
   </tests>
 
@@ -175,10 +206,15 @@
 
   <choices what="made here, for the operator to see at the look">
     <choice n="1">The page Today moves to /today, unchanged and without a link.</choice>
-    <choice n="2">Until the conversation is built, a row opens in the dashboard of today, in the same tab, so that Back returns.</choice>
+    <choice n="2">The lines of a conversation scroll in a box of their own, so that its head and strip stay in view.</choice>
     <choice n="3">The design has the count of running sessions on the menu entry Sessions, so it comes with that entry.</choice>
     <choice n="4">The calendar and the totals of "all held" are of attr_dashboard_days days, where the dashboard of today counts everything ever captured.</choice>
     <choice n="5">A model is compared only by turns that went into landings: one with a single large landing would lead what lasts.</choice>
+    <choice n="6">"← Status" stands where the design has "← All sessions", and the link to the session's numbers is missing: both come with those screens.</choice>
+    <choice n="7">The signs of the legend are switches; the design has them as a legend alone.</choice>
+    <choice n="8">A search reads the lines of its session from the database, the newest first, instead of holding an index of all words.</choice>
+    <choice n="9">An export writes a line that repeats another once more, where that of today names it as unchanged: it holds every row.</choice>
+    <choice n="10">futures-util, which the workspace's lock file held already, is named by this crate, for the stream of an export. No package is added.</choice>
   </choices>
 
   <spec-checks of="code.xml, every check of kind spec">
@@ -186,8 +222,8 @@
     <check rule="a-parameter-is-live-and-cheap">parameters, read.</check>
     <check rule="no-turn-without-progress-or-a-wait">waits: every turn of the added loop waits attr_dashboard_poll_secs, whatever came of it.</check>
     <check rule="failure-backs-off">calls, outside.</check>
-    <check rule="every-call-is-named-and-costed">calls: none to the database; volume, blames for git.</check>
-    <check rule="the-database-is-shared">calls, load.</check>
+    <check rule="every-call-is-named-and-costed">calls, call; volume, lines, and blames for git.</check>
+    <check rule="the-database-is-shared">calls, load and turn.</check>
     <check rule="batches-not-rows-not-everything">Does not apply: no bulk work is added.</check>
     <check rule="backfill-is-the-same-path">The first read is the ordinary pass, as in the parent.</check>
     <check rule="independent-work-runs-together-under-a-limit">calls, outside: the files of one repository, blames_at_once at a time; the repositories one after the other.</check>
