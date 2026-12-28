@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::commands::{Commands, NotSaid};
 use crate::facts::Text;
 use crate::git::{self, Repository};
-use crate::params::{Params, Patterns};
+use crate::params::Params;
+use crate::patterns::Patterns;
 
 /// Whether a product's work can be seen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

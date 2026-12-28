@@ -1,7 +1,7 @@
 //! What one call changed of the work: the lines and the files.
 
 use crate::did::{Edit, Shell, Written};
-use crate::today::boxes::is_refused;
+use crate::refused::is_refused;
 use crate::tools::{is_work, Does};
 use crate::work::{Called, Work};
 

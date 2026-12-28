@@ -12,7 +12,7 @@ use tokio::task::JoinSet;
 
 use crate::commands::{in_time, Commands, NotSaid};
 use crate::git::{Commit, MainLine};
-use crate::params::Patterns;
+use crate::patterns::Patterns;
 
 /// The bounds and spans of the model comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use crate::facts::Text;
 use crate::git::{Commit, MainLine};
 use crate::hub::{Became, Hub};
-use crate::params::Patterns;
+use crate::patterns::Patterns;
 use crate::product::task_of;
 
 /// One landing: a commit on the main line.

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::did::Shell;
 use crate::facts::Text;
-use crate::params::Patterns;
+use crate::patterns::Patterns;
 
 /// A check a pull request is opened behind.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

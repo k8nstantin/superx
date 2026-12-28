@@ -1,7 +1,7 @@
-//! A line of Claude Code into facts: the one file that knows its fields.
+//! A line of Claude Code into facts: what each means. Its fields are in
+//! [`line`].
 
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
@@ -11,6 +11,10 @@ use crate::marks::Mark;
 use crate::say::whole;
 use crate::signs::{Heard, Signs};
 use crate::{counts, NotRead};
+
+pub(crate) mod line;
+
+use line::{Block, Content, Message, Raw, Usage};
 
 /// How the text begins of a line that says the operator stopped the agent.
 const STOPPED: &str = "[Request interrupted by user";
@@ -41,107 +45,6 @@ const DESCRIBES: [&str; 6] = [
 const EMPTIED: &str = "compact_boundary";
 /// What a wait is for that names nothing.
 const OPERATION: &str = "operation";
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Raw {
-    r#type: String,
-    uuid: Option<Uuid>,
-    timestamp: Option<DateTime<Utc>>,
-    #[serde(default)]
-    is_sidechain: bool,
-    #[serde(default)]
-    is_meta: bool,
-    #[serde(default)]
-    is_compact_summary: bool,
-    agent_id: Option<Text>,
-    cwd: Option<Text>,
-    git_branch: Option<Text>,
-    effort: Option<Text>,
-    subtype: Option<String>,
-    prompt_source: Option<String>,
-    origin: Option<Origin>,
-    message: Option<Message>,
-    attachment: Option<Attachment>,
-    tool_use_result: Option<Json>,
-    pr_repository: Option<Text>,
-    pr_number: Option<u64>,
-    tool_denial_kind: Option<Text>,
-    interrupted_message_id: Option<Json>,
-    user_feedback: Option<Json>,
-    duration_ms: Option<f64>,
-    compact_metadata: Option<Compacted>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Compacted {
-    pre_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct Origin {
-    kind: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    id: Option<Text>,
-    model: Option<Text>,
-    stop_reason: Option<String>,
-    usage: Option<Usage>,
-    content: Option<Content>,
-}
-
-#[derive(Default, Deserialize)]
-struct Usage {
-    input_tokens: Option<u64>,
-    cache_read_input_tokens: Option<u64>,
-    cache_creation_input_tokens: Option<u64>,
-    cache_creation: Option<Creation>,
-    output_tokens: Option<u64>,
-    output_tokens_details: Option<Details>,
-}
-
-#[derive(Deserialize)]
-struct Creation {
-    ephemeral_5m_input_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct Details {
-    thinking_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Content {
-    Text(String),
-    Blocks(Vec<Block>),
-}
-
-#[derive(Deserialize)]
-struct Block {
-    r#type: String,
-    text: Option<String>,
-    id: Option<Text>,
-    name: Option<Text>,
-    input: Option<Json>,
-    tool_use_id: Option<Text>,
-    content: Option<Json>,
-    is_error: Option<bool>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Attachment {
-    r#type: Option<String>,
-    command_mode: Option<String>,
-    origin: Option<Origin>,
-    #[serde(default)]
-    is_meta: bool,
-    prompt: Option<Json>,
-}
 
 /// What a line of Claude Code says; `row` is the row that holds it, and
 /// `signs` what is looked for in answers.

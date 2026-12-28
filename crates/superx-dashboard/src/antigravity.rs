@@ -1,7 +1,6 @@
-//! A line of Antigravity into facts: the one file that knows its fields.
+//! A line of Antigravity into facts: what each means. Its fields are in
+//! [`line`].
 
-use chrono::{DateTime, Utc};
-use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
@@ -11,6 +10,10 @@ use crate::facts::{Act, Asked, Done, Fact, Given, Line, Piece, SessionName, Text
 use crate::marks::Mark;
 use crate::signs::{Heard, Signs};
 use crate::{counts, NotRead};
+
+pub(crate) mod line;
+
+use line::{Raw, ToolCall};
 
 /// The efforts a model's name can end in.
 const EFFORTS: [&str; 3] = ["low", "medium", "high"];
@@ -26,28 +29,6 @@ const DESCRIBES: [&str; 4] = ["toolSummary", "Path", "query", "Prompt"];
 const ENDS_PATH: &[char] = &[
     '"', '\'', '`', ';', '|', '&', '(', ')', '<', '>', ',', ':', '=',
 ];
-
-#[derive(Deserialize)]
-struct Raw {
-    r#type: String,
-    step_index: i64,
-    status: Option<String>,
-    created_at: DateTime<Utc>,
-    content: Option<String>,
-    thinking: Option<Json>,
-    model: Option<String>,
-    input_tokens: Option<u64>,
-    cache_read_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-    #[serde(default)]
-    tool_calls: Vec<ToolCall>,
-}
-
-#[derive(Deserialize)]
-struct ToolCall {
-    name: Text,
-    args: Option<Json>,
-}
 
 /// What a line of `session` says; `row` is the row that holds it, and `signs`
 /// what is looked for in answers.

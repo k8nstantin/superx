@@ -6,8 +6,8 @@ use chrono::{DateTime, Utc};
 use crate::change::Change;
 use crate::did::Ship;
 use crate::facts::{Tests, Text};
+use crate::refused::is_refused;
 use crate::tasks;
-use crate::today::boxes::is_refused;
 use crate::work::{Called, Seen, Work, Worked};
 
 use super::texts::{self, Known};
