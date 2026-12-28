@@ -1,9 +1,9 @@
 //! The section History: all the program holds, by day, by hour of the week, by
-//! model and by agent, and the last hour minute by minute.
+//! model and by agent, and the last minutes one by one.
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Datelike as _, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, Datelike as _, NaiveDate, TimeDelta, Timelike as _, Utc};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -30,7 +30,7 @@ pub struct History {
     pub models: Vec<Model>,
     /// The messages of each agent.
     pub agents: Vec<super::Named>,
-    /// The last hour.
+    /// The last minutes, as many as a parameter says.
     pub minutes: Vec<Minute>,
 }
 
@@ -74,20 +74,15 @@ pub struct Minute {
 #[must_use]
 pub fn history(work: &Work<'_>, rows: &Rows) -> History {
     let mut days: BTreeMap<NaiveDate, u64> = BTreeMap::new();
-    let mut week = vec![vec![Num(0); 24]; 7];
+    let mut hours: BTreeMap<(u32, u32), u64> = BTreeMap::new();
     for (at, _, n) in rows.kinds().filter(|(at, ..)| *at >= work.from) {
         let wall = work.zone.wall(at);
         *days.entry(wall.date()).or_default() += n;
-        let day = usize::try_from(wall.weekday().num_days_from_sunday());
-        let hour = usize::try_from(work.zone.hour(at));
-        let (Ok(day), Ok(hour)) = (day, hour) else {
-            continue;
-        };
-        let cell = week.get_mut(day).and_then(|day| day.get_mut(hour));
-        if let Some(cell) = cell {
-            cell.0 += n;
-        }
+        let hour = (wall.weekday().num_days_from_sunday(), wall.hour());
+        *hours.entry(hour).or_default() += n;
     }
+    let cell = |day, hour| Num(hours.get(&(day, hour)).copied().unwrap_or(0));
+    let weekday = |day| (0..24).map(|hour| cell(day, hour)).collect();
     let first = work.zone.day(work.from);
     let all = first
         .iter_days()
@@ -101,7 +96,7 @@ pub fn history(work: &Work<'_>, rows: &Rows) -> History {
     History {
         since: first.format("%-d %B").to_string(),
         days: all.map(day).collect(),
-        week,
+        week: (0..7).map(weekday).collect(),
         models: models(work),
         agents: agents(work, rows),
         minutes: minutes(work),

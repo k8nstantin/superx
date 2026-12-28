@@ -30,6 +30,6 @@ models: Array<Model>,
  */
 agents: Array<Named>, 
 /**
- * The last hour.
+ * The last minutes, as many as a parameter says.
  */
 minutes: Array<Minute>, };

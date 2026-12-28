@@ -255,6 +255,34 @@ fn a_landing_with_more_lines_than_the_bound_is_drawn_apart_and_counts_nowhere() 
 }
 
 #[test]
+fn as_many_weeks_and_minutes_are_drawn_as_the_parameter_says() {
+    let mut made = at_work();
+    let drawn = |made: &Made| {
+        let of = day(made);
+        (of.worth.each.len(), of.history.minutes.len())
+    };
+    assert_eq!(drawn(&made), (4, 60));
+    (made.params.lists.weeks, made.params.lists.minutes) = (2, 5);
+    assert_eq!(drawn(&made), (2, 5));
+}
+
+#[test]
+fn every_row_of_the_window_is_in_its_day_and_in_its_hour_of_the_week() {
+    let mut made = at_work();
+    for secs in [-3_600, -3_500, -DAY] {
+        made.facts.rows.add(at(secs), "message");
+    }
+    let of = day(&made).history;
+    let days: Vec<u64> = of.days.iter().rev().map(|day| day.rows.0).collect();
+    assert_eq!(days[..3], [2, 1, 0], "today, yesterday, the day before");
+    assert_eq!((of.week.len(), of.week[0].len()), (7, 24));
+    let (saturday, friday) = (&of.week[6], &of.week[5]);
+    assert_eq!((saturday[11].0, friday[12].0), (2, 1));
+    let all: u64 = of.week.iter().flatten().map(|hour| hour.0).sum();
+    assert_eq!(all, 3);
+}
+
+#[test]
 fn a_program_is_up_down_or_not_known_and_the_lamp_says_the_worst() {
     let mut made = at_work();
     let runs = |of: &Stats| -> Vec<Option<bool>> {
