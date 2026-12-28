@@ -51,6 +51,8 @@ async fn while_the_first_read_goes_on_it_says_how_far() {
     let answer = ask(&router, get("/api/today")).await;
     assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(json_of(answer).await["first_read"], json!(0.42));
+    let answer = ask(&router, get("/api/status")).await;
+    assert_eq!(answer.status(), StatusCode::SERVICE_UNAVAILABLE);
     let answer = ask(&router, get("/api/system")).await;
     assert_eq!(answer.status(), StatusCode::OK);
     assert_eq!(json_of(answer).await["first_read"], json!(0.42));
@@ -78,11 +80,54 @@ async fn an_answer_is_sent_once_and_opening_a_page_asks_no_database() {
     assert!(rig.gate.made().is_empty());
 }
 
+/// Proves 8 of specs/dashboard/637_running_now.xml.
+#[tokio::test(start_paused = true)]
+async fn status_answers_for_each_range_and_asks_no_database() {
+    let rig = read().await;
+    rig.gate.made();
+    let router = pages(&rig, clock());
+    let mut marks = Vec::new();
+    for range in ["newest", "1h", "6h", "24h", "7d", "30d", "all"] {
+        let path = format!("/api/status?range={range}");
+        let answer = ask(&router, get(&path)).await;
+        assert_eq!(answer.status(), StatusCode::OK, "{range}");
+        marks.push(answer.headers()[header::ETAG].clone());
+        let page = json_of(answer).await;
+        assert_eq!(page["range"], json!(range));
+        let rows = page["now"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["messages"], json!("1"), "one reply, one row");
+        // The row opens by the entity its messages are of.
+        let opens = rows[0]["opens"].as_str().unwrap();
+        assert!(opens.contains("&session=00000000-"), "{opens}");
+    }
+    let mut again = get("/api/status?range=1h");
+    let mark = marks[1].clone();
+    again.headers_mut().insert(header::IF_NONE_MATCH, mark);
+    let again = ask(&router, again).await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    let without = json_of(ask(&router, get("/api/status")).await).await;
+    assert_eq!(without["range"], json!("24h"));
+    for wrong in ["2h", "", "24H"] {
+        let path = format!("/api/status?range={wrong}");
+        let answer = ask(&router, get(&path)).await;
+        assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{wrong}");
+    }
+    assert!(rig.gate.made().is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn it_answers_get_alone_under_its_own_name_alone() {
     let rig = read().await;
     let router = pages(&rig, clock());
-    for path in ["/", "/api/today", "/api/system", "/index.html"] {
+    for path in [
+        "/",
+        "/today",
+        "/api/status",
+        "/api/today",
+        "/api/system",
+        "/index.html",
+    ] {
         for host in [
             "evil.example:6001",
             "127.0.0.1",
@@ -101,6 +146,8 @@ async fn it_answers_get_alone_under_its_own_name_alone() {
             assert_eq!(refused.status(), StatusCode::METHOD_NOT_ALLOWED, "{method}");
         }
     }
+    let other = ask(&router, get("/today")).await;
+    assert_eq!(other.status(), StatusCode::OK);
     let page = ask(&router, get("/")).await;
     assert_eq!(page.status(), StatusCode::OK);
     let content = page.headers()[header::CONTENT_SECURITY_POLICY]

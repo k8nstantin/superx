@@ -11,6 +11,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use superx_jeffe::value::Uuid;
 
+use crate::did::{Did, Edit, Printed};
+
 /// A text that many facts share.
 pub type Text = Arc<str>;
 
@@ -155,6 +157,8 @@ pub struct Asked {
     pub command: Option<Text>,
     /// The file it is about.
     pub file: Option<Text>,
+    /// What it does to files and what it ships, as far as it says so.
+    pub did: Did,
 }
 
 /// How many tests a text says passed and failed.
@@ -179,6 +183,10 @@ pub struct Done {
     pub cargo: Option<Tests>,
     /// The tests a pytest run would report.
     pub pytest: Option<Tests>,
+    /// The lines it changed, when the agent recorded them.
+    pub edit: Option<Edit>,
+    /// What it says of commits, pushes and pull requests.
+    pub printed: Option<Box<Printed>>,
     /// The row that holds it.
     pub row: Uuid,
 }
@@ -204,6 +212,8 @@ pub enum Fact {
     Pull(Text, u64),
     /// Something a reply answers, to that helper or to the agent itself.
     Prompted(Option<Text>, DateTime<Utc>),
+    /// A message that is no line of a reply.
+    Message(DateTime<Utc>),
 }
 
 /// What one line gives.
@@ -215,6 +225,19 @@ pub struct Line {
     pub at: Option<DateTime<Utc>>,
     /// What it says.
     pub facts: Vec<Fact>,
+}
+
+impl Line {
+    /// The line of a row that is a message: one that holds no line of a reply
+    /// is a message of its own.
+    #[must_use]
+    pub fn of_a_message(mut self) -> Self {
+        let is_reply = |fact: &Fact| matches!(fact, Fact::Reply(_));
+        if !self.facts.iter().any(is_reply) {
+            self.facts.extend(self.at.map(Fact::Message));
+        }
+        self
+    }
 }
 
 /// A reply, its lines put together.
@@ -281,6 +304,10 @@ pub struct Session {
     pub pulls: BTreeSet<(Text, u64)>,
     /// What replies answered, for the agent and for each helper.
     pub prompted: HashMap<Option<Text>, BTreeSet<DateTime<Utc>>>,
+    /// How many messages that are no reply it has at each time.
+    pub messages: BTreeMap<DateTime<Utc>, u64>,
+    /// The entity the kernel knows it by.
+    pub entity: Option<Uuid>,
     /// Its last line.
     pub last: Option<DateTime<Utc>>,
 }
@@ -316,6 +343,7 @@ impl Session {
             Fact::Prompted(whom, at) => {
                 self.prompted.entry(whom).or_default().insert(at);
             }
+            Fact::Message(at) => *self.messages.entry(at).or_default() += 1,
         }
     }
 
@@ -349,6 +377,7 @@ impl Session {
         for times in self.prompted.values_mut() {
             times.retain(|at| *at >= from);
         }
+        self.messages.retain(|at, _| *at >= from);
         self.last >= Some(from)
     }
 }
@@ -405,13 +434,21 @@ impl Facts {
             | Fact::Stopped(_)
             | Fact::Emptied(_)
             | Fact::Pull(..)
-            | Fact::Prompted(..) => return Some(session.clone()),
+            | Fact::Prompted(..)
+            | Fact::Message(_) => return Some(session.clone()),
         };
         let home = self
             .home_of
             .entry(reply.clone())
             .or_insert_with(|| session.clone());
         (home == session).then(|| session.clone())
+    }
+
+    /// Notes the entity of a session that has facts.
+    pub fn know(&mut self, session: &SessionName, entity: Uuid) {
+        if let Some(held) = self.sessions.get_mut(session) {
+            held.entity = Some(entity);
+        }
     }
 
     /// Counts lines that could not be read; the name they are counted under.

@@ -17,7 +17,9 @@ use serde_json::Value as Json;
 use superx_jeffe::value::Value;
 
 use crate::models::Model;
+use crate::range::Range;
 use crate::states::Quiet;
+use crate::tools::{Scratch, Tools};
 use crate::waits::Pace;
 
 /// Every parameter's name and fallback.
@@ -151,6 +153,32 @@ pub struct Advice {
     pub read_above_tokens: u64,
 }
 
+/// The spans and counts of what a session changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spans {
+    /// An edit this long after a turn of the operator was asked for.
+    pub steering_secs: u64,
+    /// A file written this often is one it came back to.
+    pub revisit_at: u64,
+    /// How many files a session names.
+    pub files_now: usize,
+    /// How many files one command names that it looks at.
+    pub files_of_a_call: usize,
+}
+
+impl Spans {
+    fn is_sound(&self) -> bool {
+        let Self {
+            steering_secs,
+            revisit_at,
+            files_now,
+            files_of_a_call,
+        } = *self;
+        steering_secs.min(revisit_at) >= 1 && files_now.min(files_of_a_call) >= 1
+    }
+}
+
 /// The waits of each loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Paces {
@@ -211,6 +239,18 @@ pub struct Params {
     pub limits: Limits,
     /// When a sentence is shown.
     pub advice: Advice,
+    /// The span the page Status opens with.
+    pub default_range: Range,
+    /// How many messages the newest are.
+    pub newest_rows: u64,
+    /// What a tool does.
+    pub tools: Tools,
+    /// The spans and counts of what a session changed.
+    pub spans: Spans,
+    /// Where an agent keeps what is not the work.
+    pub scratch: Scratch,
+    /// Where a session opens until its own page is built.
+    pub sessions_at: String,
 }
 
 /// The parameters in force, and which were refused.
@@ -275,6 +315,12 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
         })?,
         advice: from.read("advice", |a: &Advice| a.commands_hours >= 0.0)?,
         size: from.read("size", |s: &SizeOf| s.min_replies >= 1)?,
+        default_range: from.read("default_range", |_| true)?,
+        newest_rows: from.number("newest_rows", 1)?,
+        tools: from.read("tools", |_| true)?,
+        spans: from.read("work", Spans::is_sound)?,
+        scratch: from.read("scratch", Scratch::is_sound)?,
+        sessions_at: from.read("sessions_at", |at: &String| is_on_this_mac(at))?,
     };
     Ok(Resolved {
         params,
@@ -294,6 +340,12 @@ fn seconds(count: u64) -> TimeDelta {
 fn is_open_to_browsers(port: u16) -> bool {
     BLOCKED.first().is_some_and(|first| port >= *first.start())
         && !BLOCKED.iter().any(|range| range.contains(&port))
+}
+
+/// Whether an address is a page on this Mac.
+fn is_on_this_mac(address: &str) -> bool {
+    let own = ["http://127.0.0.1:", "http://localhost:"];
+    own.iter().any(|begins| address.starts_with(begins))
 }
 
 /// Whether a name can be a ref, and is not taken for an option.
@@ -445,6 +497,16 @@ mod tests {
                 json!({ "min_usd": 1, "emptied_times": 5, "pause_secs": 3600, "stored_again_tokens": 50000, "commands_hours": 2, "read_above_tokens": 150000 }),
             ),
             ("size", json!({ "model": "", "min_replies": 0 })),
+            ("default_range", json!("2h")),
+            ("newest_rows", json!(0)),
+            ("tools", json!({ "write": ["Write"] })),
+            (
+                "work",
+                json!({ "steering_secs": 600, "revisit_at": 0, "files_now": 4, "files_of_a_call": 8 }),
+            ),
+            ("scratch", json!({ "begins": [""], "holds": [] })),
+            ("sessions_at", json!("https://example.org/")),
+            ("sessions_at", json!("javascript:alert(1)")),
         ] {
             let name = format!("attr_dashboard_{name}");
             let resolved = with(&name, &wrong);

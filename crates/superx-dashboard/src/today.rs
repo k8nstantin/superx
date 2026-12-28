@@ -138,7 +138,7 @@ pub struct OneSize {
 }
 
 /// Whose token the one size is at the moment of `work`.
-fn one_size(work: &Work<'_>) -> OneSize {
+pub(crate) fn one_size(work: &Work<'_>) -> OneSize {
     let name = |model: &Option<Text>| {
         let row = work.model(model.as_deref());
         let own = || model.as_deref().unwrap_or("a model no line names");

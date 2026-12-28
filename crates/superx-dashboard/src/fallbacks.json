@@ -54,5 +54,18 @@
   ],
   "attr_dashboard_limits": { "behind_secs": 120, "context_pct": 70, "failed_pct": 10, "unchecked_lines": 200, "few_turns": 30, "value_tokens": 100000 },
   "attr_dashboard_size": { "model": "", "min_replies": 20 },
-  "attr_dashboard_advice": { "emptied_times": 5, "pause_secs": 3600, "stored_again_tokens": 50000, "commands_hours": 2, "read_above_tokens": 150000 }
+  "attr_dashboard_advice": { "emptied_times": 5, "pause_secs": 3600, "stored_again_tokens": 50000, "commands_hours": 2, "read_above_tokens": 150000 },
+  "attr_dashboard_default_range": "24h",
+  "attr_dashboard_newest_rows": 500,
+  "attr_dashboard_tools": {
+    "write": ["Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file"],
+    "read": ["Read", "Glob", "Grep", "NotebookRead", "read_file"],
+    "shell": ["Bash", "run_shell_command", "Shell", "run_terminal_cmd", "run_command"]
+  },
+  "attr_dashboard_work": { "steering_secs": 600, "revisit_at": 3, "files_now": 4, "files_of_a_call": 8 },
+  "attr_dashboard_scratch": {
+    "begins": ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"],
+    "holds": ["/.claude/"]
+  },
+  "attr_dashboard_sessions_at": "http://127.0.0.1:5150/#page=sessions"
 }

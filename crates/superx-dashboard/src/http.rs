@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::uri::Authority;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{from_fn, from_fn_with_state, Next};
@@ -15,8 +15,10 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::answers::{Answers, Moment};
+use crate::front::{status, Status};
 use crate::held::Held;
 use crate::looks::{unless_stopped, Clock};
+use crate::range::Range;
 use crate::system::system;
 use crate::time::Zone;
 use crate::today::{today, Today};
@@ -24,8 +26,9 @@ use crate::{within, MODULE_NAME};
 
 /// The port HTTP leaves out of a request's Host.
 const HTTP_DEFAULT_PORT: u16 = 80; // skill-allow: §9-const — HTTP's own default port (RFC 9110), not a policy tunable
-/// Where the page that shows them is: its addresses that are no file.
-const PAGES: [&str; 1] = ["/"];
+/// The addresses of the pages, which are no files: Status, and Today until its
+/// sections have moved to their own pages.
+const PAGES: [&str; 2] = ["/", "/today"];
 /// The page's own file.
 const INDEX: &str = "index.html";
 /// The page loads nothing from any other address, and stands in no other page.
@@ -67,6 +70,16 @@ impl Pages {
         let clock = (now, self.zone);
         today(clock, (&facts, &going), &outside, &resolved.params)
     }
+
+    /// The page Status, of the facts of one moment and one range.
+    fn status(&self, now: chrono::DateTime<chrono::Utc>, range: Range) -> Status {
+        let resolved = self.held.params();
+        let going = self.held.going();
+        let facts = self.held.facts();
+        let outside = self.held.outside();
+        let clock = (now, self.zone);
+        status(clock, (&facts, &going), &outside, &resolved.params, range)
+    }
 }
 
 /// A failure, as it is answered.
@@ -87,6 +100,7 @@ fn failed(status: StatusCode, error: impl Into<String>) -> Response {
 /// Every route, for the server at `port`.
 pub fn router(pages: Pages, port: u16) -> Router {
     Router::new()
+        .route("/api/status", get(status_page))
         .route("/api/today", get(today_page))
         .route("/api/system", get(system_page))
         .route("/api/{*rest}", any(no_such_answer))
@@ -175,8 +189,59 @@ async fn system_page(State(pages): State<Pages>) -> Response {
     Json(system(&pages.held, (pages.clock)())).into_response()
 }
 
-/// The page Today; while the first read goes on, how far it is.
 async fn today_page(State(pages): State<Pages>, headers: HeaderMap) -> Response {
+    let page = PageOf {
+        held_as: "today",
+        said: "the page Today",
+    };
+    computed_page(pages, &headers, page, Pages::today).await
+}
+
+/// What the page Status is asked for.
+#[derive(serde::Deserialize)]
+struct Asked {
+    range: Option<String>,
+}
+
+async fn status_page(
+    State(pages): State<Pages>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+) -> Response {
+    let range = match asked.range.as_deref() {
+        None => Some(pages.held.params().params.default_range),
+        Some(name) => Range::named(name),
+    };
+    let Some(range) = range else {
+        let names = Range::EVERY.map(Range::name).join(", ");
+        return failed(
+            StatusCode::BAD_REQUEST,
+            format!("a range is one of {names}"),
+        );
+    };
+    let made = move |pages: &Pages, now| pages.status(now, range);
+    let page = PageOf {
+        held_as: range.name(),
+        said: "the page Status",
+    };
+    computed_page(pages, &headers, page, made).await
+}
+
+/// Which page is computed.
+struct PageOf {
+    /// What its answer is held under.
+    held_as: &'static str,
+    /// What an error calls it.
+    said: &'static str,
+}
+
+/// A page's answer, computed once for each state of the facts and held; while the first read goes on, how far it is.
+async fn computed_page<T: serde::Serialize>(
+    pages: Pages,
+    headers: &HeaderMap,
+    page: PageOf,
+    made: impl FnOnce(&Pages, chrono::DateTime<chrono::Utc>) -> T + Send + 'static,
+) -> Response {
     if let first_read @ Some(_) = pages.held.going().first_read {
         let error = "the lines are being read".to_string();
         let still = Json(Failed { error, first_read });
@@ -188,17 +253,17 @@ async fn today_page(State(pages): State<Pages>, headers: HeaderMap) -> Response 
         let changes = pages.held.changes();
         let now = (pages.clock)();
         let moment = Moment { changes, now };
-        let made = || pages.today(now);
-        pages.answers.of("today", (moment, most), made)
+        let made = || made(&pages, now);
+        pages.answers.of(page.held_as, (moment, most), made)
     });
     let computed = async {
         let ended = computing.await;
         ended.map_err(|source| crate::Error::Broken {
-            what: "the page Today",
+            what: page.said,
             source,
         })
     };
-    let answer = match within(limit, "the page Today", computed).await {
+    let answer = match within(limit, page.said, computed).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(e)) => return failed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         Err(e) => {

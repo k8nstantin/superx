@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use chrono::{DateTime, Utc};
-use superx_jeffe::value::Value;
+use superx_jeffe::value::{RecordIdKey, Uuid, Value};
 use superx_jeffe::LineText;
 
 use crate::facts::{Facts, SessionName};
@@ -160,6 +160,9 @@ impl Held {
                     unreadable.insert(facts.unreadable(&owned.session.agent, kind, 1));
                 }
             }
+            if let Some(entity) = entity(&owned.line) {
+                facts.know(&owned.session, entity);
+            }
         }
         unreadable
     }
@@ -183,6 +186,24 @@ impl Held {
     }
 }
 
+/// The entity of a message's session; an event's subject may be another thing.
+fn entity(line: &LineText) -> Option<Uuid> {
+    let entity = line.session.as_ref().filter(|_| is_message(line))?;
+    match &entity.key {
+        RecordIdKey::Uuid(uuid) => Some(*uuid),
+        RecordIdKey::Number(_)
+        | RecordIdKey::String(_)
+        | RecordIdKey::Array(_)
+        | RecordIdKey::Object(_)
+        | RecordIdKey::Range(_) => None,
+    }
+}
+
+/// Whether a row is a message: only an event says a kind.
+fn is_message(line: &LineText) -> bool {
+    line.kind.is_none()
+}
+
 /// What a line says, by the reader of its agent; none for a row without text.
 fn read_line(
     owned: &Owned,
@@ -197,5 +218,9 @@ fn read_line(
         "antigravity" => antigravity::read(&owned.session, text, row),
         _ => Err(crate::NotRead::Form),
     };
+    let read = read.map(|line| match is_message(&owned.line) {
+        true => line.of_a_message(),
+        false => line,
+    });
     Some((owned, read))
 }

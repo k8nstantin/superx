@@ -229,3 +229,30 @@ fn a_line_that_is_not_whole_is_not_read() {
         assert_eq!(read(&session(), text, row()), Err(NotRead::Form), "{text}");
     }
 }
+
+#[test]
+fn a_call_says_the_lines_it_puts_in_and_takes_out() {
+    let of = |name: &str, args: Json| {
+        let calls = json!({ "tool_calls": [{ "name": name, "args": args }] });
+        match planner(calls).facts.get(1) {
+            Some(Fact::Asked(_, asked)) => asked.did.clone(),
+            other => panic!("a call, not {other:?}"),
+        }
+    };
+    let edit = |added, replaced| {
+        Some(Edit {
+            added,
+            replaced: Some(replaced),
+        })
+    };
+    let written = of("write_file", json!({ "Path": "/w/a", "Content": "a\nb" }));
+    assert_eq!(written.edit, edit(2, 0));
+    let changed = json!({ "Path": "/w/a", "Target": "a\nb\nc", "Replacement": "d" });
+    assert_eq!(of("edit_file", changed).edit, edit(1, 3));
+    assert_eq!(of("read_file", json!({ "Path": "/w/a" })), Did::default());
+    let ran = of(
+        "run_command",
+        json!({ "CommandLine": "cd /w/kite && cargo test" }),
+    );
+    assert!(ran.shell.unwrap().verifies);
+}

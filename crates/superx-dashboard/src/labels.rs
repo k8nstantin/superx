@@ -51,6 +51,13 @@ pub fn mind(work: &Work<'_>, mind: &Mind) -> Label {
     }
 }
 
+/// The product of a place: `kite`; `No product`.
+#[must_use]
+pub fn product(place: &Place) -> String {
+    let name = place.product.as_deref();
+    name.unwrap_or(NO_PRODUCT).to_string()
+}
+
 /// `kite 7`; `kite, no task`; `No product`.
 #[must_use]
 pub fn place(place: &Place) -> String {

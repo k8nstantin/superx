@@ -16,7 +16,7 @@
 //!   line is; [`held`] is what the loops
 //!   share; [`claude`] and [`antigravity`] turn a line into [`facts`], each
 //!   the only file that knows its agent's fields, [`counts`] finds the tests a
-//!   text reports;
+//!   text reports, [`did`] what a call changes, looks at and ships;
 //! - what is not in the lines: [`product`] which product and task a line is
 //!   of, [`git`] what a main line holds, [`landings`] what that says, [`hub`]
 //!   pull requests and issues, [`adapters`] how the adapters stand;
@@ -29,12 +29,13 @@
 //!   its tasks and [`stage`] where each stands; [`say`] writes a number as
 //!   the pages show it and [`labels`] what a model, a task and a session are
 //!   called;
-//! - [`today`] is the answer of the page Today, a file for each of its
+//! - [`front`] is the answer of the page Status, [`range`] the spans it can
+//!   be asked for; [`today`] is the answer of the page Today, a file for each of its
 //!   sections, [`days`] the measures of a day, [`board`] what the approved
 //!   pages fix;
 //! - [`params`] the parameters, [`waits`] every wait, [`time`] the clock on
 //!   the wall, [`models`] the table of models, [`states`] whether a session
-//!   runs.
+//!   runs, [`tools`] what a tool does and which files are the work.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -51,9 +52,11 @@ pub mod counts;
 pub mod cursor;
 pub mod daemon;
 pub mod days;
+pub mod did;
 pub mod doors;
 pub mod facts;
 pub mod first;
+pub mod front;
 pub mod git;
 pub mod ground;
 pub mod held;
@@ -73,6 +76,7 @@ pub mod names;
 pub mod outside;
 pub mod params;
 pub mod product;
+pub mod range;
 pub mod read;
 pub mod say;
 pub mod serve;
@@ -86,6 +90,7 @@ pub mod system;
 pub mod tasks;
 pub mod time;
 pub mod today;
+pub mod tools;
 pub mod waits;
 pub mod work;
 

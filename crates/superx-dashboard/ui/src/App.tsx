@@ -7,7 +7,7 @@ import { usePage } from './usePage'
 
 /** The pages; those whose step is not built yet are named and lead nowhere. */
 const PAGES = [
-  { name: 'Today', to: '/' },
+  { name: 'Today', to: '/today' },
   { name: 'Sessions', to: null },
   { name: 'Long view', to: null },
   { name: 'System', to: null },

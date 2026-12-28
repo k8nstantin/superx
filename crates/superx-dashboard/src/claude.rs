@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
+use crate::did::{edits, Did, Printed, Shell};
 use crate::facts::{Act, Asked, Done, Fact, Line, Piece, Text, Tokens, Wrote};
 use crate::{counts, NotRead};
 
@@ -52,6 +53,7 @@ struct Raw {
     origin: Option<Origin>,
     message: Option<Message>,
     attachment: Option<Attachment>,
+    tool_use_result: Option<Json>,
     pr_repository: Option<Text>,
     pr_number: Option<u64>,
 }
@@ -181,7 +183,7 @@ fn reply(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
     let mut facts = vec![Fact::Reply(piece)];
     for block in blocks(message) {
         if let ("tool_use", Some(call)) = (block.r#type.as_str(), &block.id) {
-            facts.push(Fact::Asked(call.clone(), asked(id, at, block)));
+            facts.push(Fact::Asked(call.clone(), asked(id, raw, at, block)));
         }
     }
     Ok(facts)
@@ -234,12 +236,15 @@ fn blocks(message: &Message) -> &[Block] {
     }
 }
 
-fn asked(reply: &Text, at: DateTime<Utc>, block: &Block) -> Asked {
+fn asked(reply: &Text, raw: &Raw, at: DateTime<Utc>, block: &Block) -> Asked {
     let field = |name: &str| -> Option<Text> {
         let value = block.input.as_ref()?.get(name)?.as_str()?;
         Some(value.into())
     };
     let tool: Text = block.name.clone().unwrap_or_else(|| "".into());
+    let command = field("command");
+    let shell = command.as_deref();
+    let shell = shell.map(|command| Box::new(Shell::of(command, raw.cwd.as_deref())));
     Asked {
         reply: reply.clone(),
         at,
@@ -252,8 +257,12 @@ fn asked(reply: &Text, at: DateTime<Utc>, block: &Block) -> Asked {
         },
         tool,
         said: DESCRIBES.iter().find_map(|name| field(name)),
-        command: field("command"),
+        command,
         file: field("file_path").or_else(|| field("notebook_path")),
+        did: Did {
+            edit: block.input.as_ref().and_then(edits::asked),
+            shell,
+        },
     }
 }
 
@@ -263,14 +272,15 @@ fn user(raw: &Raw, row: Uuid) -> Result<Vec<Fact>, NotRead> {
     let message = raw.message.as_ref().ok_or(NotRead::Form)?;
     let at = time(raw)?;
     let mut facts = vec![Fact::Prompted(helper(raw), at)];
-    let results = blocks(message)
-        .iter()
-        .filter(|block| block.r#type == "tool_result");
-    let mut has_results = false;
-    for block in results {
-        has_results = true;
+    let is_result = |block: &&Block| block.r#type == "tool_result";
+    let results: Vec<&Block> = blocks(message).iter().filter(is_result).collect();
+    for block in &results {
         if let Some(call) = &block.tool_use_id {
-            facts.push(Fact::Done(call.clone(), done(block, at, row)));
+            let mut done = done(block, at, row);
+            // What the agent recorded is of its line: of one result alone.
+            let own = raw.tool_use_result.as_ref().filter(|_| results.len() == 1);
+            done.edit = own.and_then(edits::recorded);
+            facts.push(Fact::Done(call.clone(), done));
         }
     }
     let said = said(message.content.as_ref());
@@ -288,7 +298,7 @@ fn user(raw: &Raw, row: Uuid) -> Result<Vec<Fact>, NotRead> {
             .as_ref()
             .is_some_and(|from| TYPED.contains(&from.as_str())),
     };
-    let is_other = has_results || raw.is_sidechain || raw.is_meta || raw.is_compact_summary;
+    let is_other = !results.is_empty() || raw.is_sidechain || raw.is_meta || raw.is_compact_summary;
     if of_operator && !is_other {
         facts.extend(turn(at, &said));
     }
@@ -374,6 +384,8 @@ fn done(block: &Block, at: DateTime<Utc>, row: Uuid) -> Done {
         error: block.is_error.unwrap_or(false).then(|| first_line().into()),
         cargo: counts::cargo(&text),
         pytest: counts::pytest(&text),
+        edit: None,
+        printed: Printed::of(&text),
         row,
     }
 }

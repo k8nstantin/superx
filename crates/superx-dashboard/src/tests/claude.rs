@@ -291,3 +291,38 @@ fn a_line_cut_in_half_or_without_its_time_is_not_read() {
     more["timestamp"] = Json::Null;
     assert_eq!(read(&line("assistant", more), row()), Err(NotRead::Time));
 }
+
+#[test]
+fn a_call_says_what_it_changes_and_its_answer_what_was_recorded() {
+    let block = json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "cat > a.rs <<E\nx\nE" } });
+    let mut more = message(json!({ "content": [block] }));
+    more["cwd"] = json!("/w/kite");
+    let said = facts("assistant", more);
+    let Some(Fact::Asked(_, asked)) = said.get(1) else {
+        panic!("a call");
+    };
+    let shell = asked.did.shell.as_ref().unwrap();
+    let written = &shell.writes.as_ref().unwrap()[0];
+    assert_eq!(written.file.as_deref(), Some("/w/kite/a.rs"));
+    let answer = |results: usize| {
+        let one = |n| json!({ "type": "tool_result", "tool_use_id": format!("t{n}"), "content": "[main 5e6f7a8] a" });
+        let blocks: Vec<Json> = (0..results).map(one).collect();
+        let recorded = json!({ "structuredPatch": [{ "lines": ["+a", "-b", "-c"] }] });
+        let said = facts(
+            "user",
+            json!({ "toolUseResult": recorded, "message": { "content": blocks } }),
+        );
+        match said.get(1) {
+            Some(Fact::Done(_, done)) => done.clone(),
+            other => panic!("a result, not {other:?}"),
+        }
+    };
+    let one = answer(1);
+    let edit = crate::did::Edit {
+        added: 1,
+        replaced: Some(2),
+    };
+    assert_eq!(one.edit, Some(edit));
+    assert_eq!(one.printed.unwrap().commit.as_deref(), Some("5e6f7a8"));
+    assert_eq!(answer(2).edit, None, "of which of the two is not said");
+}

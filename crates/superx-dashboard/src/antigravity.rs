@@ -5,6 +5,8 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
+use crate::did::edits::lines_of;
+use crate::did::{Did, Edit, Printed, Shell};
 use crate::facts::{Act, Asked, Done, Fact, Given, Line, Piece, SessionName, Text, Tokens, Wrote};
 use crate::{counts, NotRead};
 
@@ -164,6 +166,10 @@ fn asked(reply: &Text, raw: &Raw, nth: usize, call: &ToolCall) -> Asked {
         let value = call.args.as_ref()?.get(name)?.as_str()?;
         Some(value.trim_matches('"').into())
     };
+    let command = field("CommandLine");
+    let shell = command.as_deref();
+    // Its lines name no folder: a path that is not whole stays unknown.
+    let shell = shell.map(|command| Box::new(Shell::of(command, None)));
     Asked {
         reply: reply.clone(),
         at: raw.created_at,
@@ -176,9 +182,22 @@ fn asked(reply: &Text, raw: &Raw, nth: usize, call: &ToolCall) -> Asked {
             _ => Act::Other,
         },
         said: DESCRIBES.iter().find_map(|name| field(name)),
-        command: field("CommandLine"),
+        command,
         file: field("Path"),
+        did: Did {
+            edit: edit(call.args.as_ref()),
+            shell,
+        },
     }
+}
+
+/// What a call puts into a file and takes out of it.
+fn edit(args: Option<&Json>) -> Option<Edit> {
+    let lines = |name: &str| args?.get(name)?.as_str().map(lines_of);
+    Some(Edit {
+        added: lines("Content").or_else(|| lines("Replacement"))?,
+        replaced: Some(lines("Target").unwrap_or(0)),
+    })
 }
 
 /// Every path the arguments of a call name, each time it does.
@@ -226,6 +245,8 @@ fn result(raw: &Raw, row: Uuid) -> Vec<Fact> {
         error: is_error.then(|| "".into()),
         cargo: counts::cargo(text),
         pytest: counts::pytest(text),
+        edit: None,
+        printed: Printed::of(text),
         row,
     };
     vec![

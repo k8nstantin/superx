@@ -7,6 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use superx_jeffe::value::Uuid;
 
+use crate::did::Did;
 use crate::facts::{Act, Asked, Done, Fact, Facts, Line, Piece, SessionName, Text, Tokens, Wrote};
 use crate::git::{Commit, MainLine};
 use crate::hub::Hub;
@@ -85,6 +86,8 @@ pub(crate) fn done(secs: i64) -> Done {
         error: None,
         cargo: None,
         pytest: None,
+        edit: None,
+        printed: None,
         row: row(),
     }
 }
@@ -115,6 +118,7 @@ pub(crate) fn asked(reply: &str, secs: i64, command: &str) -> Asked {
         said: None,
         command: Some(command.into()),
         file: None,
+        did: Did::default(),
     }
 }
 

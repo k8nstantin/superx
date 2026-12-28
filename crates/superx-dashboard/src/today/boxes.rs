@@ -18,6 +18,7 @@ use crate::states::State;
 use crate::sums::{share, Sum};
 use crate::tasks::{Checked, Task};
 use crate::today::{running, Page, Tone};
+use crate::work::Work;
 
 /// One box.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -257,7 +258,7 @@ fn context(page: &Page<'_, '_>) -> Box {
         .iter()
         .filter(|seen| seen.state == State::Running);
     let shares = running.filter_map(|seen| {
-        let (share, said) = running::context(page, seen)?;
+        let (share, said) = running::context(page.work, seen)?;
         Some((share?, said, seen))
     });
     let fullest = shares.max_by(|(a, ..), (b, ..)| a.total_cmp(b));
@@ -276,9 +277,9 @@ fn context(page: &Page<'_, '_>) -> Box {
 
 /// How each adapter that is asked stands, by its name; none when it did not say
 /// or no longer says.
-fn stands<'p>(page: &'p Page<'_, '_>) -> Vec<(&'p str, Option<&'p Stands>)> {
-    let adapters = page.work.params.adapters.iter().map(|adapter| {
-        let known = page.work.outside.adapters.get(&adapter.agent);
+pub(crate) fn stands<'w>(work: &'w Work<'_>) -> Vec<(&'w str, Option<&'w Stands>)> {
+    let adapters = work.params.adapters.iter().map(|adapter| {
+        let known = work.outside.adapters.get(&adapter.agent);
         let known = known.filter(|known| known.failing.is_none());
         (adapter.name.as_str(), known.and_then(|known| known.last()))
     });
@@ -293,7 +294,7 @@ fn capture(page: &Page<'_, '_>) -> Box {
         let line = format!("The database gives no answer since {since}: these numbers are old");
         return made(name, Tone::Bad, "Not known", line);
     }
-    let stands = stands(page);
+    let stands = stands(page.work);
     let behind = stands.iter().filter_map(|(adapter, stands)| match stands {
         Some(Stands::Behind { bytes, since, .. }) => Some((adapter, *bytes, *since)),
         Some(Stands::UpToDate | Stands::Stopped) | None => None,
@@ -321,7 +322,7 @@ fn capture(page: &Page<'_, '_>) -> Box {
 }
 
 fn adapters(page: &Page<'_, '_>) -> Box {
-    let stands = stands(page);
+    let stands = stands(page.work);
     let of = |is: fn(Option<&Stands>) -> bool| -> Vec<&str> {
         let names = stands.iter().filter(|(_, stands)| is(*stands));
         names.map(|(name, _)| *name).collect()
@@ -343,7 +344,7 @@ fn adapters(page: &Page<'_, '_>) -> Box {
 }
 
 /// Who refused a call; none for one that failed.
-pub(super) fn refused_by<'p>(done: &Done, params: &'p Params) -> Option<&'p str> {
+pub(crate) fn refused_by<'p>(done: &Done, params: &'p Params) -> Option<&'p str> {
     let error = done.error.as_deref()?;
     let is_one = |refusal: &&Refusal| {
         error.starts_with(&refusal.begins)
@@ -358,14 +359,14 @@ pub(super) fn refused_by<'p>(done: &Done, params: &'p Params) -> Option<&'p str>
 
 /// Calls with a result: all, those that failed, and those that were refused.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Results {
+pub(crate) struct Results {
     pub all: u64,
     pub failed: u64,
     pub refused: u64,
 }
 
 impl Results {
-    pub(super) fn of<'d>(done: impl Iterator<Item = &'d Done>, params: &Params) -> Self {
+    pub(crate) fn of<'d>(done: impl Iterator<Item = &'d Done>, params: &Params) -> Self {
         let mut results = Self::default();
         for done in done {
             results.all += 1;

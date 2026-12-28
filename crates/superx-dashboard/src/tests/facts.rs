@@ -45,6 +45,8 @@ fn done(secs: i64) -> Done {
         error: None,
         cargo: None,
         pytest: None,
+        edit: None,
+        printed: None,
         row: crate::made::row(),
     }
 }
@@ -59,6 +61,7 @@ fn asked(reply: &str, secs: i64) -> Asked {
         said: None,
         command: None,
         file: None,
+        did: Did::default(),
     }
 }
 
@@ -184,6 +187,26 @@ fn what_is_older_than_the_window_goes() {
     );
     facts.forget(at(13));
     assert_eq!(facts.sessions().count(), 1);
+}
+
+#[test]
+fn a_message_that_is_no_line_of_a_reply_is_one_of_its_own() {
+    let mut facts = Facts::default();
+    let of = |mark, secs, facts| line(mark, secs, facts).of_a_message();
+    let all = [
+        of(1, 0, vec![Fact::Turn(at(0), "go".into())]),
+        of(2, 5, vec![piece("r1", 5, 10)]),
+        of(3, 7, Vec::new()),
+        of(4, 7, Vec::new()),
+        of(4, 7, Vec::new()),
+    ];
+    for one in all {
+        facts.put(&session("a"), one);
+    }
+    let counted = |facts: &Facts| facts.sessions().next().unwrap().1.messages.clone();
+    assert_eq!(counted(&facts), BTreeMap::from([(at(0), 1), (at(7), 2)]));
+    facts.forget(at(1));
+    assert_eq!(counted(&facts), BTreeMap::from([(at(7), 2)]));
 }
 
 #[test]
