@@ -122,6 +122,8 @@ mod tests {
             at: Some(at(3700)),
             facts: vec![Fact::Turn(at(3700), "go".into())],
             mark: None,
+            step: None,
+            whos: crate::who::Whos::default(),
         };
         rows.say(&"claude_code".into(), &line);
         rows.say(&"claude_code".into(), &Line { at: None, ..line });

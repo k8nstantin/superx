@@ -171,7 +171,7 @@ fn who(work: &Work<'_>, seen: &Seen<'_>) -> Who {
     Who {
         name,
         short: crate::front::now::short(&seen.name.key),
-        opens: crate::front::now::opens(work, seen.facts),
+        opens: crate::talk::address(seen.name),
     }
 }
 

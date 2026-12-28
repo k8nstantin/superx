@@ -28,6 +28,7 @@ pub(crate) struct Raw {
     pub(crate) origin: Option<Origin>,
     pub(crate) message: Option<Message>,
     pub(crate) attachment: Option<Attachment>,
+    pub(crate) content: Option<Json>,
     pub(crate) tool_use_result: Option<Json>,
     pub(crate) pr_repository: Option<Text>,
     pub(crate) pr_number: Option<u64>,
@@ -89,6 +90,7 @@ pub(crate) enum Content {
 pub(crate) struct Block {
     pub(crate) r#type: String,
     pub(crate) text: Option<String>,
+    pub(crate) thinking: Option<String>,
     pub(crate) id: Option<Text>,
     pub(crate) name: Option<Text>,
     pub(crate) input: Option<Json>,

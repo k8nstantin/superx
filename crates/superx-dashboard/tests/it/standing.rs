@@ -116,10 +116,12 @@ async fn a_file_without_an_answer_or_past_the_bound_is_counted_as_left_out() {
 }
 
 #[tokio::test]
-async fn a_port_is_listened_at_until_it_is_closed() {
-    let own = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+async fn a_port_is_listened_at_once_a_program_listens_there() {
+    // Bound all the time, so that no other test is given the same port.
+    let own = tokio::net::TcpSocket::new_v4().unwrap();
+    own.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let port = own.local_addr().unwrap().port();
-    assert!(Machine.listens(port).await);
-    drop(own);
     assert!(!Machine.listens(port).await);
+    let _listening = own.listen(1).unwrap();
+    assert!(Machine.listens(port).await);
 }

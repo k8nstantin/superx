@@ -16,6 +16,7 @@ use crate::params::{resolve, Params};
 use crate::product::Products;
 use crate::signs::Heard;
 use crate::time::Zone;
+use crate::who::Whos;
 use crate::work::Work;
 
 /// So many seconds from noon of 2026-12-26, the day the tests are at.
@@ -173,6 +174,8 @@ impl Made {
             Line {
                 mark: None,
                 at,
+                step: None,
+                whos: Whos::default(),
                 facts,
             },
         );

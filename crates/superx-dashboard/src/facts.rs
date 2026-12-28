@@ -15,6 +15,7 @@ use crate::did::{Did, Edit, Printed};
 use crate::marks::{Mark, Marks};
 use crate::rows::Rows;
 use crate::signs::Heard;
+use crate::who::Whos;
 
 /// A text that many facts share.
 pub type Text = Arc<str>;
@@ -228,6 +229,10 @@ pub struct Line {
     pub mark: Option<u128>,
     /// When it was written.
     pub at: Option<DateTime<Utc>>,
+    /// Its number, for an agent that numbers its lines.
+    pub step: Option<i64>,
+    /// What a conversation shows of it.
+    pub whos: Whos,
     /// What it says.
     pub facts: Vec<Fact>,
 }

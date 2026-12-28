@@ -5,12 +5,12 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::facts::Session;
 use crate::labels;
 use crate::range::messages;
 use crate::say::{self, percent, Amount};
 use crate::states::State;
 use crate::sums::Sum;
+use crate::talk;
 use crate::tasks::Task;
 use crate::today::boxes::Results;
 use crate::today::running::{context, ended, hover, thinking, Ended};
@@ -162,7 +162,7 @@ fn row(
         key: place.task.as_ref().map(ToString::to_string),
         under: under(branch, &seen.name.key),
         hover: hover(work, tasks, seen),
-        opens: opens(work, seen.facts),
+        opens: talk::address(seen.name),
         model: mind
             .as_ref()
             .map_or_else(|| "No reply yet".to_string(), |mind| mind.model.clone()),
@@ -210,14 +210,6 @@ pub(crate) fn short(key: &str) -> String {
 fn under(branch: Option<&str>, key: &str) -> String {
     let short = short(key);
     branch.map_or_else(|| short.clone(), |branch| format!("{branch} · {short}"))
-}
-
-/// Where a session opens: until its own page is built, in the dashboard that
-/// has one, by the id of its entity.
-pub(crate) fn opens(work: &Work<'_>, session: &Session) -> String {
-    let all = &work.params.sessions_at;
-    let one = |entity| format!("{all}&session={entity}");
-    session.entity.map_or_else(|| all.clone(), one)
 }
 
 fn file(path: &str) -> File {

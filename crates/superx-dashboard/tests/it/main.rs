@@ -1,6 +1,7 @@
 //! The dashboard on databases, commands and repositories the tests make.
 #![cfg(test)]
 
+mod files;
 mod gate;
 mod looks;
 mod mem;

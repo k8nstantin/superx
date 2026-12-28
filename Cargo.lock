@@ -3838,6 +3838,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "futures-util",
  "mime_guess",
  "regex",
  "rust-embed",

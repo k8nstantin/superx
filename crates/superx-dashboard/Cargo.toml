@@ -21,6 +21,9 @@ async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
 clap.workspace = true
+# `unfold`: an export is a stream that asks for its next batch when the one
+# before it was taken.
+futures-util = { version = "0.3", default-features = false }
 mime_guess = "2"
 regex = "1"
 rust-embed = "8"

@@ -1,5 +1,4 @@
 import type { Light } from '../generated/Light'
-import type { Status } from '../generated/Status'
 import type { Tone } from '../generated/Tone'
 
 const COLOUR: Record<Tone, string> = {
@@ -9,12 +8,19 @@ const COLOUR: Record<Tone, string> = {
   not_known: '#8E9CCB',
 }
 
+type Props = {
+  /** How capture and its adapters stand, once that is known. */
+  page: { capture: Light; adapters: Light } | null
+  /** Whether the page Status is the one that is open. */
+  isStatus: boolean
+}
+
 /** The menu at the left: the pages that are built, and at its foot how capture stands. */
-export function Menu({ page }: { page: Status | null }) {
+export function Menu({ page, isStatus }: Props) {
   return (
     <nav className="s-menu" aria-label="Pages">
       <div className="s-name">SuperX</div>
-      <a href="/" aria-current="page">
+      <a href="/" aria-current={isStatus ? 'page' : undefined}>
         Status
       </a>
       {page && (

@@ -383,15 +383,8 @@ fn a_range_counts_from_its_first_second() {
 }
 
 #[test]
-fn a_row_opens_its_session_and_the_list_while_its_entity_is_not_known() {
-    let mut made = at_work();
-    let all = made.params.sessions_at.clone();
-    assert_eq!(row(&made).opens, all);
-    let (name, _) = made.facts.sessions().next().unwrap();
-    let name = name.clone();
-    made.facts.know(&name, crate::made::row());
-    let id = crate::made::row();
-    assert_eq!(row(&made).opens, format!("{all}&session={id}"));
+fn a_row_opens_the_conversation_of_its_session() {
+    assert_eq!(row(&at_work()).opens, "/session/claude_code/one/talk");
 }
 
 #[test]

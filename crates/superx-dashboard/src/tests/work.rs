@@ -132,6 +132,8 @@ fn a_result_that_names_no_call_is_of_the_newest_reply_before_it() {
         Line {
             mark: None,
             at: Some(at(10)),
+            step: None,
+            whos: crate::who::Whos::default(),
             facts,
         },
     );

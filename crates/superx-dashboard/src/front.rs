@@ -100,7 +100,7 @@ pub fn status(
 
 /// Whether everything is captured, by the database and by what each adapter
 /// says of itself.
-fn capture(work: &Work<'_>, going: &Going) -> Light {
+pub(crate) fn capture(work: &Work<'_>, going: &Going) -> Light {
     let light = |tone, said: &str, hover: String| Light {
         tone,
         said: said.to_string(),
@@ -143,7 +143,8 @@ fn capture(work: &Work<'_>, going: &Going) -> Light {
     worst
 }
 
-fn adapters(work: &Work<'_>) -> Light {
+/// How many adapters run.
+pub(crate) fn adapters(work: &Work<'_>) -> Light {
     let stands = stands(work);
     let is_up =
         |stands: &Option<&Stands>| matches!(stands, Some(Stands::UpToDate | Stands::Behind { .. }));

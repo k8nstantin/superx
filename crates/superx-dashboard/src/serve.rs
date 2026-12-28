@@ -23,6 +23,7 @@ use tokio::task::JoinSet;
 
 use crate::commands::{Commands, Machine};
 use crate::daemon::{stop_wait, PidFile};
+use crate::desk::Desk;
 use crate::held::Held;
 use crate::http::{self, Pages};
 use crate::instance::Instance;
@@ -162,6 +163,8 @@ pub struct Started {
     pub entity: RecordId,
     /// What the loops share.
     pub held: Arc<Held>,
+    /// Where the pages ask for the texts of a conversation.
+    pub desk: Arc<Desk>,
     /// Each loop, with the name a log calls it by.
     pub looks: Vec<(&'static str, Box<dyn Look>)>,
     /// Where the page is asked for.
@@ -193,6 +196,7 @@ async fn begin(instance: &Instance, known: &mut Registered, began: Instant) -> R
     let reader = Reader::open(&kernel, place).await?;
     let clock: Clock = Arc::new(Utc::now);
     let zone = Zone::Here;
+    let desk = Arc::new(Desk::beside(&reader, Arc::clone(&held.turn)));
     let own = (kernel.fork().await?, entity.clone());
     let reading = Reading::begin(own.0, reader, own.1, Arc::clone(&held), (zone, clock())).await?;
     let port = held.params().params.port;
@@ -212,6 +216,7 @@ async fn begin(instance: &Instance, known: &mut Registered, began: Instant) -> R
         kernel,
         entity,
         held,
+        desk,
         looks,
         listener,
         port,
@@ -284,7 +289,7 @@ pub async fn serve(started: Started, mut stop: watch::Receiver<bool>, bounds: Bo
         let running = looks::run(look, Arc::clone(&started.clock), stop.clone());
         tasks.spawn(named(name, running));
     }
-    let pages = Pages::new(started.held, started.zone, started.clock);
+    let pages = Pages::new(started.held, started.desk, started.zone, started.clock);
     let router = http::router(pages, started.port);
     let serving = http::serve(started.listener, router, stop.clone(), bounds.answers);
     tasks.spawn(named("pages", serving));

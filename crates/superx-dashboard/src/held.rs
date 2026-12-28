@@ -8,12 +8,17 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use chrono::{DateTime, Utc};
 use superx_jeffe::value::{RecordIdKey, Uuid, Value};
-use superx_jeffe::LineText;
+use superx_jeffe::{LineText, Lines};
 
-use crate::facts::{Facts, SessionName};
+use crate::batches::is_of_talk;
+use crate::desk::Turn;
+use crate::facts::{Facts, Line, SessionName};
 use crate::outside::Outside;
 use crate::params::{self, Resolved};
+use crate::places::{Place, Places};
+use crate::shown::Stamp;
 use crate::signs::Signs;
+use crate::who::Who;
 use crate::{antigravity, claude, Error, Result};
 
 /// The kind of a line that says none.
@@ -45,7 +50,10 @@ pub struct Owned {
 /// What is shared.
 #[derive(Debug)]
 pub struct Held {
+    /// The turn at the database, for everything that asks it.
+    pub turn: Arc<Turn>,
     facts: RwLock<Facts>,
+    places: RwLock<Places>,
     params: RwLock<Arc<Resolved>>,
     going: RwLock<Going>,
     outside: RwLock<Outside>,
@@ -70,7 +78,9 @@ impl Held {
     pub fn new() -> Result<Self> {
         let resolved = params::resolve(&HashMap::new()).map_err(Error::Fallbacks)?;
         Ok(Self {
+            turn: Arc::default(),
             facts: RwLock::default(),
+            places: RwLock::default(),
             params: RwLock::new(Arc::new(resolved)),
             going: RwLock::new(Going {
                 first_read: Some(0.0),
@@ -94,6 +104,11 @@ impl Held {
     /// The facts, as they are for as long as the guard is held.
     pub fn facts(&self) -> RwLockReadGuard<'_, Facts> {
         look(&self.facts)
+    }
+
+    /// Where the rows of the sessions are, as [`Self::facts`].
+    pub fn places(&self) -> RwLockReadGuard<'_, Places> {
+        look(&self.places)
     }
 
     /// What the sources outside said last, as [`Self::facts`].
@@ -140,41 +155,67 @@ impl Held {
         Ok(names)
     }
 
-    /// Makes facts of `lines`: the kinds of those that could not be read.
-    /// Computation, for a thread that may be kept busy.
+    /// Makes facts of `lines`, rows of `table`, and notes the place of each:
+    /// the kinds of those that could not be read. Computation, for a thread
+    /// that may be kept busy.
     /// `unnamed` is how many more there were, of sessions whose names say no
     /// agent.
-    pub fn put(&self, lines: &[Owned], unnamed: u64) -> BTreeSet<String> {
+    pub fn put(&self, table: Lines, lines: &[Owned], unnamed: u64) -> BTreeSet<String> {
         let mut unreadable = BTreeSet::new();
         let resolved = self.params();
         let signs = &resolved.params.signs;
-        let read = lines.iter().filter_map(|owned| read_line(owned, signs));
-        let read: Vec<_> = read.collect();
+        let read: Vec<_> = lines.iter().map(|owned| read_line(owned, signs)).collect();
         self.changed();
+        self.place(table, lines, &read);
         let mut facts = change(&self.facts);
-        facts.aside.without_text += crate::len64(lines.len() - read.len());
         if unnamed > 0 {
             unreadable.insert(facts.unreadable(NO_AGENT, MESSAGE, unnamed));
         }
-        for (owned, line) in read {
+        for (owned, line) in lines.iter().zip(read) {
             match line {
-                Ok(line) => {
+                Read::Line(line) => {
                     match &owned.line.kind {
                         None => facts.rows.say(&owned.session.agent, &line),
                         Some(kind) => facts.rows.add_timed(line.at, kind),
                     }
-                    facts.put(&owned.session, line);
+                    facts.put(&owned.session, *line);
                 }
-                Err(_) => {
+                Read::NotOfItsForm => {
                     let kind = owned.line.kind.as_deref().unwrap_or(MESSAGE);
                     unreadable.insert(facts.unreadable(&owned.session.agent, kind, 1));
                 }
+                Read::NoText => facts.aside.without_text += 1,
+                Read::Other(_) => {}
             }
             if let Some(entity) = entity(&owned.line) {
                 facts.know(&owned.session, entity);
             }
         }
         unreadable
+    }
+
+    /// Notes where each of `lines` is.
+    fn place(&self, table: Lines, lines: &[Owned], read: &[Read]) {
+        let program = std::iter::once(Who::Program).collect();
+        let mut places = change(&self.places);
+        for (owned, read) in lines.iter().zip(read) {
+            let (at, step, whos) = match read {
+                Read::Line(line) => (line.at, line.step, line.whos),
+                Read::Other(stamp) => (stamp.timestamp, stamp.step_index, program),
+                Read::NotOfItsForm | Read::NoText => (None, None, program),
+            };
+            let text = owned.line.text.as_deref().unwrap_or("");
+            let place = Place {
+                id: owned.line.id,
+                lines: table,
+                at,
+                step,
+                chars: crate::len64(text.chars().count()),
+                whos,
+                is_talk: is_of_talk(owned.line.kind.as_deref()),
+            };
+            places.put(&owned.session, place);
+        }
     }
 
     /// Counts rows that are not read whole, each by its time and its kind.
@@ -185,20 +226,17 @@ impl Held {
         }
     }
 
-    /// Counts lines whose rows have no text.
-    pub fn without_text(&self, rows: u64) {
-        change(&self.facts).aside.without_text += rows;
-    }
-
     /// Lets go of every fact older than `from`.
     pub fn forget(&self, from: DateTime<Utc>) {
         change(&self.facts).forget(from);
+        change(&self.places).forget(from);
         self.changed();
     }
 
     /// Nothing read any more: the reading begins again.
     pub fn clear(&self) {
         *change(&self.facts) = Facts::default();
+        *change(&self.places) = Places::default();
         self.changed();
         self.note(|going| going.first_read = Some(0.0));
     }
@@ -222,24 +260,35 @@ fn is_message(line: &LineText) -> bool {
     line.kind.is_none()
 }
 
-/// What a line says, by the reader of its agent; none for a row without text.
-fn read_line<'o>(
-    owned: &'o Owned,
-    signs: &Signs,
-) -> Option<(
-    &'o Owned,
-    std::result::Result<crate::facts::Line, crate::NotRead>,
-)> {
-    let text = owned.line.text.as_deref()?;
+/// What a row holds.
+enum Read {
+    /// A line that gives facts.
+    Line(Box<Line>),
+    /// Another line of the session, by its time and number.
+    Other(Stamp),
+    /// A line that is not of the form it should have.
+    NotOfItsForm,
+    /// Nothing.
+    NoText,
+}
+
+/// What a row says, by the reader of its agent.
+fn read_line(owned: &Owned, signs: &Signs) -> Read {
+    let Some(text) = owned.line.text.as_deref() else {
+        return Read::NoText;
+    };
+    if !is_of_talk(owned.line.kind.as_deref()) {
+        return Read::Other(Stamp::of(text));
+    }
     let row = owned.line.id;
     let read = match &*owned.session.agent {
         "claude_code" => claude::read(text, row, signs),
         "antigravity" => antigravity::read(&owned.session, text, row, signs),
         _ => Err(crate::NotRead::Form),
     };
-    let read = read.map(|line| match is_message(&owned.line) {
-        true => line.of_a_message(),
-        false => line,
-    });
-    Some((owned, read))
+    match read {
+        Ok(line) if is_message(&owned.line) => Read::Line(Box::new(line.of_a_message())),
+        Ok(line) => Read::Line(Box::new(line)),
+        Err(_) => Read::NotOfItsForm,
+    }
 }

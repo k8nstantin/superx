@@ -64,7 +64,8 @@ body:has(.s-app) { background-attachment: fixed; }
 .s-open { color: #8fb0ff; font-size: 18px; }
 
 .s-under { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 12px; }
-.s-gone { font-size: 12px; background: rgba(8, 20, 72, 0.55); border-radius: 999px; padding: 3px 10px; color: #b9c8f7; }
+.s-gone { font-size: 12px; background: rgba(8, 20, 72, 0.55); border-radius: 999px; padding: 3px 10px; color: #b9c8f7; text-decoration: none; }
+.s-gone:hover { background: rgba(61, 99, 219, 0.35); }
 .s-gone b { color: #f4f7ff; font-weight: 700; }
 .s-all { font-size: 13px; color: #8fb0ff; font-weight: 600; text-decoration: none; }
 .s-all:hover { color: #fff; }

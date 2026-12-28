@@ -34,6 +34,8 @@ fn line(mark: u128, secs: i64, facts: Vec<Fact>) -> Line {
     Line {
         mark: Some(mark),
         at: Some(at(secs)),
+        step: None,
+        whos: Whos::default(),
         facts,
     }
 }

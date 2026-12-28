@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::did::Shell;
 use crate::facts::Text;
+use crate::params::Refusal;
 use crate::patterns::Patterns;
 
 /// A check a pull request is opened behind.
@@ -63,6 +64,8 @@ pub struct Signs {
     pub gates: Vec<Gate>,
     /// How a credential looks.
     pub secrets: Patterns,
+    /// How a refused call is known.
+    pub refusals: Vec<Refusal>,
 }
 
 /// What an answer tells beside its length, its tests and what it shipped.

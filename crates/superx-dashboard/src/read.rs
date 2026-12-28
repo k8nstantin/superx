@@ -12,7 +12,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use superx_jeffe::value::{RecordId, Uuid};
 use superx_jeffe::{Kernel, LineHead, LineText, Lines, Reader};
 
-use crate::batches::{batches, is_wanted, kind, Wanted};
+use crate::batches::{batches, is_of_talk, is_wanted, kind, Wanted};
 use crate::cursor::Cursor;
 use crate::first::{self, Amount, First};
 use crate::held::{Held, Owned};
@@ -181,7 +181,8 @@ impl Reading {
     /// reading again.
     async fn settings(&mut self, now: DateTime<Utc>) -> Result<()> {
         let names = params::names().map_err(Error::Fallbacks)?;
-        let values = self.kernel.values(&self.entity, &names).await?;
+        let values = self.kernel.values(&self.entity, &names);
+        let values = self.held.turn.of(values).await??;
         for name in self.held.set(&values)? {
             start::log_refused(&name);
         }
@@ -202,7 +203,7 @@ impl Reading {
         let mut after = self.place.of(lines).from();
         // bounded-by: the rows of the table, each page from the last id on.
         loop {
-            let page = self.reader.heads(lines, after).await?;
+            let page = self.held.turn.of(self.reader.heads(lines, after)).await??;
             let Some(last) = page.last().map(|head| head.id) else {
                 return Ok(());
             };
@@ -221,23 +222,20 @@ impl Reading {
         let cursor = self.place.of(lines);
         let new: Vec<&LineHead> = page.iter().filter(|head| !cursor.holds(head.id)).collect();
         let mut wanted = Vec::new();
-        let mut without_text = 0;
         for head in &new {
-            match (is_wanted(lines, head), head.chars) {
-                (false, _) => cursor.took(head.id),
-                (true, 0) => {
-                    without_text += 1;
-                    cursor.took(head.id);
-                }
-                (true, chars) => wanted.push(Wanted { id: head.id, chars }),
+            let (id, chars) = (head.id, head.chars);
+            match is_wanted(lines, head) {
+                false => cursor.took(id),
+                true => wanted.push(Wanted { id, chars }),
             }
         }
-        let others = new.iter().filter(|head| !is_wanted(lines, head));
+        // The lines of the conversation are counted by their own time, when
+        // they are read; every other row here, by the time it was written.
+        let is_other =
+            |head: &&&LineHead| !(is_wanted(lines, head) && is_of_talk(head.kind.as_deref()));
+        let others = new.iter().filter(is_other);
         self.held
             .count_rows(others.map(|head| (head.at, kind(head))));
-        if without_text > 0 {
-            self.held.without_text(without_text);
-        }
         let rows = crate::len64(new.len());
         self.count(turn, |amount| amount.rows += rows);
         let most_chars = self.held.params().params.batch_chars;
@@ -254,6 +252,12 @@ impl Reading {
         if let Some(first) = &mut self.first {
             read(&mut first.amount);
         }
+    }
+
+    /// One question for texts, once it is its turn.
+    async fn texts(&self, lines: Lines, ids: &[Uuid]) -> Result<Vec<LineText>> {
+        let given = self.held.turn.of(self.reader.texts(lines, ids)).await?;
+        given.map_err(Error::from)
     }
 
     /// The pause between two batches, for the others that use the database.
@@ -273,7 +277,7 @@ impl Reading {
             return self.one_by_one(lines, batch, turn).await;
         }
         let ids: Vec<Uuid> = batch.iter().map(|wanted| wanted.id).collect();
-        match self.reader.texts(lines, &ids).await.map_err(Error::from) {
+        match self.texts(lines, &ids).await {
             Ok(texts) => {
                 self.stuck = None;
                 self.take(lines, batch, texts, turn).await
@@ -294,8 +298,7 @@ impl Reading {
     async fn one_by_one(&mut self, lines: Lines, batch: &[Wanted], turn: &mut Turn) -> Result<()> {
         for wanted in batch {
             let one = std::slice::from_ref(wanted);
-            let texts = self.reader.texts(lines, &[wanted.id]).await;
-            let failed = match texts.map_err(Error::from) {
+            let failed = match self.texts(lines, &[wanted.id]).await {
                 Ok(texts) => {
                     self.take(lines, one, texts, turn).await?;
                     continue;
@@ -340,7 +343,8 @@ impl Reading {
                 .names
                 .last()
                 .unwrap_or(Reader::first_id_at(DateTime::UNIX_EPOCH));
-            self.names.take(self.reader.sessions(after).await?);
+            let given = self.held.turn.of(self.reader.sessions(after)).await??;
+            self.names.take(given);
         }
         let (mut owned, mut unnamed) = (Vec::new(), 0);
         let mut missing: BTreeMap<Uuid, Wanted> = batch.iter().map(|w| (w.id, *w)).collect();
@@ -358,7 +362,9 @@ impl Reading {
             }
         }
         self.count(turn, |amount| amount.add(batch));
-        let unreadable = self.aside(move |held| held.put(&owned, unnamed)).await?;
+        let unreadable = self
+            .aside(move |held| held.put(lines, &owned, unnamed))
+            .await?;
         for kind in unreadable {
             self.warn_once_a_day(kind, turn.now);
         }
@@ -414,7 +420,7 @@ impl Reading {
 
     async fn again(&mut self, lines: Lines, batch: &[Wanted], turn: &mut Turn) -> Result<()> {
         let ids: Vec<Uuid> = batch.iter().map(|wanted| wanted.id).collect();
-        match self.reader.texts(lines, &ids).await.map_err(Error::from) {
+        match self.texts(lines, &ids).await {
             Ok(texts) => self.take(lines, batch, texts, turn).await,
             Err(e) => {
                 for wanted in batch {

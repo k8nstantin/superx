@@ -9,7 +9,7 @@ use crate::did::{Did, Edit, Printed, Shell, Texts};
 use crate::facts::{Act, Asked, Done, Fact, Given, Line, Piece, SessionName, Text, Tokens, Wrote};
 use crate::marks::Mark;
 use crate::signs::{Heard, Signs};
-use crate::{counts, NotRead};
+use crate::{counts, shown_antigravity, NotRead};
 
 pub(crate) mod line;
 
@@ -22,9 +22,9 @@ const REQUEST: (&str, &str) = ("<USER_REQUEST>", "</USER_REQUEST>");
 /// The status of a line that a later one takes the place of.
 const NOT_FINAL: &str = "RUNNING";
 /// The status of a result that failed.
-const FAILED: &str = "ERROR";
+pub(crate) const FAILED: &str = "ERROR";
 /// The fields a call is described by, the first there is.
-const DESCRIBES: [&str; 4] = ["toolSummary", "Path", "query", "Prompt"];
+pub(crate) const DESCRIBES: [&str; 4] = ["toolSummary", "Path", "query", "Prompt"];
 /// The characters that end a path inside a command.
 const ENDS_PATH: &[char] = &[
     '"', '\'', '`', ';', '|', '&', '(', ')', '<', '>', ',', ':', '=',
@@ -57,6 +57,8 @@ pub fn read(session: &SessionName, text: &str, row: Uuid, signs: &Signs) -> Resu
     Ok(Line {
         mark: Some(mark(session, &raw)),
         at: Some(raw.created_at),
+        step: Some(raw.step_index),
+        whos: shown_antigravity::forms(&raw).whos(),
         facts,
     })
 }
@@ -207,16 +209,19 @@ fn is_path(word: &str) -> bool {
     word.starts_with('/') && !word.starts_with("//") && word.matches('/').count() > 1
 }
 
-fn turn(raw: &Raw) -> Vec<Fact> {
-    let mut facts = vec![Fact::Prompted(None, raw.created_at)];
-    let content = raw.content.as_deref().unwrap_or("");
+/// The operator's own words in the text of a turn.
+pub(crate) fn operators_words(content: &str) -> &str {
     let after = content.split_once(REQUEST.0).map(|(_, after)| after);
     let inside = after.map(|after| {
-        after
-            .split_once(REQUEST.1)
-            .map_or(after, |(inside, _)| inside)
+        let before = after.split_once(REQUEST.1).map(|(inside, _)| inside);
+        before.unwrap_or(after)
     });
-    let text = inside.unwrap_or(content).trim();
+    inside.unwrap_or(content).trim()
+}
+
+fn turn(raw: &Raw) -> Vec<Fact> {
+    let mut facts = vec![Fact::Prompted(None, raw.created_at)];
+    let text = operators_words(raw.content.as_deref().unwrap_or(""));
     if !text.starts_with('/') {
         facts.push(Fact::Turn(raw.created_at, text.into()));
     }

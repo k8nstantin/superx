@@ -54,9 +54,12 @@ pub mod counts;
 pub mod cursor;
 pub mod daemon;
 pub mod days;
+pub mod desk;
 pub mod did;
 pub mod doors;
+pub mod export;
 pub mod facts;
+pub mod find;
 pub mod first;
 pub mod front;
 pub mod git;
@@ -79,6 +82,7 @@ pub mod names;
 pub mod outside;
 pub mod params;
 pub mod patterns;
+pub mod places;
 pub mod product;
 pub mod range;
 pub mod read;
@@ -86,6 +90,10 @@ pub(crate) mod refused;
 pub mod rows;
 pub mod say;
 pub mod serve;
+pub mod session;
+pub mod shown;
+pub(crate) mod shown_antigravity;
+pub(crate) mod shown_claude;
 pub mod signs;
 pub mod size;
 pub mod stage;
@@ -96,11 +104,13 @@ pub mod stats;
 pub mod status;
 pub mod sums;
 pub mod system;
+pub mod talk;
 pub mod tasks;
 pub mod time;
 pub mod today;
 pub mod tools;
 pub mod waits;
+pub mod who;
 pub mod work;
 
 use superx_jeffe::{Failure, KernelError, Outcome};
@@ -154,6 +164,9 @@ pub enum Error {
         /// How it ended.
         source: tokio::task::JoinError,
     },
+    /// The database gives no turn any more.
+    #[error("the database gives no turn any more")]
+    NoTurn,
     /// The program's own fallbacks are not of their shape.
     #[error("the parameters' fallbacks: {0}")]
     Fallbacks(serde_json::Error),
@@ -169,7 +182,7 @@ impl Error {
     pub fn what_failed(&self) -> &'static str {
         match self {
             Self::Kernel(KernelError::Log(_)) => "log",
-            Self::Kernel(_) => "database",
+            Self::Kernel(_) | Self::NoTurn => "database",
             Self::TimedOut { .. } => "timed out",
             Self::Io { .. } | Self::NotJson { .. } => "file",
             Self::Broken { .. } | Self::Fallbacks(_) => "program",
@@ -229,6 +242,19 @@ pub async fn within<T, E: Into<Error>>(
             limit_ms: limit.as_millis(),
         }),
     }
+}
+
+/// `computing`, on a thread that may be kept busy, for at most `limit`.
+pub(crate) async fn apart<T: Send + 'static>(
+    limit: Duration,
+    what: &'static str,
+    computing: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
+    let computed = async {
+        let ended = tokio::task::spawn_blocking(computing).await;
+        ended.map_err(|source| Error::Broken { what, source })
+    };
+    within(limit, what, computed).await
 }
 
 /// `n` as a u64: a length that fits in memory always fits.

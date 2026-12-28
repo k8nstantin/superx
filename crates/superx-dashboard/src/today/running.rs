@@ -12,6 +12,7 @@ use crate::labels;
 use crate::say::{self, percent, when, Amount};
 use crate::states::State;
 use crate::sums::Sum;
+use crate::talk;
 use crate::tasks::Task;
 use crate::today::{Bar, Page};
 use crate::work::{Called, Place, Seen, Work};
@@ -76,6 +77,8 @@ pub struct Card {
 pub struct Ended {
     /// Its name.
     pub session: String,
+    /// Where its conversation is.
+    pub opens: String,
     /// Its product.
     pub product: String,
     /// Its branch and its last reply.
@@ -130,6 +133,7 @@ fn gone(work: &Work<'_>, seen: &Seen<'_>) -> Ended {
     let last = work.zone.wall(last.unwrap_or(seen.last.at)).format("%H:%M");
     Ended {
         session: seen.name.to_string(),
+        opens: talk::address(seen.name),
         product: labels::product(&place),
         line: match branch {
             Some(branch) => format!("{branch}, last reply {last}"),

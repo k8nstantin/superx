@@ -52,9 +52,9 @@ export function RunningNow({ now }: { now: Now }) {
       <div className="s-under">
         <span className="s-hint">{now.ended.length} ended today</span>
         {now.ended.map((one) => (
-          <span key={one.session} className="s-gone">
+          <a key={one.session} className="s-gone" href={one.opens}>
             <b>{one.product}</b> {one.line}
-          </span>
+          </a>
         ))}
         <span className="s-space" />
         <a className="s-all" href={now.all}>

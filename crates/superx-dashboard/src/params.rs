@@ -16,6 +16,7 @@ use serde_json::Value as Json;
 use superx_jeffe::value::Value;
 
 use crate::bands::{Bands, Guarded, Lists, Score};
+use crate::find::Finding;
 use crate::models::Model;
 use crate::patterns::{Form, Patterns};
 use crate::range::Range;
@@ -23,6 +24,7 @@ use crate::signs::{Gate, Signs};
 use crate::standing::Comparing;
 use crate::states::Quiet;
 use crate::stats::systems::Program;
+use crate::talk::Talking;
 use crate::tools::{Scratch, Tools};
 use crate::waits::Pace;
 
@@ -64,6 +66,12 @@ pub struct Adapter {
     pub program: String,
 }
 
+impl Adapter {
+    fn is_sound(&self) -> bool {
+        !self.program.is_empty()
+    }
+}
+
 /// When a box turns yellow or red, and when there is too little to judge.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +90,12 @@ pub struct Limits {
     pub value_tokens: u64,
     /// A landing of more lines than this is drawn apart.
     pub apart_lines: u64,
+}
+
+impl Limits {
+    fn is_sound(&self) -> bool {
+        self.context_pct >= 0.0 && self.failed_pct >= 0.0
+    }
 }
 
 /// Which model's token is the one size, and when a model has a size.
@@ -231,7 +245,11 @@ pub struct Params {
     pub not_code: Patterns,
     /// The programs the section Systems names.
     pub programs: Vec<Program>,
-    /// Where a session opens until its own page is built.
+    /// How much of a conversation is sent at once.
+    pub talk: Talking,
+    /// The bounds of a search.
+    pub find: Finding,
+    /// Where all sessions are listed until their page is built.
     pub sessions_at: String,
 }
 
@@ -266,6 +284,9 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
         set,
         refused: BTreeMap::new(),
     };
+    let refusals = from.read("refusals", |all: &Vec<Refusal>| {
+        all.iter().all(|r| !r.begins.is_empty())
+    })?;
     let params = Params {
         port: from.read("port", |port| is_open_to_browsers(*port))?,
         days: from.read("days", |days| (1..=60).contains(days))?,
@@ -283,18 +304,15 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
         products: from.read("products", |_| true)?,
         task_patterns: from.patterns("task_patterns", Form::OneGroup)?,
         asking: from.read("asking", |_| true)?,
-        refusals: from.read("refusals", |all: &Vec<Refusal>| {
-            all.iter().all(|r| !r.begins.is_empty())
-        })?,
+        signs: from.signs(&refusals)?,
+        refusals,
         test_commands: from.patterns("test_commands", Form::Any)?,
         document_files: from.read("document_files", |_| true)?,
         models: from.read("models", |all: &Vec<Model>| all.iter().all(Model::is_sound))?,
         adapters: from.read("adapters", |all: &Vec<Adapter>| {
-            all.iter().all(|a| !a.program.is_empty())
+            all.iter().all(Adapter::is_sound)
         })?,
-        limits: from.read("limits", |l: &Limits| {
-            l.context_pct >= 0.0 && l.failed_pct >= 0.0
-        })?,
+        limits: from.read("limits", Limits::is_sound)?,
         advice: from.read("advice", |a: &Advice| a.commands_hours >= 0.0)?,
         size: from.read("size", |s: &SizeOf| s.min_replies >= 1)?,
         default_range: from.read("default_range", |_| true)?,
@@ -302,7 +320,6 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
         tools: from.read("tools", |_| true)?,
         spans: from.read("work", Spans::is_sound)?,
         scratch: from.read("scratch", Scratch::is_sound)?,
-        signs: from.signs()?,
         bands: from.read("bands", Bands::is_sound)?,
         guarded: from.read("bright_line", |all: &Vec<Guarded>| {
             all.iter().all(Guarded::is_sound)
@@ -314,6 +331,8 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
         programs: from.read("programs", |all: &Vec<Program>| {
             all.iter().all(Program::is_sound)
         })?,
+        talk: from.read("talk", Talking::is_sound)?,
+        find: from.read("find", Finding::is_sound)?,
         sessions_at: from.read("sessions_at", |at: &String| is_on_this_mac(at))?,
     };
     Ok(Resolved {
@@ -424,10 +443,11 @@ impl Resolver<'_> {
         })
     }
 
-    fn signs(&mut self) -> serde_json::Result<Signs> {
+    fn signs(&mut self, refusals: &[Refusal]) -> serde_json::Result<Signs> {
         Ok(Signs {
             gates: self.read("gates", |all: &Vec<Gate>| all.iter().all(Gate::is_sound))?,
             secrets: self.patterns("secrets", Form::Any)?,
+            refusals: refusals.to_vec(),
         })
     }
 
@@ -533,6 +553,15 @@ mod tests {
                 json!([{ "name": "A", "does": "it", "known_by": "port" }]),
             ),
             ("compare", json!({ "standing_files": 0 })),
+            (
+                "talk",
+                json!({ "lines": 501, "fold_chars": 4000, "strip_bars": 1000, "tool_lines": 20 }),
+            ),
+            (
+                "talk",
+                json!({ "lines": 200, "fold_chars": 4000, "strip_bars": 1000, "tool_lines": 0 }),
+            ),
+            ("find", json!({ "hits": 50, "secs": 0, "around_chars": 90 })),
             ("not_code", json!(["("])),
         ] {
             refuses(name, &wrong);

@@ -2,11 +2,26 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import './look.css'
+import { SessionPage } from './session/SessionPage'
 import { StatusPage } from './status/StatusPage'
+
+/** The address of a session's conversation: `/session/AGENT/KEY/talk`. */
+const TALK = /^\/session\/([^/]+\/[^/]+)\/talk$/
+
+/** The page at the address the browser is at. */
+function Page() {
+  const path = window.location.pathname
+  const session = TALK.exec(path)?.[1]
+  if (session !== undefined) return <SessionPage session={session} />
+  // Today stays at its own address until each of its sections has moved to its own page.
+  return path === '/today' ? <App /> : <StatusPage />
+}
 
 const root = document.getElementById('root')
 if (root) {
-  // Today stays at its own address until each of its sections has moved to its own page.
-  const isToday = window.location.pathname === '/today'
-  createRoot(root).render(<StrictMode>{isToday ? <App /> : <StatusPage />}</StrictMode>)
+  createRoot(root).render(
+    <StrictMode>
+      <Page />
+    </StrictMode>,
+  )
 }

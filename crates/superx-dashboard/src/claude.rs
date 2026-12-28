@@ -10,16 +10,17 @@ use crate::facts::{Act, Asked, Done, Fact, Line, Piece, Text, Tokens, Wrote};
 use crate::marks::Mark;
 use crate::say::whole;
 use crate::signs::{Heard, Signs};
-use crate::{counts, NotRead};
+use crate::{counts, shown_claude, NotRead};
 
 pub(crate) mod line;
 
-use line::{Block, Content, Message, Raw, Usage};
+use line::{Attachment, Block, Content, Message, Raw, Usage};
 
 /// How the text begins of a line that says the operator stopped the agent.
-const STOPPED: &str = "[Request interrupted by user";
+pub(crate) const STOPPED: &str = "[Request interrupted by user";
 /// How texts begin that stand where the operator's own would.
-const NOT_WRITTEN: [&str; 2] = ["[Request interrupted", "This session is being continued"];
+pub(crate) const NOT_WRITTEN: [&str; 2] =
+    ["[Request interrupted", "This session is being continued"];
 /// Where a turn typed by the operator came from, when it has no origin.
 const TYPED: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
 /// Why a reply ended when the agent handed over to the operator.
@@ -29,11 +30,11 @@ const SYNTHETIC: &str = "<synthetic>";
 /// The branch git names when none is checked out.
 const NO_BRANCH: &str = "HEAD";
 /// What stands for a turn that is a picture alone.
-const PICTURE: &str = "(picture)";
+pub(crate) const PICTURE: &str = "(picture)";
 /// The blocks of a line that are a picture or a document.
 const ATTACHED: [&str; 2] = ["image", "document"];
 /// The fields a call is described by, the first there is.
-const DESCRIBES: [&str; 6] = [
+pub(crate) const DESCRIBES: [&str; 6] = [
     "description",
     "file_path",
     "pattern",
@@ -41,8 +42,10 @@ const DESCRIBES: [&str; 6] = [
     "url",
     "skill",
 ];
+/// Those a conversation names a call by when it has none of them.
+pub(crate) const OTHER_DESCRIBES: [&str; 2] = ["command", "prompt"];
 /// The word of the line that says a context was emptied.
-const EMPTIED: &str = "compact_boundary";
+pub(crate) const EMPTIED: &str = "compact_boundary";
 /// What a wait is for that names nothing.
 const OPERATION: &str = "operation";
 
@@ -65,6 +68,8 @@ pub fn read(text: &str, row: Uuid, signs: &Signs) -> Result<Line, NotRead> {
     Ok(Line {
         mark: raw.uuid.map(|uuid| uuid.as_u128()),
         at: raw.timestamp,
+        step: None,
+        whos: shown_claude::forms(&raw, &signs.refusals).whos(),
         facts,
     })
 }
@@ -218,22 +223,23 @@ fn user(raw: &Raw, row: Uuid, signs: &Signs) -> Result<Vec<Fact>, NotRead> {
     if said.starts_with(STOPPED) {
         facts.push(Fact::Stopped(at));
     }
-    let of_operator = match raw
-        .origin
-        .as_ref()
-        .and_then(|origin| origin.kind.as_deref())
-    {
+    if results.is_empty() && is_of_operator(raw) {
+        facts.extend(turn(at, &said));
+    }
+    Ok(facts)
+}
+
+/// Whether the operator wrote a line of type user that holds no result.
+pub(crate) fn is_of_operator(raw: &Raw) -> bool {
+    let origin = raw.origin.as_ref();
+    let is_typed = match origin.and_then(|origin| origin.kind.as_deref()) {
         Some(kind) => kind == "human",
         None => raw
             .prompt_source
             .as_ref()
             .is_some_and(|from| TYPED.contains(&from.as_str())),
     };
-    let is_other = !results.is_empty() || raw.is_sidechain || raw.is_meta || raw.is_compact_summary;
-    if of_operator && !is_other {
-        facts.extend(turn(at, &said));
-    }
-    Ok(facts)
+    is_typed && !(raw.is_sidechain || raw.is_meta || raw.is_compact_summary)
 }
 
 /// What else a line of type user says happened.
@@ -283,18 +289,20 @@ fn turn(at: DateTime<Utc>, text: &str) -> Option<Fact> {
     (!is_other).then(|| Fact::Turn(at, text.into()))
 }
 
-/// A turn the operator wrote while the agent worked.
-fn queued(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
-    let Some(sent) = &raw.attachment else {
-        return Err(NotRead::Form);
-    };
+/// Whether what was sent beside the conversation is a turn the operator wrote
+/// while the agent worked.
+pub(crate) fn is_queued_turn(sent: &Attachment) -> bool {
     let is_prompt = sent.r#type.as_deref() == Some("queued_command")
         && sent.command_mode.as_deref() == Some("prompt");
-    let from = sent
-        .origin
-        .as_ref()
-        .and_then(|origin| origin.kind.as_deref());
-    if !is_prompt || sent.is_meta || from.is_some_and(|kind| kind != "human") {
+    let origin = sent.origin.as_ref();
+    let from = origin.and_then(|origin| origin.kind.as_deref());
+    is_prompt && !sent.is_meta && from.is_none_or(|kind| kind == "human")
+}
+
+/// A turn the operator wrote while the agent worked.
+fn queued(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
+    let sent = raw.attachment.as_ref().ok_or(NotRead::Form)?;
+    if !is_queued_turn(sent) {
         return Ok(Vec::new());
     }
     let at = time(raw)?;

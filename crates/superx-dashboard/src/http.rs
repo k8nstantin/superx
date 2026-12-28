@@ -1,6 +1,9 @@
 //! The routes: the pages' answers, and the files of the page itself. It
 //! answers GET alone, and only under its own name on this Mac.
 
+mod files;
+mod session;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,9 +15,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 
 use crate::answers::{Answers, Moment};
+use crate::desk::Desk;
 use crate::front::{status, Status};
 use crate::held::Held;
 use crate::looks::{unless_stopped, Clock};
@@ -22,7 +26,7 @@ use crate::range::Range;
 use crate::system::system;
 use crate::time::Zone;
 use crate::today::{today, Today};
-use crate::{within, MODULE_NAME};
+use crate::{apart, MODULE_NAME};
 
 /// The port HTTP leaves out of a request's Host.
 const HTTP_DEFAULT_PORT: u16 = 80; // skill-allow: §9-const — HTTP's own default port (RFC 9110), not a policy tunable
@@ -44,18 +48,24 @@ struct Files;
 #[derive(Clone)]
 pub struct Pages {
     held: Arc<Held>,
+    desk: Arc<Desk>,
     answers: Arc<Answers>,
+    /// The turn of the exports: one at a time.
+    exporting: Arc<Semaphore>,
     zone: Zone,
     clock: Clock,
 }
 
 impl Pages {
-    /// The pages of what is held, none asked for yet.
+    /// The pages of what is held, none asked for yet; the texts of a
+    /// conversation are asked for at `desk`.
     #[must_use]
-    pub fn new(held: Arc<Held>, zone: Zone, clock: Clock) -> Self {
+    pub fn new(held: Arc<Held>, desk: Arc<Desk>, zone: Zone, clock: Clock) -> Self {
         Self {
             held,
+            desk,
             answers: Arc::default(),
+            exporting: Arc::new(Semaphore::new(1)),
             zone,
             clock,
         }
@@ -103,6 +113,15 @@ pub fn router(pages: Pages, port: u16) -> Router {
         .route("/api/status", get(status_page))
         .route("/api/today", get(today_page))
         .route("/api/system", get(system_page))
+        .route("/api/session/{agent}/{key}", get(session::head_answer))
+        .route("/api/session/{agent}/{key}/talk", get(session::talk_answer))
+        .route(
+            "/api/session/{agent}/{key}/export",
+            get(files::export_answer),
+        )
+        .route("/api/find", get(files::find_answer))
+        .route("/api/line/{row}", get(session::line_answer))
+        .route("/session/{agent}/{key}/talk", get(session::page))
         .route("/api/{*rest}", any(no_such_answer))
         .fallback(file)
         .layer(from_fn(only_get))
@@ -249,27 +268,17 @@ async fn computed_page<T: serde::Serialize>(
     }
     let resolved = pages.held.params();
     let (limit, most) = (resolved.params.command, resolved.params.page);
-    let computing = tokio::task::spawn_blocking(move || {
+    let computing = move || {
         let changes = pages.held.changes();
         let now = (pages.clock)();
         let moment = Moment { changes, now };
         let made = || made(&pages, now);
         pages.answers.of(page.held_as, (moment, most), made)
-    });
-    let computed = async {
-        let ended = computing.await;
-        ended.map_err(|source| crate::Error::Broken {
-            what: page.said,
-            source,
-        })
     };
-    let answer = match within(limit, page.said, computed).await {
+    let answer = match apart(limit, page.said, computing).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(e)) => return failed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-        Err(e) => {
-            log_failed(&e);
-            return failed(StatusCode::INTERNAL_SERVER_ERROR, e.said());
-        }
+        Err(e) => return not_computed(&e),
     };
     let asked = headers.get(header::IF_NONE_MATCH);
     let mark = [(header::ETAG, answer.mark.clone())];
@@ -280,6 +289,11 @@ async fn computed_page<T: serde::Serialize>(
     (mark, json, answer.body).into_response()
 }
 
+fn not_computed(e: &crate::Error) -> Response {
+    log_failed(e);
+    failed(StatusCode::INTERNAL_SERVER_ERROR, e.said())
+}
+
 /// A file of the page, or the page itself at its addresses.
 async fn file(uri: Uri) -> Response {
     let path = uri.path();
@@ -288,6 +302,11 @@ async fn file(uri: Uri) -> Response {
     } else {
         path.trim_start_matches('/')
     };
+    built(name)
+}
+
+/// The built file of this name.
+fn built(name: &str) -> Response {
     let Some(file) = Files::get(name) else {
         return failed(StatusCode::NOT_FOUND, "there is no such page");
     };

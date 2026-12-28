@@ -54,7 +54,7 @@ export function StatusPage() {
   return (
     <SizeHolder>
       <div className="s-app">
-        <Menu page={page} />
+        <Menu page={page} isStatus />
         <main className="s-main">
           <Head page={page} chosen={range} choose={choose} />
           {failed !== null && (

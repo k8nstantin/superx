@@ -16,22 +16,28 @@ use crate::rig::{at, clock, work, zone, Rig};
 
 const HOST: &str = "127.0.0.1:6001";
 
-fn pages(rig: &Rig, clock: Clock) -> Router {
-    router(Pages::new(Arc::clone(&rig.held), zone(), clock), 6001)
+pub fn pages(rig: &Rig, clock: Clock) -> Router {
+    let desk = Arc::clone(&rig.desk);
+    router(Pages::new(Arc::clone(&rig.held), desk, zone(), clock), 6001)
 }
 
-fn get(path: &str) -> Request<Body> {
+pub fn get(path: &str) -> Request<Body> {
     let request = Request::get(path).header(header::HOST, HOST);
     request.body(Body::empty()).unwrap()
 }
 
-async fn ask(router: &Router, request: Request<Body>) -> Response<Body> {
+pub async fn ask(router: &Router, request: Request<Body>) -> Response<Body> {
     router.clone().oneshot(request).await.unwrap()
 }
 
-async fn json_of(response: Response<Body>) -> Json {
+pub async fn json_of(response: Response<Body>) -> Json {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     serde_json::from_slice(&body).unwrap()
+}
+
+pub async fn text_of(response: Response<Body>) -> String {
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
 }
 
 /// One session with one reply, read.
@@ -97,9 +103,8 @@ async fn status_answers_for_each_range_and_asks_no_database() {
         let rows = page["now"]["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["messages"], json!("1"), "one reply, one row");
-        // The row opens by the entity its messages are of.
-        let opens = rows[0]["opens"].as_str().unwrap();
-        assert!(opens.contains("&session=00000000-"), "{opens}");
+        // The row opens the session's conversation, in this dashboard.
+        assert_eq!(rows[0]["opens"], json!("/session/claude_code/one/talk"));
     }
     let mut again = get("/api/status?range=1h");
     let mark = marks[1].clone();
