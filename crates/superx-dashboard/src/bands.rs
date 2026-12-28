@@ -94,7 +94,7 @@ impl Score {
         let (weights, sum) = known.fold((0.0, 0.0), |(weights, sum), (weight, part)| {
             (weights + weight, sum + weight * part)
         });
-        (weights > 0.0).then(|| 100.0 * sum / weights)
+        (weights > 0.0).then_some(100.0 * sum / weights)
     }
 }
 
