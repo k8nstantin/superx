@@ -74,9 +74,10 @@ function Every({ page, chosen, choose }: EveryProps) {
   const [state, setState] = useInAddress('state')
   const [order, setOrder] = useInAddress('order')
   const [words, setWords] = useInAddress('find')
+  const { size } = useSize()
   const rows = useMemo(
-    () => shown(page.rows, { state, order, words: words ?? '' }).map(named),
-    [page.rows, state, order, words],
+    () => shown(page.rows, { state, order, words: words ?? '', size }).map(named),
+    [page.rows, state, order, words, size],
   )
   return (
     <section className="s-now">

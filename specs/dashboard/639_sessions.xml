@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SuperX, build spec: the second screen of the new dashboard, the page Sessions. File version 1 (2026-12-28).
+  Its GitHub issue is 639: https://github.com/k8nstantin/superx/issues/639 . Its parent is specs/dashboard/631_dashboard.xml, version 4,
+  and it stands on specs/dashboard/637_running_now.xml, version 3: both hold for everything this file does not say.
+  The operator ordered on 2026-12-28 that this page is the table Running now, longer: with the sessions that run, those that are paused and
+  those that ended, and a click that goes into the session. The list was built first and shown running; the operator said yes, and this file
+  was written then, from what was shown.
+  This repository is public. No product's name, no turn's text and no personal figure stands in this file, and none goes into the code, a
+  fixture, a commit or a pull request.
+-->
+<task id="d03" name="The page Sessions" issue="639" parent="631" version="1" date="2026-12-28"
+      program="superx-dashboard" branch="feat/639-sessions" builds="crates/superx-dashboard/ specs/dashboard/639_sessions.xml">
+
+  <code-rules rules="specs/rules/code.xml" version="2" skill="specs/rules/code_skill.xml">Both bind this file and the code: every group but "existing", with the values of the parameters element.</code-rules>
+
+  <apply>The builder reads these files itself, by path, whole, before the first change.
+    <file path="specs/rules/code.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code.xml">The code rules.</file>
+    <file path="specs/rules/code_skill.xml" full="/Users/calexander/gryphon/SuperX/specs/rules/code_skill.xml">How they are applied.</file>
+    <file path="specs/dashboard/631_dashboard.xml" full="/Users/calexander/gryphon/SuperX/specs/dashboard/631_dashboard.xml">The parent.</file>
+    <file path="specs/dashboard/637_running_now.xml" full="/Users/calexander/gryphon/SuperX/specs/dashboard/637_running_now.xml">The first screen: the table, its columns, and the conversation a row opens.</file>
+    <verify><cmd>test "$(grep -c '&lt;rule ' specs/rules/code.xml)" = 84 &amp;&amp; grep -q '&lt;task id="d01"' specs/dashboard/631_dashboard.xml &amp;&amp; grep -q '&lt;task id="d02"' specs/dashboard/637_running_now.xml &amp;&amp; echo loaded</cmd> When it does not print "loaded": stop, say which file.</verify>
+  </apply>
+
+  <page address="/sessions" answer="/api/sessions?range=" files="sessions.rs; front/now.rs, which makes a row for both pages; ui/src/sessions/; ui/src/status/SessionTable.tsx, the table of both pages">
+    <part name="menu">An entry Sessions under Status, with how many sessions run, when any does. It is the open one here and on the page of a conversation.</part>
+    <part name="head">Sessions; the range in words and "as of" with the time; the two sizes of a token.</part>
+    <part name="the choices">The range: 24 hours, 7 days, 30 days; 7 days at first. Which: all, running, paused, ended. The order: latest first, most tokens, longest. A search. Each is kept in the page's address, so that the way back from a conversation finds the list as it was left.</part>
+    <part name="the table">That of Running now, column for column (637, columns), its numbers of the range. The hover of a session has its agent and its whole key as well.</part>
+    <which>A session that runs or is paused, at every range. One that ended, when its last line is of the range, to the range's first second. None is folded away or left out: how many of each state there are stands beside the title.</which>
+    <order>Those that run, then those that are paused, then those that ended; in each the one with the newest line first. Most tokens and Longest order inside each state, by the tokens written, in the size chosen, and by the working time.</order>
+    <ended>Its sign is a red dot. It does nothing (Quiet), and it waits for nobody, however its last turn ended.</ended>
+    <search>In any letter case, as typed: product, task and its title, branch, key, model and effort. The page looks through the rows it has; the program is not asked.</search>
+    <opens>A row opens the session's conversation at its newest line, as on Status.</opens>
+  </page>
+
+  <changes to="637_running_now.xml, which this file goes before where they differ">
+    <change of="opens, the link All sessions">It opens this page. The parameter attr_dashboard_sessions_at is gone with it: nothing reads it any more, and it was never in a release.</change>
+    <change of="choice 3 and choice 6">The entry Sessions with its count is there, and "← All sessions" stands on a conversation, as designed.</change>
+    <change of="the times Idle and Shipped">From ten hours on in whole hours, from two days on in days: "12 h", "4 d". A session that ended long ago has no room for "53.2 h". On Status it shows in the same columns.</change>
+    <change of="http">The answers of Status and of a conversation's head say how many sessions run, for the menu.</change>
+  </changes>
+
+  <http>
+    <route path="/api/sessions" query="range">24h, 7d or 30d; without one, 7d. As /api/status: computed once for each state of the facts and each range, 304 for one already held, 503 with how far while the first read goes on, 400 for any other range, 500 with what failed.</route>
+    <route path="/sessions">The page.</route>
+  </http>
+
+  <calls>None to the database, none to git, GitHub or an adapter: the answer is made from what the program holds. The page asks this program every attr_dashboard_page_secs while it is in front, as Status does.</calls>
+  <parameters>None is added. The three ranges and the one it opens with are the design's.</parameters>
+  <volume measured="2026-12-28">57 sessions in 30 days. An answer takes 0.04 s and 7 kB for 24 hours, 0.04 s and 51 kB for 7 days, 0.06 s and 69 kB for 30 days. At ten times the sessions, about 700 kB and well under a second (worked out). Its computation is off the async runtime and under attr_dashboard_command_secs.</volume>
+  <waits>None is added.</waits>
+  <failures>
+    <failure of="the program does not answer, or the answer is an error">The page keeps its rows and says so with the time they are of.</failure>
+    <failure of="a range in the address that is none">400, and the page says which there are.</failure>
+  </failures>
+
+  <differs from="the page Sessions of the dashboard of today">
+    <d>That list has every session ever captured; this one what the program holds, attr_dashboard_days days.</d>
+    <d>That list has every agent ever captured; this one those the program reads, Claude Code and Antigravity.</d>
+    <d>Its Session and its Source id are here one key, the agent's own, short in the row and whole in the hover. The kernel's id is not shown.</d>
+    <d>Its Actions counted rows; Msgs counts messages, a reply once.</d>
+  </differs>
+
+  <tests fixtures="made up">
+    <prove n="1" of="which sessions">Those of each state at each range, in their order; one that ended on the range's first second is there, one second before it is not.</prove>
+    <prove n="2" of="one that ended">It waits for nobody, says so in its hover, and opens its conversation.</prove>
+    <prove n="3" of="times">Minutes, hours, whole hours and days, each at its edge.</prove>
+    <prove n="4" of="http">Each range, the one without, and each wrong one; its answer is not taken for that of Status at the same range; no call to the database, counted; refused under another name and for another method.</prove>
+    <prove n="5" of="nothing">A window with no session is an empty page.</prove>
+    <not-tested>The page's drawing, its order by tokens and time, and its search: they were clicked on live rows.</not-tested>
+  </tests>
+
+  <gates>As the parent's G1 to G5, for this crate and this file. And: npm ci and npm run build leave ui/dist as committed.</gates>
+
+  <choices what="made here">
+    <choice n="1">Of the design's page the table and its choices are built. Its four tiles, the picture When each session worked, and the cards How sessions fill their context and What could be better are not: the operator ordered the list.</choice>
+    <choice n="2">The columns are those of Running now, by the operator's order, not those the design draws for this page.</choice>
+    <choice n="3">The parent folds sessions of under five replies, or without a turn, into one line. Here each has its row, as in the dashboard of today.</choice>
+    <choice n="4">The design's search also finds what was said. That is not built; the box says what it finds.</choice>
+  </choices>
+
+  <spec-checks of="code.xml, every check of kind spec">
+    <check rule="policy-is-a-parameter">parameters.</check>
+    <check rule="a-parameter-is-live-and-cheap">Does not apply: none is added.</check>
+    <check rule="no-turn-without-progress-or-a-wait, failure-backs-off">Do not apply: no loop and no retry is added.</check>
+    <check rule="every-call-is-named-and-costed, the-database-is-shared">calls: there is none.</check>
+    <check rule="batches-not-rows-not-everything, backfill-is-the-same-path">Do not apply: no bulk work.</check>
+    <check rule="independent-work-runs-together-under-a-limit">Does not apply: nothing runs at once.</check>
+    <check rule="a-test-for-every-behaviour">tests.</check>
+    <check rule="a-spec-is-walked-as-running-code, a-spec-states-volume">volume, failures.</check>
+    <check rule="a-spec-leaves-no-choice-open">choices, differs.</check>
+  </spec-checks>
+</task>
