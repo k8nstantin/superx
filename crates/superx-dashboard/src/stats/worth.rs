@@ -15,9 +15,6 @@ use crate::say::Amount;
 use crate::sums::Both;
 use crate::work::Work;
 
-/// How many weeks the page draws.
-const WEEKS: i32 = 4;
-
 /// The section.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "../ui/src/generated/")]
@@ -98,7 +95,7 @@ fn rate(work: &Work<'_>, kept: i64, written: Both) -> Rate {
 #[must_use]
 pub fn weeks(work: &Work<'_>, grounds: &[Ground<'_>]) -> Weeks {
     let mut all = (0, Both::default());
-    let each = (0..WEEKS).rev().map(|back| {
+    let each = (0..work.params.lists.weeks).rev().map(|back| {
         let to = work.now - TimeDelta::weeks(back.into());
         let from = to - TimeDelta::weeks(1);
         let name = if back == 0 {

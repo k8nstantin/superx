@@ -38,8 +38,8 @@ export function History({ history }: { history: Held }) {
         <Card title="Who did the work" span={5} of={all}>
           <Rows of={history.agents} />
         </Card>
-        <Card title="Activity, events per minute" span={12} of="last 60 minutes">
-          <LastHour minutes={history.minutes} />
+        <Card title="Activity, events per minute" span={12} of={`last ${history.minutes.length} minutes`}>
+          <Lately minutes={history.minutes} />
         </Card>
       </div>
     </Part>
@@ -86,12 +86,12 @@ function Calendar({ days }: { days: Day[] }) {
   )
 }
 
-function LastHour({ minutes }: { minutes: Minute[] }) {
+function Lately({ minutes }: { minutes: Minute[] }) {
   const most = Math.max(...minutes.map((minute) => minute.n), 1)
   const step = 1200 / Math.max(minutes.length - 1, 1)
   const line = minutes.map((minute, at) => `L${at * step} ${130 - (minute.n / most) * 115}`).join('')
   return (
-    <svg viewBox="0 0 1200 150" width="100%" role="img" aria-label="Messages in each of the last 60 minutes">
+    <svg viewBox="0 0 1200 150" width="100%" role="img" aria-label={`Messages in each of the last ${minutes.length} minutes`}>
       <path d={`M0 130${line}L1200 130Z`} fill={BLUE} fillOpacity="0.25" stroke={BLUE} strokeWidth="2" />
       {minutes.map((minute, at) => (
         <g key={at}>

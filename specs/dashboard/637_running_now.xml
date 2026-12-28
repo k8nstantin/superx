@@ -38,7 +38,7 @@
     <s name="Warnings">Twenty lamps, each good, to be looked at, bad or not known, with a click to the section that says more; how many are of each. Under them six numbers: running, most agents at once in at_once_secs, tokens written and messages in the last hour, how long ago the last line came, hours with a message.</s>
     <s name="Running now">The element columns.</s>
     <s name="Models">The picture of the page Today: which model and effort, 30 days; behind it its table.</s>
-    <s name="Worth">Four weeks: lines that landed and stayed for a million tokens written, and what each model wrote. A landing of more than apart_lines lines is drawn apart and counts nowhere.</s>
+    <s name="Worth">The last weeks, four at first: lines that landed and stayed for a million tokens written, and what each model wrote. A landing of more than apart_lines lines is drawn apart and counts nowhere.</s>
     <s name="You">The picture of the page Today: the day against the usual one.</s>
     <s name="Tokens">Where the tokens of seven days went; every token of the range; what left this machine, with files read, attachments; the consumption of the page Today.</s>
     <s name="Gauges">Churn, on course, tests green, tools that worked, cache hit, coverage, each against attr_dashboard_bands.</s>
@@ -49,7 +49,7 @@
     <s name="Fleet">Work by product and task; agents, efforts, models, branches with their score, products and sessions.</s>
     <s name="Productivity">What the range took and what came of it; burn, the mix of tokens and the work over time; efforts; the operator's half.</s>
     <s name="Model comparison">The element comparison, and the size of a token.</s>
-    <s name="History">All that is held: a calendar, hours by weekday, models, agents; the last 60 minutes.</s>
+    <s name="History">All that is held: a calendar, hours by weekday, models, agents; the last minutes one by one.</s>
     <s name="Systems">The programs of attr_dashboard_programs and whether each runs; rows, by kind, by role and by table.</s>
   </sections>
 
@@ -138,7 +138,7 @@
     <param name="attr_dashboard_bands" fallback='{"churn_ok": 25, "churn_bad": 50, "directed_bad": 40, "directed_ok": 70, "pass_ok": 85, "pass_bad": 60, "tool_fail_warn": 5, "tool_fail_bad": 15, "context_warn": 70, "context_bad": 90, "lag_warn": 300, "lag_bad": 1800, "self_churn_bad": 50, "revisited_bad": 2}' shape="as there, 0 or more">Where a number turns from right to wrong.</param>
     <param name="attr_dashboard_bright_line" fallback='[{"holds": "/crates/superx-kernel/"}, {"ends": ".surql"}]' shape="each what a path holds or ends with, not empty">The files a change of which is counted by itself.</param>
     <param name="attr_dashboard_branch_score" fallback='{"steering": 30, "kept": 25, "tests": 20, "tools": 15}' shape="as there; not all 0">The weights of a branch's score.</param>
-    <param name="attr_dashboard_lists" fallback='{"long": 12, "short": 8, "line_chars": 160}' shape="as there, each 1 or more">How many a list names, and how long a command line is shown.</param>
+    <param name="attr_dashboard_lists" fallback='{"long": 12, "short": 8, "line_chars": 160, "weeks": 4, "minutes": 60}' shape="as there, each 1 or more; weeks at most 8, minutes at most 240">How many a list names, how long a command line is shown, the weeks of Worth and the minutes of the last picture of History.</param>
     <param name="attr_dashboard_compare" fallback='{"standing_files": 4000, "blames_at_once": 8, "least_turns": 20, "least_lines": 100, "busy_hours": 72, "after_switch_secs": 3600}' shape="as there, each 1 or more">The bounds and spans of the element comparison.</param>
     <param name="attr_dashboard_not_code" fallback='["(^|/)(dist|target|node_modules|vendor)/", "package-lock\\.json$", "\\.(png|jpg|svg|ttf|woff2?|csv|ipynb|snap|lock)$"]' shape="a list of expressions">Files whose lines nobody wrote.</param>
     <param name="attr_dashboard_programs" fallback='[{"name": "Database", "does": "Holds everything captured", "port": 8000, "known_by": "passes"}, {"name": "Claude Code adapter", "does": "Copies every line of Claude Code", "known_by": {"adapter": "claude_code"}}, {"name": "Antigravity adapter", "does": "Copies every line of Antigravity", "known_by": {"adapter": "antigravity"}}, {"name": "This dashboard", "does": "Shows it; changes nothing", "port": 6001, "known_by": "itself"}, {"name": "Old SuperX program", "does": "Serves the dashboard of today", "port": 5150, "known_by": "port"}]' shape="each a name, what it does and how it is known to run; one known by its port has one">The programs of the section Systems.</param>

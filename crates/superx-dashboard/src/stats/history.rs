@@ -70,9 +70,6 @@ pub struct Minute {
     pub n: Num,
 }
 
-/// The minutes of the last hour.
-const MINUTES: i64 = 60;
-
 /// The section, of all that is held.
 #[must_use]
 pub fn history(work: &Work<'_>, rows: &Rows) -> History {
@@ -140,7 +137,8 @@ fn agents(work: &Work<'_>, rows: &Rows) -> Vec<super::Named> {
 }
 
 fn minutes(work: &Work<'_>) -> Vec<Minute> {
-    let from = work.now - TimeDelta::minutes(MINUTES);
+    let long = i64::from(work.params.lists.minutes);
+    let from = work.now - TimeDelta::minutes(long);
     let ago = |at: DateTime<Utc>| (work.now - at).num_minutes();
     let mut counts: BTreeMap<i64, u64> = BTreeMap::new();
     for worked in work.since(from) {
@@ -161,5 +159,5 @@ fn minutes(work: &Work<'_>) -> Vec<Minute> {
             .to_string(),
         n: Num(counts.get(&back).copied().unwrap_or(0)),
     };
-    (0..MINUTES).rev().map(minute).collect()
+    (0..long).rev().map(minute).collect()
 }

@@ -85,7 +85,7 @@
   "attr_dashboard_bands": { "churn_ok": 25, "churn_bad": 50, "directed_bad": 40, "directed_ok": 70, "pass_ok": 85, "pass_bad": 60, "tool_fail_warn": 5, "tool_fail_bad": 15, "context_warn": 70, "context_bad": 90, "lag_warn": 300, "lag_bad": 1800, "self_churn_bad": 50, "revisited_bad": 2 },
   "attr_dashboard_bright_line": [{ "holds": "/crates/superx-kernel/" }, { "ends": ".surql" }],
   "attr_dashboard_branch_score": { "steering": 30, "kept": 25, "tests": 20, "tools": 15 },
-  "attr_dashboard_lists": { "long": 12, "short": 8, "line_chars": 160 },
+  "attr_dashboard_lists": { "long": 12, "short": 8, "line_chars": 160, "weeks": 4, "minutes": 60 },
   "attr_dashboard_compare": { "standing_files": 4000, "blames_at_once": 8, "least_turns": 20, "least_lines": 100, "busy_hours": 72, "after_switch_secs": 3600 },
   "attr_dashboard_not_code": [
     "(^|/)(dist|target|node_modules|vendor)/",

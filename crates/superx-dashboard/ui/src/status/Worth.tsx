@@ -10,10 +10,12 @@ const HEIGHT = 250
 const TOP = 34
 const BASE = 214
 const BAR = 96
-const COLUMN = WIDTH / 4
 /** How many models the legend names. */
 const NAMED = 5
 const TOO_LITTLE = 'too little to say'
+
+const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']
+const inWords = (n: number) => WORDS[n] ?? String(n)
 
 const rate = (size: Size, of: Rate): number | null => (size === 'one' && of.one !== null ? of.one : of.n)
 
@@ -26,7 +28,7 @@ export function Worth({ worth }: { worth: Weeks }) {
   const times = mine !== null && usual !== null && usual > 0 ? mine / usual : null
   return (
     <section className="s-worth" id="worth">
-      <h2>Is the work worth the tokens · 4 weeks</h2>
+      <h2>Is the work worth the tokens · {worth.each.length} weeks</h2>
       <div className="s-answer">
         <b>{mine === null ? '—' : short(mine)}</b>
         <span>
@@ -36,7 +38,7 @@ export function Worth({ worth }: { worth: Weeks }) {
         </span>
         {times !== null && (
           <span className="s-chip" style={{ background: times >= 1 ? '#3EE08B' : '#FFC53D' }}>
-            {times >= 1 ? '▲' : '▼'} {times.toFixed(1)}× your four weeks
+            {times >= 1 ? '▲' : '▼'} {times.toFixed(1)}× your {inWords(worth.each.length)} weeks
           </span>
         )}
       </div>
@@ -47,7 +49,7 @@ export function Worth({ worth }: { worth: Weeks }) {
   )
 }
 
-/** The models with the most tokens of the four weeks. */
+/** The models with the most tokens of those weeks. */
 function models(weeks: Week[]): [string, string][] {
   const all = new Map<string, { colour: string; n: number }>()
   for (const model of weeks.flatMap((week) => week.models)) {
@@ -61,6 +63,7 @@ function models(weeks: Week[]): [string, string][] {
 function Chart({ worth, size, usual }: { worth: Weeks; size: Size; usual: number | null }) {
   const rates = worth.each.map((week) => rate(size, week.rate))
   const most = Math.max(...rates.map((n) => n ?? 0), usual ?? 0, 1) * 1.08
+  const column = WIDTH / worth.each.length
   const y = (n: number) => BASE - ((BASE - TOP) * Math.max(n, 0)) / most
   return (
     <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width="100%" role="img" aria-label="Lines kept for a million tokens written, by week">
@@ -79,7 +82,7 @@ function Chart({ worth, size, usual }: { worth: Weeks; size: Size; usual: number
           key={week.name}
           week={week}
           said={rates[place] ?? null}
-          x={COLUMN * place + COLUMN / 2}
+          x={column * place + column / 2}
           high={Math.max(BASE - y(rates[place] ?? 0), 3)}
           isNow={place === worth.each.length - 1}
         />
@@ -88,7 +91,7 @@ function Chart({ worth, size, usual }: { worth: Weeks; size: Size; usual: number
         <>
           <line x1="0" y1={y(usual)} x2={WIDTH} y2={y(usual)} stroke="#8FB0FF" strokeWidth="2" strokeDasharray="6 6" />
           <text x="2" y={y(usual) - 8} fontSize="12.5" fill="#8FB0FF">
-            all four weeks · {short(usual)}
+            all {inWords(worth.each.length)} weeks · {short(usual)}
           </text>
         </>
       )}
@@ -137,7 +140,7 @@ function Bar({ week, said, x, high, isNow }: BarProps) {
 function WentIn({ weeks, size }: { weeks: Week[]; size: Size }) {
   const most = Math.max(...weeks.map((week) => figure(size, week.written).n), 1)
   return (
-    <div className="s-worth-in">
+    <div className="s-worth-in" style={{ gridTemplateColumns: `repeat(${weeks.length}, 1fr)` }}>
       {weeks.map((week) => (
         <div key={week.name}>
           <div className="s-worth-bar" style={{ width: `${Math.max((100 * figure(size, week.written).n) / most, 2)}%` }}>

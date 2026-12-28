@@ -108,6 +108,10 @@ pub struct Lists {
     pub short: usize,
     /// The characters shown of a command line.
     pub line_chars: usize,
+    /// The weeks of the section Worth, this one among them.
+    pub weeks: u32,
+    /// The minutes of the last picture of History.
+    pub minutes: u32,
 }
 
 impl Lists {
@@ -115,6 +119,8 @@ impl Lists {
     #[must_use]
     pub fn is_sound(&self) -> bool {
         self.long.min(self.short).min(self.line_chars) >= 1
+            && (1..=8).contains(&self.weeks)
+            && (1..=240).contains(&self.minutes)
     }
 }
 

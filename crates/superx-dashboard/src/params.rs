@@ -580,7 +580,7 @@ mod tests {
             ),
             (
                 "lists",
-                json!({ "long": 12, "short": 0, "line_chars": 160 }),
+                json!({ "long": 12, "short": 8, "line_chars": 160, "weeks": 0, "minutes": 60 }),
             ),
             (
                 "programs",
