@@ -2,6 +2,7 @@
 //! of the calls: every captured line read once, whatever the calls do.
 
 use serde_json::json;
+use superx_dashboard::marks::Mark;
 use superx_jeffe::{Call, Limits, Lines};
 
 use crate::gate::Act;
@@ -150,7 +151,9 @@ async fn of_the_events_the_lines_that_give_facts_are_read_and_a_row_without_text
     reading.pass(at(0)).await.unwrap();
     assert_eq!(rig.store.asked().len(), 1);
     let facts = rig.held.facts();
-    assert_eq!(facts.sessions().next().unwrap().1.emptied.len(), 1);
+    let marks = &facts.sessions().next().unwrap().1.marks;
+    let is_emptied = |mark: &Mark| matches!(mark, Mark::Emptied(_));
+    assert_eq!(marks.count(chrono::DateTime::UNIX_EPOCH, is_emptied), 1);
     assert_eq!(facts.aside.without_text, 1);
 }
 

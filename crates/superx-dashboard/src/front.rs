@@ -7,6 +7,7 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::adapters::Stands;
+use crate::days::Days;
 use crate::facts::Facts;
 use crate::ground::grounds;
 use crate::held::Going;
@@ -14,10 +15,11 @@ use crate::outside::Outside;
 use crate::params::Params;
 use crate::range::Range;
 use crate::say::{count, when};
+use crate::stats::{stats, Stats};
 use crate::tasks::tasks;
 use crate::time::Zone;
 use crate::today::boxes::stands;
-use crate::today::{one_size, OneSize, Tone};
+use crate::today::{one_size, OneSize, Page, Tone};
 use crate::work::Work;
 
 pub mod changed;
@@ -46,6 +48,8 @@ pub struct Status {
     pub adapters: Light,
     /// The sessions that run or are paused.
     pub now: now::Now,
+    /// Every other section, of the range.
+    pub stats: Stats,
 }
 
 /// A light at the foot of the menu.
@@ -72,6 +76,14 @@ pub fn status(
     let work = Work::at((now, zone), facts, outside, params);
     let grounds = grounds(&work);
     let tasks = tasks(&work, &grounds);
+    let days = Days::of(&work, &grounds);
+    let page = Page {
+        work: &work,
+        grounds: &grounds,
+        tasks: &tasks,
+        going,
+        days: &days,
+    };
     Status {
         as_of: zone.wall(now).format("%H:%M").to_string(),
         page_secs: u32::try_from(params.page.as_secs()).unwrap_or(u32::MAX),
@@ -82,6 +94,7 @@ pub fn status(
         capture: capture(&work, going),
         adapters: adapters(&work),
         now: now::now(&work, &tasks, range.from(&work)),
+        stats: stats(&page, &facts.rows, range),
     }
 }
 

@@ -3,6 +3,7 @@ import type { Light } from "./Light";
 import type { Now } from "./Now";
 import type { OneSize } from "./OneSize";
 import type { Range } from "./Range";
+import type { Stats } from "./Stats";
 
 /**
  * Everything the page Status shows.
@@ -43,4 +44,8 @@ adapters: Light,
 /**
  * The sessions that run or are paused.
  */
-now: Now, };
+now: Now, 
+/**
+ * Every other section, of the range.
+ */
+stats: Stats, };

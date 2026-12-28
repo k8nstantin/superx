@@ -1,4 +1,4 @@
-use super::shipped::shipped;
+use super::shipped;
 use super::*;
 
 /// What `command` does, run in `/w/kite`.
@@ -208,8 +208,9 @@ fn a_command_that_only_runs_writes_nothing() {
 
 /// Whether a command ships `wanted`, by what came back and whether it failed.
 fn ships(command: &str, (printed, failed): (&str, bool), wanted: Option<&str>) {
-    let said = shipped(&of(command), Printed::of(printed).as_deref(), failed);
-    assert_eq!(said.as_deref(), wanted, "{command}: {printed}");
+    let all = shipped::each(&of(command), Printed::of(printed).as_deref(), failed);
+    let last = all.last().map(|(_, said)| said.as_str());
+    assert_eq!(last, wanted, "{command}: {printed}");
 }
 
 /// From `shipping_is_read_from_the_shell` and

@@ -12,6 +12,9 @@ use chrono::{DateTime, Utc};
 use superx_jeffe::value::Uuid;
 
 use crate::did::{Did, Edit, Printed};
+use crate::marks::{Mark, Marks};
+use crate::rows::Rows;
+use crate::signs::Heard;
 
 /// A text that many facts share.
 pub type Text = Arc<str>;
@@ -187,6 +190,8 @@ pub struct Done {
     pub edit: Option<Edit>,
     /// What it says of commits, pushes and pull requests.
     pub printed: Option<Box<Printed>>,
+    /// What else its text tells.
+    pub heard: Heard,
     /// The row that holds it.
     pub row: Uuid,
 }
@@ -206,8 +211,8 @@ pub enum Fact {
     Turn(DateTime<Utc>, Text),
     /// The operator stopped the agent.
     Stopped(DateTime<Utc>),
-    /// The context was emptied.
-    Emptied(DateTime<Utc>),
+    /// Something else happened.
+    Mark(DateTime<Utc>, Mark),
     /// A pull request of the session: its repository and number.
     Pull(Text, u64),
     /// Something a reply answers, to that helper or to the agent itself.
@@ -298,8 +303,8 @@ pub struct Session {
     pub turns: BTreeSet<(DateTime<Utc>, Text)>,
     /// When the operator stopped the agent.
     pub stops: BTreeSet<DateTime<Utc>>,
-    /// When its context was emptied.
-    pub emptied: BTreeSet<DateTime<Utc>>,
+    /// What else happened, and when.
+    pub marks: Marks,
     /// Its pull requests.
     pub pulls: BTreeSet<(Text, u64)>,
     /// What replies answered, for the agent and for each helper.
@@ -313,6 +318,15 @@ pub struct Session {
 }
 
 impl Session {
+    /// Whether the operator wrote within so many seconds before `at`.
+    #[must_use]
+    pub fn is_steered(&self, at: DateTime<Utc>, within_secs: u64) -> bool {
+        let mut before = self.turns.iter().rev().map(|(turn, _)| *turn);
+        let last = before.find(|turn| *turn <= at);
+        let ago = last.and_then(|last| (at - last).to_std().ok());
+        ago.is_some_and(|ago| ago.as_secs() <= within_secs)
+    }
+
     fn put(&mut self, fact: Fact) {
         match fact {
             Fact::Reply(piece) => self.put_piece(piece),
@@ -334,9 +348,7 @@ impl Session {
             Fact::Stopped(at) => {
                 self.stops.insert(at);
             }
-            Fact::Emptied(at) => {
-                self.emptied.insert(at);
-            }
+            Fact::Mark(at, mark) => self.marks.add(at, mark),
             Fact::Pull(repository, number) => {
                 self.pulls.insert((repository, number));
             }
@@ -373,7 +385,7 @@ impl Session {
         self.loose.retain(|_, result| result.at() >= from);
         self.turns.retain(|(at, _)| *at >= from);
         self.stops.retain(|at| *at >= from);
-        self.emptied.retain(|at| *at >= from);
+        self.marks.forget(from);
         for times in self.prompted.values_mut() {
             times.retain(|at| *at >= from);
         }
@@ -400,6 +412,8 @@ pub struct Facts {
     /// The session that has a reply: the first it was found in.
     home_of: HashMap<Text, SessionName>,
     seen: HashSet<u128>,
+    /// How many rows there are, by the hour.
+    pub rows: Rows,
     /// What was set aside.
     pub aside: Aside,
 }
@@ -432,7 +446,7 @@ impl Facts {
             | Fact::Loose(..)
             | Fact::Turn(..)
             | Fact::Stopped(_)
-            | Fact::Emptied(_)
+            | Fact::Mark(..)
             | Fact::Pull(..)
             | Fact::Prompted(..)
             | Fact::Message(_) => return Some(session.clone()),
@@ -465,6 +479,7 @@ impl Facts {
 
     /// Lets go of every fact older than `from`.
     pub fn forget(&mut self, from: DateTime<Utc>) {
+        self.rows.forget(from);
         self.sessions.retain(|_, session| session.forget(from));
         let sessions = &self.sessions;
         self.home_of.retain(|reply, home| {

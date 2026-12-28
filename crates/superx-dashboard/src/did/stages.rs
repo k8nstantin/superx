@@ -48,15 +48,7 @@ impl Stage {
     /// Whether it tests or builds.
     #[must_use]
     pub fn verifies(&self) -> bool {
-        let label = self.label.as_str();
-        ["test", "build", "compile"]
-            .iter()
-            .any(|word| label.contains(word))
-            || ["pytest", "jest", "tsc"]
-                .iter()
-                .any(|name| label.starts_with(name))
-            || label == "cargo check"
-            || label == "make"
+        is_test(&self.label) || is_build(&self.label)
     }
 
     /// Whether one of its words is `word`.
@@ -64,6 +56,43 @@ impl Stage {
     pub fn has(&self, word: &str) -> bool {
         self.text.split_whitespace().any(|own| own == word)
     }
+}
+
+/// The same number for the same programs with the same words, fed the same
+/// text; what says nothing about the work does not count.
+#[must_use]
+pub fn same(stages: &[Stage]) -> u64 {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut hasher = DefaultHasher::new();
+    for stage in stages.iter().filter(|stage| !stage.is_noise()) {
+        (&stage.text, &stage.body).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// `command` in one line, without what says nothing about the work and where
+/// its output goes.
+#[must_use]
+pub fn said(command: &str) -> String {
+    let stages = stages(command, None);
+    let own = stages.iter().filter(|stage| !stage.is_noise());
+    let words = own.map(|stage| stage.text.split_whitespace().collect::<Vec<_>>().join(" "));
+    words.collect::<Vec<_>>().join(" && ")
+}
+
+/// Whether the program of this label tests.
+#[must_use]
+pub fn is_test(label: &str) -> bool {
+    label.contains("test") || label.starts_with("jest")
+}
+
+/// Whether the program of this label builds.
+#[must_use]
+pub fn is_build(label: &str) -> bool {
+    ["build", "compile"].iter().any(|word| label.contains(word))
+        || label.starts_with("tsc")
+        || label == "cargo check"
+        || label == "make"
 }
 
 /// The stages of `command`, run in `folder`, but for those that only move the

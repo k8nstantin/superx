@@ -4,15 +4,12 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::TimeDelta;
 
-use crate::did::Edit;
+use crate::change::{looks_at, shell, Change};
 use crate::facts::Session;
 use crate::sums::share;
-use crate::tools::Does;
 use crate::work::{Called, Work, Worked};
-
-use super::doing::{of_the_work, shell, writes};
 
 /// What was asked for, and what the agent did of itself.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -60,14 +57,7 @@ impl<'a> Changed<'a> {
     #[must_use]
     pub fn of(work: &Work<'_>, session: &Session, replies: &[&Worked<'a>]) -> Self {
         let spans = work.params.spans;
-        let turns: Vec<DateTime<Utc>> = session.turns.iter().map(|(at, _)| *at).collect();
-        // An edit was asked for when the operator wrote not long before it.
-        let is_asked = |at: DateTime<Utc>| {
-            let before = turns.partition_point(|turn| *turn <= at).checked_sub(1);
-            let last = before.and_then(|place| turns.get(place));
-            let ago = last.and_then(|last| (at - last).to_std().ok());
-            ago.is_some_and(|ago| ago.as_secs() <= spans.steering_secs)
-        };
+        let is_asked = |at| session.is_steered(at, spans.steering_secs);
         let mut changed = Self::default();
         for called in replies.iter().rev().flat_map(|w| w.calls.iter().rev()) {
             changed.add(work, called, is_asked(called.asked.at));
@@ -77,54 +67,18 @@ impl<'a> Changed<'a> {
     }
 
     fn add(&mut self, work: &Work<'_>, called: &Called<'a>, is_asked: bool) {
-        match work.params.tools.does(&called.asked.tool) {
-            Does::Write => self.add_edit(work, called, is_asked),
-            Does::Read => self.name(called.asked.file.as_deref()),
-            Does::Shell => self.add_command(work, called, is_asked),
-            Does::Other => {}
-        }
-    }
-
-    fn add_edit(&mut self, work: &Work<'_>, called: &Called<'a>, is_asked: bool) {
-        let Some(file) = writes(work, called) else {
-            return;
-        };
-        // What the agent recorded goes before what the call says.
-        let recorded = called.done.and_then(|done| done.edit);
-        let Some(edit) = recorded.or(called.asked.did.edit) else {
-            return;
-        };
-        if edit == NOTHING {
-            return;
-        }
-        self.added = self.added.saturating_add(edit.added);
-        let replaced = edit.replaced.unwrap_or(0);
-        self.replaced = self.replaced.saturating_add(replaced);
-        self.lines.add(is_asked, replaced);
-        if edit.replaced != Some(0) {
-            self.edits.add(is_asked, 1);
-        }
-        self.write(file);
-    }
-
-    fn add_command(&mut self, work: &Work<'_>, called: &Called<'a>, is_asked: bool) {
-        let Some(shell) = shell(work, called) else {
-            return;
-        };
-        if let Some(written) = of_the_work(work, shell) {
-            let lines: u64 = written.iter().filter_map(|written| written.added).sum();
-            self.added = self.added.saturating_add(lines);
-            if written.iter().any(|written| !written.is_whole) {
-                self.edits.add(is_asked, 1);
-            }
-            for file in written.iter().filter_map(|written| written.file.as_deref()) {
-                self.write(file);
-            }
-        } else if shell.writes.is_none() && shell.only_looks {
-            let most = work.params.spans.files_of_a_call;
-            for file in shell.looks_at.iter().take(most) {
+        let Some(change) = Change::of(work, called) else {
+            for file in looks_at(work, called) {
                 self.name(Some(file));
             }
+            return;
+        };
+        self.added = self.added.saturating_add(change.added);
+        self.replaced = self.replaced.saturating_add(change.replaced);
+        self.lines.add(is_asked, change.replaced);
+        self.edits.add(is_asked, u64::from(change.is_rewrite));
+        for file in change.files {
+            self.write(file);
         }
     }
 
@@ -152,12 +106,6 @@ impl<'a> Changed<'a> {
     }
 }
 
-/// An edit that changed no line.
-const NOTHING: Edit = Edit {
-    added: 0,
-    replaced: Some(0),
-};
-
 /// The newest thing a session shipped, in words, and how long before `now`.
 #[must_use]
 pub fn shipped(work: &Work<'_>, replies: &[&Worked<'_>]) -> Option<(String, TimeDelta)> {
@@ -167,7 +115,8 @@ pub fn shipped(work: &Work<'_>, replies: &[&Worked<'_>]) -> Option<(String, Time
         let done = called.done?;
         let shell = shell(work, called)?;
         let failed = done.error.is_some();
-        let said = crate::did::shipped::shipped(shell, done.printed.as_deref(), failed)?;
+        let shipped = crate::did::shipped::each(shell, done.printed.as_deref(), failed);
+        let (_, said) = shipped.into_iter().next_back()?;
         Some((said, work.now - done.at))
     };
     calls.filter_map(of).next()

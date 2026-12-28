@@ -13,7 +13,8 @@ fn line(commits: &[(&str, &str, &str)]) -> MainLine {
     let commit = |(place, (tree, subject, body)): (usize, &(&str, &str, &str))| Commit {
         id: format!("{place:x}abc"),
         tree: (*tree).into(),
-        has_parent: true,
+        parents: vec!["p".into()],
+        files: Vec::new(),
         author: if subject.starts_with("other") {
             "Bo"
         } else {

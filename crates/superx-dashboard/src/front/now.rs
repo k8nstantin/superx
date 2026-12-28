@@ -201,15 +201,20 @@ fn row(
 /// Stands where there is nothing to say.
 const NOTHING: &str = "—";
 
+/// The beginning of a session's key.
+pub(crate) fn short(key: &str) -> String {
+    key.chars().take(SHORT).collect()
+}
+
 /// `7-tail · 0a1b2c3d`.
 fn under(branch: Option<&str>, key: &str) -> String {
-    let short: String = key.chars().take(SHORT).collect();
+    let short = short(key);
     branch.map_or_else(|| short.clone(), |branch| format!("{branch} · {short}"))
 }
 
 /// Where a session opens: until its own page is built, in the dashboard that
 /// has one, by the id of its entity.
-fn opens(work: &Work<'_>, session: &Session) -> String {
+pub(crate) fn opens(work: &Work<'_>, session: &Session) -> String {
     let all = &work.params.sessions_at;
     let one = |entity| format!("{all}&session={entity}");
     session.entity.map_or_else(|| all.clone(), one)

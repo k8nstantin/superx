@@ -54,7 +54,7 @@ impl Box {
     }
 }
 
-pub(super) fn boxes(page: &Page<'_, '_>) -> Vec<Box> {
+pub(crate) fn boxes(page: &Page<'_, '_>) -> Vec<Box> {
     vec![
         waiting(page).at(Door::work()),
         nothing_left(page).at(Door::better()),
@@ -343,8 +343,26 @@ fn adapters(page: &Page<'_, '_>) -> Box {
     made("Adapters", Tone::Good, word, names.join(", "))
 }
 
+/// Whether a call was refused, and so did not run.
+pub(crate) fn is_refused(done: &Done, params: &Params) -> bool {
+    refused_by(done, params).is_some()
+}
+
+/// Who refused, by the kind the agent notes: how each begins, and who it is.
+const REFUSERS: [(&str, &str); 3] = [
+    ("user", "you"),
+    ("automode", "auto mode"),
+    ("permission", "a permission rule"),
+];
+/// Who refused when the kind is none of them.
+const REFUSER: &str = "the agent's program";
+
 /// Who refused a call; none for one that failed.
 pub(crate) fn refused_by<'p>(done: &Done, params: &'p Params) -> Option<&'p str> {
+    if let Some(kind) = &done.heard.denied {
+        let known = REFUSERS.iter().find(|(begins, _)| kind.starts_with(begins));
+        return Some(known.map_or(REFUSER, |(_, by)| by));
+    }
     let error = done.error.as_deref()?;
     let is_one = |refusal: &&Refusal| {
         error.starts_with(&refusal.begins)

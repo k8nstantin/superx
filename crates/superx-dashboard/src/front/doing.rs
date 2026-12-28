@@ -5,9 +5,8 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::did::{Shell, Written};
-use crate::today::boxes::refused_by;
-use crate::tools::{is_work, Does};
+use crate::change::{of_the_work, shell, writes};
+use crate::tools::Does;
 use crate::work::{Called, Work, Worked};
 
 /// What a session does, the weakest first.
@@ -59,31 +58,4 @@ fn of_a_call(work: &Work<'_>, called: &Called<'_>) -> Doing {
         },
         Does::Write | Does::Other => Doing::Working,
     }
-}
-
-/// The file of the work a call of a writing tool writes; none when it is no
-/// file of the work, and when the call failed.
-pub(super) fn writes<'a>(work: &Work<'_>, called: &Called<'a>) -> Option<&'a str> {
-    let failed = called.done.is_some_and(|done| done.error.is_some());
-    let file = called.asked.file.as_deref();
-    file.filter(|file| !failed && is_work(file, work))
-}
-
-/// What the command of a call does; none when it was refused, and so did not
-/// run.
-pub(super) fn shell<'a>(work: &Work<'_>, called: &Called<'a>) -> Option<&'a Shell> {
-    let refused = |done| refused_by(done, work.params).is_some();
-    let shell = called.asked.did.shell.as_deref();
-    shell.filter(|_| !called.done.is_some_and(refused))
-}
-
-/// What a command writes of the work: the files, or something it does not
-/// name; none when it writes nothing of it.
-pub(super) fn of_the_work<'a>(work: &Work<'_>, shell: &'a Shell) -> Option<Vec<&'a Written>> {
-    let is_of_it = |written: &&Written| {
-        let file = written.file.as_deref();
-        file.is_none_or(|file| is_work(file, work))
-    };
-    let written: Vec<&Written> = shell.writes.iter().flatten().filter(is_of_it).collect();
-    (!written.is_empty()).then_some(written)
 }

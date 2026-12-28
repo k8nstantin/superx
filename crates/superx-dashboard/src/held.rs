@@ -13,6 +13,7 @@ use superx_jeffe::LineText;
 use crate::facts::{Facts, SessionName};
 use crate::outside::Outside;
 use crate::params::{self, Resolved};
+use crate::signs::Signs;
 use crate::{antigravity, claude, Error, Result};
 
 /// The kind of a line that says none.
@@ -145,7 +146,10 @@ impl Held {
     /// agent.
     pub fn put(&self, lines: &[Owned], unnamed: u64) -> BTreeSet<String> {
         let mut unreadable = BTreeSet::new();
-        let read: Vec<_> = lines.iter().filter_map(read_line).collect();
+        let resolved = self.params();
+        let signs = &resolved.params.signs;
+        let read = lines.iter().filter_map(|owned| read_line(owned, signs));
+        let read: Vec<_> = read.collect();
         self.changed();
         let mut facts = change(&self.facts);
         facts.aside.without_text += crate::len64(lines.len() - read.len());
@@ -154,7 +158,13 @@ impl Held {
         }
         for (owned, line) in read {
             match line {
-                Ok(line) => facts.put(&owned.session, line),
+                Ok(line) => {
+                    match &owned.line.kind {
+                        None => facts.rows.say(&owned.session.agent, &line),
+                        Some(kind) => facts.rows.add_timed(line.at, kind),
+                    }
+                    facts.put(&owned.session, line);
+                }
                 Err(_) => {
                     let kind = owned.line.kind.as_deref().unwrap_or(MESSAGE);
                     unreadable.insert(facts.unreadable(&owned.session.agent, kind, 1));
@@ -165,6 +175,14 @@ impl Held {
             }
         }
         unreadable
+    }
+
+    /// Counts rows that are not read whole, each by its time and its kind.
+    pub fn count_rows<'r>(&self, rows: impl Iterator<Item = (DateTime<Utc>, &'r str)>) {
+        let mut facts = change(&self.facts);
+        for (at, kind) in rows {
+            facts.rows.add(at, kind);
+        }
     }
 
     /// Counts lines whose rows have no text.
@@ -205,17 +223,18 @@ fn is_message(line: &LineText) -> bool {
 }
 
 /// What a line says, by the reader of its agent; none for a row without text.
-fn read_line(
-    owned: &Owned,
+fn read_line<'o>(
+    owned: &'o Owned,
+    signs: &Signs,
 ) -> Option<(
-    &Owned,
+    &'o Owned,
     std::result::Result<crate::facts::Line, crate::NotRead>,
 )> {
     let text = owned.line.text.as_deref()?;
     let row = owned.line.id;
     let read = match &*owned.session.agent {
-        "claude_code" => claude::read(text, row),
-        "antigravity" => antigravity::read(&owned.session, text, row),
+        "claude_code" => claude::read(text, row, signs),
+        "antigravity" => antigravity::read(&owned.session, text, row, signs),
         _ => Err(crate::NotRead::Form),
     };
     let read = read.map(|line| match is_message(&owned.line) {

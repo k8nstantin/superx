@@ -5,9 +5,11 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
-use crate::did::edits::lines_of;
-use crate::did::{Did, Edit, Printed, Shell};
+use crate::did::edits::{self, lines_of};
+use crate::did::{Did, Edit, Printed, Shell, Texts};
 use crate::facts::{Act, Asked, Done, Fact, Given, Line, Piece, SessionName, Text, Tokens, Wrote};
+use crate::marks::Mark;
+use crate::signs::{Heard, Signs};
 use crate::{counts, NotRead};
 
 /// The efforts a model's name can end in.
@@ -47,12 +49,13 @@ struct ToolCall {
     args: Option<Json>,
 }
 
-/// What a line of `session` says; `row` is the row that holds it.
+/// What a line of `session` says; `row` is the row that holds it, and `signs`
+/// what is looked for in answers.
 ///
 /// # Errors
 ///
 /// It is not JSON, or lacks what every line has.
-pub fn read(session: &SessionName, text: &str, row: Uuid) -> Result<Line, NotRead> {
+pub fn read(session: &SessionName, text: &str, row: Uuid, signs: &Signs) -> Result<Line, NotRead> {
     let raw: Raw = serde_json::from_str(text).map_err(|_not_its_form| NotRead::Form)?;
     let is_running = raw.status.as_deref() == Some(NOT_FINAL);
     let facts = match raw.r#type.as_str() {
@@ -63,11 +66,11 @@ pub fn read(session: &SessionName, text: &str, row: Uuid) -> Result<Line, NotRea
         "PLANNER_RESPONSE" => reply(session, &raw),
         "CHECKPOINT" => {
             let mut facts = reply(session, &raw);
-            facts.push(Fact::Emptied(raw.created_at));
+            facts.push(Fact::Mark(raw.created_at, Mark::Emptied(None)));
             facts
         }
         "USER_INPUT" => turn(&raw),
-        "GENERIC" => result(&raw, row),
+        "GENERIC" => result(&raw, row, signs),
         _ => Vec::new(),
     };
     Ok(Line {
@@ -186,6 +189,9 @@ fn asked(reply: &Text, raw: &Raw, nth: usize, call: &ToolCall) -> Asked {
         file: field("Path"),
         did: Did {
             edit: edit(call.args.as_ref()),
+            texts: call.args.as_ref().map_or_else(Texts::default, |args| {
+                edits::texts(args, "Replacement", "Target")
+            }),
             shell,
         },
     }
@@ -236,7 +242,7 @@ fn turn(raw: &Raw) -> Vec<Fact> {
     facts
 }
 
-fn result(raw: &Raw, row: Uuid) -> Vec<Fact> {
+fn result(raw: &Raw, row: Uuid, signs: &Signs) -> Vec<Fact> {
     let text = raw.content.as_deref().unwrap_or("");
     let is_error = raw.status.as_deref() == Some(FAILED);
     let done = Done {
@@ -247,6 +253,7 @@ fn result(raw: &Raw, row: Uuid) -> Vec<Fact> {
         pytest: counts::pytest(text),
         edit: None,
         printed: Printed::of(text),
+        heard: Heard::of(text, signs),
         row,
     };
     vec![

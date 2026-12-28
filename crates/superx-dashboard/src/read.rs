@@ -12,7 +12,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use superx_jeffe::value::{RecordId, Uuid};
 use superx_jeffe::{Kernel, LineHead, LineText, Lines, Reader};
 
-use crate::batches::{batches, is_wanted, Wanted};
+use crate::batches::{batches, is_wanted, kind, Wanted};
 use crate::cursor::Cursor;
 use crate::first::{self, Amount, First};
 use crate::held::{Held, Owned};
@@ -232,6 +232,9 @@ impl Reading {
                 (true, chars) => wanted.push(Wanted { id: head.id, chars }),
             }
         }
+        let others = new.iter().filter(|head| !is_wanted(lines, head));
+        self.held
+            .count_rows(others.map(|head| (head.at, kind(head))));
         if without_text > 0 {
             self.held.without_text(without_text);
         }

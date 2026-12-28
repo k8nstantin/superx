@@ -13,19 +13,20 @@ use superx_dashboard::product::{Kept, Products};
 use superx_jeffe::value::Uuid;
 
 use crate::rig::at;
+use crate::standing::stood;
 
 /// A folder of the test's own, gone when it is dropped, a failed test
 /// included.
-struct Scratch(PathBuf);
+pub struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let path = std::env::temp_dir().join(format!("superx-dashboard-git-{}", Uuid::new_v7()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path.canonicalize().unwrap())
     }
 
-    fn at(&self, name: &str) -> PathBuf {
+    pub fn at(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
@@ -41,7 +42,7 @@ impl Drop for Scratch {
 }
 
 /// git for making a repository: its author Ann, no settings of this Mac.
-fn git(folder: &Path, args: &[&str]) -> String {
+pub fn git(folder: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(folder)
@@ -59,7 +60,7 @@ fn git(folder: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
-fn repo(folder: &Path, origin: Option<&str>) {
+pub fn repo(folder: &Path, origin: Option<&str>) {
     std::fs::create_dir_all(folder).unwrap();
     git(folder, &["init", "-q", "-b", "main"]);
     git(folder, &["config", "user.name", "Ann"]);
@@ -69,7 +70,7 @@ fn repo(folder: &Path, origin: Option<&str>) {
     commit(folder, "a.txt", "1\n2\n", "first");
 }
 
-fn commit(folder: &Path, file: &str, text: &str, subject: &str) {
+pub fn commit(folder: &Path, file: &str, text: &str, subject: &str) {
     std::fs::write(folder.join(file), text).unwrap();
     git(folder, &["add", file]);
     git(folder, &["commit", "-q", "-m", subject]);
@@ -155,7 +156,7 @@ async fn folders_right_below_the_home_folder_are_no_products_by_themselves() {
     assert_eq!(products.of(loose.to_str().unwrap(), &params()), None);
 }
 
-async fn line(folder: &Path, wanted: Option<&str>, before: Option<&MainLine>) -> MainLine {
+pub async fn line(folder: &Path, wanted: Option<&str>, before: Option<&MainLine>) -> MainLine {
     main_line(
         &Machine,
         &folder.join(".git"),
@@ -291,7 +292,10 @@ async fn no_program_a_repository_names_is_run_and_nothing_in_it_changes() {
     let index = std::fs::metadata(kite.join(".git/index")).unwrap();
     let found = repository(&Machine, &kite).await.unwrap().unwrap();
     assert_eq!(found.user.as_deref(), Some("Ann"));
-    assert_eq!(line(&kite, None, None).await.commits.len(), 1);
+    let line = line(&kite, None, None).await;
+    assert_eq!(line.commits.len(), 1);
+    let standing = stood(&kite, &line, &params()).await;
+    assert_eq!((standing.files, standing.left_out), (1, 0));
     assert!(!ran.exists(), "a program of the repository ran");
     let after = std::fs::metadata(kite.join(".git/index")).unwrap();
     assert_eq!(after.modified().unwrap(), index.modified().unwrap());

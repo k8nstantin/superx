@@ -32,6 +32,13 @@ pub fn is_wanted(lines: Lines, head: &LineHead) -> bool {
     }
 }
 
+/// What kind of row it is: of a line, the line's own kind; else the event.
+#[must_use]
+pub fn kind(head: &LineHead) -> &str {
+    let kind = head.kind.as_deref().or(head.event.as_deref());
+    kind.unwrap_or(crate::rows::MESSAGE)
+}
+
 /// `wanted` in its order, parted so that each part has at most `most_chars`
 /// characters and `most_rows` rows; a row that is longer is a part alone.
 #[must_use]

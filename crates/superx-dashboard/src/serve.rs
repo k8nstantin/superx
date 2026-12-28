@@ -30,6 +30,7 @@ use crate::looks::adapters::{Adapters, Places};
 use crate::looks::hubs::Hubs;
 use crate::looks::lines::MainLines;
 use crate::looks::passes::Passes;
+use crate::looks::standings::Standings;
 use crate::looks::{self, unless_stopped, Clock, Look};
 use crate::read::Reading;
 use crate::time::Zone;
@@ -228,7 +229,7 @@ async fn listen(port: u16) -> Result<TcpListener> {
     })
 }
 
-/// The four loops over the sources.
+/// The five loops over the sources.
 #[must_use]
 pub fn looks(
     reading: Reading,
@@ -241,6 +242,7 @@ pub fn looks(
     let home: Option<PathBuf> = places.home.clone();
     let (passes_held, _) = own();
     let (lines_held, lines_commands) = own();
+    let (standings_held, standings_commands) = own();
     let (hubs_held, hubs_commands) = own();
     let (adapters_held, adapters_commands) = own();
     vec![
@@ -248,6 +250,10 @@ pub fn looks(
         (
             "git",
             Box::new(MainLines::new(lines_held, lines_commands, zone, home)),
+        ),
+        (
+            "standing",
+            Box::new(Standings::new(standings_held, standings_commands)),
         ),
         ("github", Box::new(Hubs::new(hubs_held, hubs_commands))),
         (

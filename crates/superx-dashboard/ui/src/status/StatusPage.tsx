@@ -4,9 +4,29 @@ import type { Status } from '../generated/Status'
 import { SizeHolder, useSize } from '../size'
 import { usePage } from '../usePage'
 import { Menu } from './Menu'
-import { RunningNow } from './RunningNow'
 import { Seg } from './Seg'
+import { Sections } from './Sections'
+import { Tabs, type Tab } from './Tabs'
 import './status.css'
+import './cards.css'
+
+const TABS: Tab[] = [
+  { id: 'warnings', name: 'Warnings' },
+  { id: 'running', name: 'Running now' },
+  { id: 'models', name: 'Models' },
+  { id: 'worth', name: 'Worth' },
+  { id: 'you', name: 'You' },
+  { id: 'tokens', name: 'Tokens' },
+  { id: 'gauges', name: 'Gauges' },
+  { id: 'code', name: 'Code' },
+  { id: 'quality', name: 'Quality' },
+  { id: 'deviations', name: 'Deviations' },
+  { id: 'fleet', name: 'Fleet' },
+  { id: 'productivity', name: 'Productivity' },
+  { id: 'comparison', name: 'Model comparison' },
+  { id: 'history', name: 'History' },
+  { id: 'systems', name: 'Systems' },
+]
 
 /** The name of the range in the page's address. */
 const KEY = 'range'
@@ -15,7 +35,7 @@ function inAddress(): string | null {
   return new URLSearchParams(window.location.search).get(KEY)
 }
 
-/** The page Status: the menu, the head, and the sections that are built. */
+/** The page Status: the menu, the head, and its sections. */
 export function StatusPage() {
   const [range, setRange] = useState<string | null>(inAddress)
   useEffect(() => {
@@ -42,7 +62,7 @@ export function StatusPage() {
               {failed} {page && `These numbers are of ${page.as_of}.`}
             </p>
           )}
-          {page ? <RunningNow now={page.now} /> : firstRead !== null && <Reading far={firstRead} />}
+          {page ? <Sections page={page} /> : firstRead !== null && <Reading far={firstRead} />}
         </main>
       </div>
     </SizeHolder>
@@ -84,11 +104,7 @@ function Head({ page, chosen, choose }: HeadProps) {
           </>
         )}
       </div>
-      <nav className="s-tabs" aria-label="Sections">
-        <a href="#running" aria-current="true">
-          Running now
-        </a>
-      </nav>
+      {page && <Tabs of={TABS} />}
     </div>
   )
 }

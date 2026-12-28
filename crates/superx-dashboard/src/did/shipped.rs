@@ -172,10 +172,10 @@ fn commit(line: &str) -> Option<&str> {
     is_hash.then_some(hash)
 }
 
-/// The last thing a command shipped, in words; `printed` is what its answer
-/// says and `failed` whether the call did.
+/// Each thing a command shipped, in its order, with its words; `printed` is
+/// what its answer says and `failed` whether the call did.
 #[must_use]
-pub fn shipped(shell: &Shell, printed: Option<&Printed>, failed: bool) -> Option<String> {
+pub fn each(shell: &Shell, printed: Option<&Printed>, failed: bool) -> Vec<(Ship, String)> {
     let nothing = Printed::default();
     let said = printed.unwrap_or(&nothing);
     let of = |ship: &Ship| match ship {
@@ -197,5 +197,8 @@ pub fn shipped(shell: &Shell, printed: Option<&Printed>, failed: bool) -> Option
             None => "PR merged".to_string(),
         }),
     };
-    shell.ships.iter().rev().find_map(of)
+    let shipped = shell.ships.iter();
+    shipped
+        .filter_map(|ship| Some((*ship, of(ship)?)))
+        .collect()
 }

@@ -16,9 +16,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use superx_jeffe::value::Value;
 
+use crate::bands::{Bands, Guarded, Lists, Score};
 use crate::models::Model;
 use crate::range::Range;
+use crate::signs::{Gate, Signs};
+use crate::standing::Comparing;
 use crate::states::Quiet;
+use crate::stats::systems::Program;
 use crate::tools::{Scratch, Tools};
 use crate::waits::Pace;
 
@@ -60,6 +64,12 @@ impl Patterns {
             is_of_form.then_some(made)
         };
         texts.iter().map(one).collect::<Option<Vec<_>>>().map(Self)
+    }
+
+    /// The expressions, as written.
+    #[must_use]
+    pub fn texts(&self) -> Vec<String> {
+        self.0.iter().map(ToString::to_string).collect()
     }
 
     /// Whether one of them finds something in `text`.
@@ -124,6 +134,8 @@ pub struct Limits {
     pub few_turns: u64,
     /// Under this many tokens written a day has no lines for a million tokens.
     pub value_tokens: u64,
+    /// A landing of more lines than this is drawn apart.
+    pub apart_lines: u64,
 }
 
 /// Which model's token is the one size, and when a model has a size.
@@ -165,6 +177,10 @@ pub struct Spans {
     pub files_now: usize,
     /// How many files one command names that it looks at.
     pub files_of_a_call: usize,
+    /// Sessions that wrote inside one stretch of this length worked at once.
+    pub at_once_secs: u32,
+    /// A range longer than this is drawn day by day, not hour by hour.
+    pub by_day_after_hours: u32,
 }
 
 impl Spans {
@@ -174,8 +190,12 @@ impl Spans {
             revisit_at,
             files_now,
             files_of_a_call,
+            at_once_secs,
+            by_day_after_hours,
         } = *self;
-        steering_secs.min(revisit_at) >= 1 && files_now.min(files_of_a_call) >= 1
+        steering_secs.min(revisit_at) >= 1
+            && files_now.min(files_of_a_call) >= 1
+            && at_once_secs.min(by_day_after_hours) >= 1
     }
 }
 
@@ -249,6 +269,22 @@ pub struct Params {
     pub spans: Spans,
     /// Where an agent keeps what is not the work.
     pub scratch: Scratch,
+    /// What is looked for in answers.
+    pub signs: Signs,
+    /// When a number of the page Status turns.
+    pub bands: Bands,
+    /// The files a change of which is counted by itself.
+    pub guarded: Vec<Guarded>,
+    /// How a branch is scored.
+    pub score: Score,
+    /// How many the lists name.
+    pub lists: Lists,
+    /// The bounds and spans of the model comparison.
+    pub comparing: Comparing,
+    /// The files whose lines are no code anybody wrote.
+    pub not_code: Patterns,
+    /// The programs the section Systems names.
+    pub programs: Vec<Program>,
     /// Where a session opens until its own page is built.
     pub sessions_at: String,
 }
@@ -320,6 +356,18 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
         tools: from.read("tools", |_| true)?,
         spans: from.read("work", Spans::is_sound)?,
         scratch: from.read("scratch", Scratch::is_sound)?,
+        signs: from.signs()?,
+        bands: from.read("bands", Bands::is_sound)?,
+        guarded: from.read("bright_line", |all: &Vec<Guarded>| {
+            all.iter().all(Guarded::is_sound)
+        })?,
+        score: from.read("branch_score", Score::is_sound)?,
+        lists: from.read("lists", Lists::is_sound)?,
+        comparing: from.read("compare", Comparing::is_sound)?,
+        not_code: from.patterns("not_code", Form::Any)?,
+        programs: from.read("programs", |all: &Vec<Program>| {
+            all.iter().all(Program::is_sound)
+        })?,
         sessions_at: from.read("sessions_at", |at: &String| is_on_this_mac(at))?,
     };
     Ok(Resolved {
@@ -430,6 +478,13 @@ impl Resolver<'_> {
         })
     }
 
+    fn signs(&mut self) -> serde_json::Result<Signs> {
+        Ok(Signs {
+            gates: self.read("gates", |all: &Vec<Gate>| all.iter().all(Gate::is_sound))?,
+            secrets: self.patterns("secrets", Form::Any)?,
+        })
+    }
+
     fn patterns(&mut self, name: &str, form: Form) -> serde_json::Result<Patterns> {
         self.take(name, |json| {
             let texts: Vec<String> = serde_json::from_value(json).ok()?;
@@ -502,18 +557,48 @@ mod tests {
             ("tools", json!({ "write": ["Write"] })),
             (
                 "work",
-                json!({ "steering_secs": 600, "revisit_at": 0, "files_now": 4, "files_of_a_call": 8 }),
+                json!({ "steering_secs": 600, "revisit_at": 0, "files_now": 4, "files_of_a_call": 8, "at_once_secs": 300, "by_day_after_hours": 72 }),
             ),
-            ("scratch", json!({ "begins": [""], "holds": [] })),
             ("sessions_at", json!("https://example.org/")),
             ("sessions_at", json!("javascript:alert(1)")),
         ] {
-            let name = format!("attr_dashboard_{name}");
-            let resolved = with(&name, &wrong);
-            assert_eq!(resolved.refused.len(), 1, "{name} = {wrong}");
-            assert_eq!(resolved.refused.get(&name), Some(&wrong.to_string()));
-            assert_eq!(resolved.params.port, 6001);
+            refuses(name, &wrong);
         }
+    }
+
+    #[test]
+    fn a_wrong_shape_of_what_the_sections_count_by_is_named_too() {
+        for (name, wrong) in [
+            ("scratch", json!({ "begins": [""], "holds": [] })),
+            ("gates", json!([{ "name": "test", "passes": "ok" }])),
+            ("secrets", json!(["("])),
+            ("bands", json!({ "churn_ok": 25 })),
+            ("bright_line", json!([{ "ends": "" }])),
+            (
+                "branch_score",
+                json!({ "steering": 0, "kept": 0, "tests": 0, "tools": 0 }),
+            ),
+            (
+                "lists",
+                json!({ "long": 12, "short": 0, "line_chars": 160 }),
+            ),
+            (
+                "programs",
+                json!([{ "name": "A", "does": "it", "known_by": "port" }]),
+            ),
+            ("compare", json!({ "standing_files": 0 })),
+            ("not_code", json!(["("])),
+        ] {
+            refuses(name, &wrong);
+        }
+    }
+
+    fn refuses(name: &str, wrong: &Json) {
+        let name = format!("attr_dashboard_{name}");
+        let resolved = with(&name, wrong);
+        assert_eq!(resolved.refused.len(), 1, "{name} = {wrong}");
+        assert_eq!(resolved.refused.get(&name), Some(&wrong.to_string()));
+        assert_eq!(resolved.params.port, 6001);
     }
 
     #[test]

@@ -1,6 +1,13 @@
 //! The lines a call puts into a file and takes out of it.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+
 use serde_json::Value as Json;
+
+use super::Texts;
+
+/// A text of fewer bytes than this is in many files by chance.
+const SHORT_BYTES: usize = 25; // skill-allow: §9-const — as the dashboard of today tells one text from another
 
 /// Lines put in and taken out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,12 +67,34 @@ pub fn recorded(result: &Json) -> Option<Edit> {
         .filter_map(|hunk| hunk.get("lines")?.as_array());
     let lines: Vec<&str> = lines.flatten().filter_map(Json::as_str).collect();
     let count = |sign: char| lines.iter().filter(|line| line.starts_with(sign)).count();
-    let is_new = result.get("type").and_then(Json::as_str) == Some("create");
-    let whole = is_new.then(|| result.get("content").and_then(Json::as_str));
+    let whole = is_new_file(result).then(|| result.get("content").and_then(Json::as_str));
     Some(Edit {
         added: whole
             .flatten()
             .map_or_else(|| crate::len64(count('+')), lines_of),
         replaced: Some(crate::len64(count('-'))),
     })
+}
+
+/// The mark of a text; none for one that is too short to know again.
+fn mark(text: &str) -> Option<u64> {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    (text.len() >= SHORT_BYTES).then(|| hasher.finish())
+}
+
+/// The texts under the names `put` and `out` of what a call says.
+#[must_use]
+pub fn texts(input: &Json, put: &str, out: &str) -> Texts {
+    let of = |name: &str| input.get(name)?.as_str().and_then(mark);
+    Texts {
+        put: of(put),
+        out: of(out),
+    }
+}
+
+/// Whether the agent recorded that a call made a new file.
+#[must_use]
+pub fn is_new_file(result: &Json) -> bool {
+    result.get("type").and_then(Json::as_str) == Some("create")
 }

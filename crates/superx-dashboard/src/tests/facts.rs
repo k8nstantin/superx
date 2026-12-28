@@ -47,6 +47,7 @@ fn done(secs: i64) -> Done {
         pytest: None,
         edit: None,
         printed: None,
+        heard: Heard::default(),
         row: crate::made::row(),
     }
 }

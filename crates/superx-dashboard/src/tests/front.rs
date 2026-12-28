@@ -1,5 +1,5 @@
 use super::*;
-use crate::did::{Did, Edit, Printed, Shell};
+use crate::did::{Did, Edit, Printed, Shell, Texts};
 use crate::facts::{Asked, Done, Fact};
 use crate::front::doing::Doing;
 use crate::front::now::NowRow;
@@ -31,6 +31,7 @@ fn edit(tool: &str, file: &str, secs: i64, (added, replaced): (u64, Option<u64>)
         command: None,
         file: Some(file.into()),
         did: Did {
+            texts: Texts::default(),
             edit: Some(Edit { added, replaced }),
             shell: None,
         },
@@ -42,6 +43,7 @@ fn edit(tool: &str, file: &str, secs: i64, (added, replaced): (u64, Option<u64>)
 fn run(secs: i64, command: &str) -> Asked {
     Asked {
         did: Did {
+            texts: Texts::default(),
             edit: None,
             shell: Some(Box::new(Shell::of(command, Some("/w/kite")))),
         },

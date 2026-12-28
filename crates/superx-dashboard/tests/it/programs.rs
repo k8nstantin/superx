@@ -90,6 +90,9 @@ impl Commands for Programs {
             [.., "user.name"] => "Ann\n".into(),
             [.., "--is-shallow-repository"] => "false\n".into(),
             ["log", ..] => format!("\u{1e}{tip}\u{1f}t1\u{1f}p\u{1f}Ann\u{1f}2026-12-26T10:00:00Z\u{1f}a tail (#7)\u{1f}\u{1f}\n9\t2\ta.rs\n"),
+            ["rev-list", ..] => format!("1798279200 {tip} p\n"),
+            ["ls-tree", ..] => "a.rs\n".into(),
+            ["blame", ..] => format!("{tip} 1) one\n{tip} 2) two\n"),
             [_, "--symbolic-full-name", ..] => "refs/remotes/origin/main\n".into(),
             _ => tip,
         })
@@ -112,5 +115,9 @@ impl Commands for Programs {
         self.pass(Program::Adapter, program.display().to_string())
             .await?;
         Ok(r#"{"running":true,"pass_error":null,"transcripts":[]}"#.into())
+    }
+
+    async fn listens(&self, _port: u16) -> bool {
+        true
     }
 }

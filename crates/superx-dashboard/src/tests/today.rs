@@ -2,6 +2,7 @@ use super::*;
 use crate::adapters::Stands;
 use crate::facts::{Fact, Tokens};
 use crate::made::{asked, at, done, on, text_alone, zone, Made, DAY};
+use crate::marks::Mark;
 
 /// The page of a world whose reading goes well.
 pub(super) fn page_of(made: &Made) -> Today {
@@ -341,7 +342,11 @@ fn a_context_filled_often_says_which_file_filled_it() {
             piece.tokens.stored_hour = 1_000_000
         });
         for n in 0..times {
-            made.say("one", -400 + n, vec![Fact::Emptied(at(-400 + n))]);
+            made.say(
+                "one",
+                -400 + n,
+                vec![Fact::Mark(at(-400 + n), Mark::Emptied(None))],
+            );
         }
         for (id, file, chars) in [
             ("a", "/w/long.txt", chars),

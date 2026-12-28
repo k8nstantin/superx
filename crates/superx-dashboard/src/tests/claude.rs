@@ -19,6 +19,10 @@ fn line(kind: &str, more: impl Into<Json>) -> String {
     line.to_string()
 }
 
+fn signs() -> Signs {
+    crate::made::fallbacks().signs
+}
+
 fn row() -> Uuid {
     uuid_of(7)
 }
@@ -28,7 +32,7 @@ fn uuid_of(n: u128) -> Uuid {
 }
 
 fn facts(kind: &str, more: impl Into<Json>) -> Vec<Fact> {
-    read(&line(kind, more), row()).unwrap().facts
+    read(&line(kind, more), row(), &signs()).unwrap().facts
 }
 
 fn message(more: impl Into<Json>) -> Json {
@@ -167,10 +171,14 @@ fn both_forms_of_a_turn_are_turns_and_what_only_stands_there_is_none() {
     assert_eq!(facts("user", typed), [asked.clone(), turn("build it")]);
     let blocks = json!({ "origin": { "kind": "human" }, "message": { "content": [
         { "type": "image", "source": {} }, { "type": "text", "text": "this" }, { "type": "text", "text": "one" }] } });
-    assert_eq!(facts("user", blocks), [asked.clone(), turn("this one")]);
+    let seen = Fact::Mark(at(), Mark::Attached);
+    assert_eq!(
+        facts("user", blocks),
+        [asked.clone(), seen.clone(), turn("this one")]
+    );
     let picture =
         json!({ "origin": { "kind": "human" }, "message": { "content": [{ "type": "image" }] } });
-    assert_eq!(facts("user", picture), [asked.clone(), turn(PICTURE)]);
+    assert_eq!(facts("user", picture), [asked.clone(), seen, turn(PICTURE)]);
     let queued = |over: &Json| {
         let mut sent =
             json!({ "type": "queued_command", "commandMode": "prompt", "prompt": "and this" });
@@ -272,12 +280,12 @@ fn the_tests_of_a_result_are_summed() {
 fn an_emptied_context_and_a_pull_request() {
     assert_eq!(
         facts("system", json!({ "subtype": "compact_boundary" })),
-        [Fact::Emptied(at())]
+        [Fact::Mark(at(), Mark::Emptied(None))]
     );
     assert!(facts("system", json!({ "subtype": "turn_duration" })).is_empty());
     let link =
         json!({ "type": "pr-link", "timestamp": AT, "prRepository": "o/kite", "prNumber": 12 });
-    let line = read(&link.to_string(), row()).unwrap();
+    let line = read(&link.to_string(), row(), &signs()).unwrap();
     assert_eq!(line.facts, [Fact::Pull("o/kite".into(), 12)]);
     assert_eq!(line.mark, None);
 }
@@ -286,10 +294,13 @@ fn an_emptied_context_and_a_pull_request() {
 fn a_line_cut_in_half_or_without_its_time_is_not_read() {
     let whole = line("assistant", message(json!({})));
     let half = whole.split_at(whole.len() / 2).0;
-    assert_eq!(read(half, row()), Err(NotRead::Form));
+    assert_eq!(read(half, row(), &signs()), Err(NotRead::Form));
     let mut more = message(json!({}));
     more["timestamp"] = Json::Null;
-    assert_eq!(read(&line("assistant", more), row()), Err(NotRead::Time));
+    assert_eq!(
+        read(&line("assistant", more), row(), &signs()),
+        Err(NotRead::Time)
+    );
 }
 
 #[test]

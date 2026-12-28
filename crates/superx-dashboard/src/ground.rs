@@ -10,7 +10,9 @@ use crate::git::{MainLine, Repository};
 use crate::hub::Hub;
 use crate::known::Known;
 use crate::landings::{self, Landing};
+use crate::params::Params;
 use crate::product::{on_github, task_of, Kept};
+use crate::standing::Standing;
 use crate::work::Work;
 
 /// A product and what is known of it.
@@ -20,8 +22,14 @@ pub struct Ground<'a> {
     pub product: Text,
     /// What landed, the oldest first; none when that is not known.
     pub landings: Option<Vec<Landing>>,
+    /// The name of its main line.
+    pub main_line: Option<String>,
     /// When its main line was last fetched to this Mac.
     pub fetched: Option<DateTime<Utc>>,
+    /// Whether a repository of it is on this Mac.
+    pub has_repository: bool,
+    /// What still stands of what landed; none when that is not known.
+    pub standing: Option<&'a Standing>,
     /// Its pull requests and issues; none when they are not known.
     pub hub: Option<&'a Hub>,
     /// What is not known of it, or no longer new, and why.
@@ -60,9 +68,8 @@ fn ground<'a>(product: Text, work: &Work<'a>) -> Ground<'a> {
     let hub = hub(&repositories, work, &mut not_known);
     let line = main_line(&repositories, work, &mut not_known);
     let landings = line.map(|(repository, line)| {
-        let user = repository.user.as_deref();
-        let mut own_names: Vec<&str> = work.params.authors.iter().map(String::as_str).collect();
-        own_names.extend(user);
+        let own_names = own_names(work.params, repository);
+        let own_names: Vec<&str> = own_names.iter().map(String::as_str).collect();
         let tasks = tasks_of(&product, line, hub, work);
         let known = landings::Known {
             own_names: &own_names,
@@ -77,11 +84,24 @@ fn ground<'a>(product: Text, work: &Work<'a>) -> Ground<'a> {
     }
     Ground {
         landings,
+        main_line: line.map(|(_, line)| line.name.clone()),
+        has_repository: !repositories.is_empty(),
+        standing: line.and_then(|(repository, _)| {
+            let known = work.outside.standings.get(&repository.common);
+            known.and_then(Known::last)
+        }),
         fetched: line.and_then(|(_, line)| line.fetched),
         hub,
         not_known,
         product,
     }
+}
+
+/// The names the operator's landings in a repository carry.
+#[must_use]
+pub fn own_names(params: &Params, repository: &Repository) -> Vec<String> {
+    let user = repository.user.iter();
+    params.authors.iter().chain(user).cloned().collect()
 }
 
 /// Why nothing is known of a product without a repository.

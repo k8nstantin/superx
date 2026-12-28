@@ -14,6 +14,7 @@ use crate::hub::Hub;
 use crate::outside::Outside;
 use crate::params::{resolve, Params};
 use crate::product::Products;
+use crate::signs::Heard;
 use crate::time::Zone;
 use crate::work::Work;
 
@@ -88,6 +89,7 @@ pub(crate) fn done(secs: i64) -> Done {
         pytest: None,
         edit: None,
         printed: None,
+        heard: Heard::default(),
         row: row(),
     }
 }
@@ -97,7 +99,8 @@ pub(crate) fn commit((id, tree): (&str, &str), secs: i64, subject: &str, added: 
     Commit {
         id: id.into(),
         tree: tree.into(),
-        has_parent: true,
+        parents: vec!["p".into()],
+        files: Vec::new(),
         author: "Ann".into(),
         at: at(secs),
         subject: subject.into(),

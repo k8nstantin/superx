@@ -17,6 +17,10 @@ pub struct Tools {
     pub read: Vec<String>,
     /// Those that run a command.
     pub shell: Vec<String>,
+    /// Those that hand work to a helper agent.
+    pub helper: Vec<String>,
+    /// Those that ask the web.
+    pub web: Vec<String>,
 }
 
 /// What a tool does.
@@ -33,6 +37,18 @@ pub enum Does {
 }
 
 impl Tools {
+    /// Whether the tool of this name hands work to a helper agent.
+    #[must_use]
+    pub fn is_helper(&self, tool: &str) -> bool {
+        self.helper.iter().any(|name| name == tool)
+    }
+
+    /// Whether the tool of this name asks the web.
+    #[must_use]
+    pub fn is_web(&self, tool: &str) -> bool {
+        self.web.iter().any(|name| name == tool)
+    }
+
     /// What the tool of this name does.
     #[must_use]
     pub fn does(&self, tool: &str) -> Does {
@@ -67,7 +83,9 @@ impl Scratch {
         !all.any(String::is_empty)
     }
 
-    fn has(&self, path: &str) -> bool {
+    /// Whether `path` is in such a place.
+    #[must_use]
+    pub fn has(&self, path: &str) -> bool {
         self.begins.iter().any(|begins| path.starts_with(begins))
             || self.holds.iter().any(|holds| path.contains(holds))
     }

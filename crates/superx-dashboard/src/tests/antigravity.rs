@@ -4,6 +4,10 @@ use serde_json::json;
 
 const AT: &str = "2026-12-26T12:00:00Z";
 
+fn signs() -> Signs {
+    crate::made::fallbacks().signs
+}
+
 fn at() -> DateTime<Utc> {
     AT.parse().unwrap()
 }
@@ -20,7 +24,7 @@ fn line(kind: &str, step: i64, more: impl Into<Json>) -> Line {
     let mut line = json!({ "type": kind, "step_index": step, "source": "MODEL", "status": "DONE", "created_at": AT });
     let fields = line.as_object_mut().unwrap();
     fields.extend(more.into().as_object().unwrap().clone());
-    read(&session(), &line.to_string(), row()).unwrap()
+    read(&session(), &line.to_string(), row(), &signs()).unwrap()
 }
 
 fn planner(more: impl Into<Json>) -> Line {
@@ -150,7 +154,10 @@ fn a_checkpoint_empties_the_context_and_is_a_reply_of_no_named_model() {
     );
     // Its content is the summary the context is emptied to, not text it wrote.
     assert_eq!(piece.wrote.chars, 0);
-    assert_eq!(line.facts.last(), Some(&Fact::Emptied(at())));
+    assert_eq!(
+        line.facts.last(),
+        Some(&Fact::Mark(at(), Mark::Emptied(None)))
+    );
 }
 
 #[test]
@@ -212,7 +219,7 @@ fn the_same_line_has_the_same_mark_and_another_session_another() {
     );
     let text = json!({ "type": "SYSTEM_MESSAGE", "step_index": 4, "created_at": AT }).to_string();
     let of = |name: &str| {
-        read(&SessionName::parse(name).unwrap(), &text, row())
+        read(&SessionName::parse(name).unwrap(), &text, row(), &signs())
             .unwrap()
             .mark
     };
@@ -226,7 +233,11 @@ fn a_line_that_is_not_whole_is_not_read() {
         "{}",
         "{\"type\":\"GENERIC\",\"step_index\":1}",
     ] {
-        assert_eq!(read(&session(), text, row()), Err(NotRead::Form), "{text}");
+        assert_eq!(
+            read(&session(), text, row(), &signs()),
+            Err(NotRead::Form),
+            "{text}"
+        );
     }
 }
 
