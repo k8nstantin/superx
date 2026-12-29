@@ -143,8 +143,9 @@ function Branches({ of, said }: { of: Group[]; said: string }) {
     <Card title="Branches, worst first" span={6} of={said}>
       <Grid
         head={['Branch', 'Score', 'Unasked', 'Lines', 'Rework', 'Tests', 'Fails']}
-        lines={of.map((one) => ({
-          key: one.name,
+        lines={of.map((one, place) => ({
+          // Two products can have a branch of one name.
+          key: `${place} ${one.name}`,
           cells: [one.name, score(one), percent(one.unasked), added(one), percent(one.churn), green(one), one.fails],
         }))}
       />

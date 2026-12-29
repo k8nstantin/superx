@@ -8,13 +8,13 @@ export type Choices = {
   form: 'txt' | 'md' | 'jsonl'
 }
 
-export const FIRST_CHOICES: Choices = { include: 'conversation', tools: 'full', form: 'md' }
+export const FIRST_CHOICES: Choices = { include: 'everything', tools: 'full', form: 'md' }
 
 const NAMES = { txt: 'Plain text', md: 'Markdown', jsonl: 'JSON lines' }
 const TYPES = { txt: 'text/plain', md: 'text/markdown', jsonl: 'application/x-ndjson' }
 
-/** Where the last choices are kept. */
-const KEY = 'superx-dashboard.export'
+/** Where the last choices are kept; those of before the first choice was everything are not read. */
+const KEY = 'superx-dashboard.export.2'
 
 export function lastChoices(): Choices {
   try {
