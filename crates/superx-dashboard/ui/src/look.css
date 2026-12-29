@@ -222,7 +222,8 @@ tbody:last-child tr:last-child > * { border-bottom: 0; }
 q { color: var(--text); white-space: pre-line; }
 
 /* The last 24 hours as a clock, and the sessions that go on beside it. */
-.card.last-day { display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 1fr); align-items: center; gap: 24px; min-height: 588px; scroll-margin-top: 110px; }
+.card.last-day { display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 1fr); align-items: center; gap: 24px; min-height: 588px; scroll-margin-top: var(--under-bar); }
+.last-day > .as-table { grid-column: 1 / -1; width: 100%; }
 .last-day-beside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .last-day-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; }
 .last-day-coming { grid-column: 1 / -1; margin: 0; text-align: center; color: var(--muted); }

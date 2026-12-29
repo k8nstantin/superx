@@ -14,6 +14,10 @@ said: string,
  */
 hover: string, 
 /**
+ * What each of them is: `a turn of yours`.
+ */
+each: string, 
+/**
  * Each moment.
  */
 ticks: Array<ClockTick>, };

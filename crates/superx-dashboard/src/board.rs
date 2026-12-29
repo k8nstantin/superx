@@ -7,6 +7,8 @@ use crate::time::{last_days, Zone};
 
 /// The last 24 hours.
 pub const LAST_DAY: TimeDelta = TimeDelta::hours(24);
+/// The hours on the face of its clock.
+pub const HOURS: u32 = 24; // skill-allow: §9-const — a day has 24
 /// The last 7 days.
 pub const WEEK: TimeDelta = TimeDelta::days(7);
 /// The time the replies on a card of a session are of.

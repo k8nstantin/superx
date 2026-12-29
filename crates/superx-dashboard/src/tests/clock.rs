@@ -3,6 +3,7 @@
 
 use crate::facts::Fact;
 use crate::made::{at, text_alone, Made, DAY};
+use crate::time::Zone;
 use crate::today::tests::page_of as page;
 
 use super::*;
@@ -33,26 +34,25 @@ fn each_quarter_hour_holds_what_each_model_wrote_in_it() {
     wrote(&mut made, ("e", -DAY - 1), OPUS, 900_000);
     wrote(&mut made, ("f", 0), OPUS, 5);
     let clock = page(&made).clock;
-    let slots: Vec<(f64, Vec<&str>)> = clock
+    let slots: Vec<(f64, &str, Vec<_>)> = clock
         .slots
         .iter()
         .map(|slot| {
-            let parts = slot.parts.iter().map(|part| part.hover.as_str());
-            (slot.at * 96.0, parts.collect())
+            let parts = slot.parts.iter();
+            let parts = parts.map(|part| (part.model.as_str(), part.said.as_str()));
+            (slot.at * 96.0, slot.when.as_str(), parts.collect())
         })
         .collect();
     assert_eq!(
         slots,
         [
-            (48.0, vec!["12:00 to 12:15 yesterday: Opus 5.6 7"]),
+            (48.0, "12:00 to 12:15 yesterday", vec![("Opus 5.6", "7")]),
             (
                 46.0,
-                vec![
-                    "11:30 to 11:45 today: Opus 5.6 2.0k",
-                    "11:30 to 11:45 today: Fable 5.2 100",
-                ]
+                "11:30 to 11:45 today",
+                vec![("Opus 5.6", "2.0k"), ("Fable 5.2", "100")]
             ),
-            (47.0, vec!["11:45 to 12:00 today: Opus 5.6 35"]),
+            (47.0, "11:45 to 12:00 today", vec![("Opus 5.6", "35")]),
         ]
     );
     let ages: Vec<f64> = clock.slots.iter().map(|slot| slot.age * 95.0).collect();
@@ -82,9 +82,10 @@ fn what_the_bars_the_models_and_the_middle_say_is_one_sum() {
 #[test]
 fn the_usual_day_is_the_middle_one_of_the_29_before_today_hour_by_hour() {
     let mut made = Made::new();
-    // From 09:00 to 10:00: 800 on each of 15 days, more on one of the others,
-    // and on today, which is no day before today.
-    for day in 1..=15 {
+    // From 09:00 to 10:00: 800 on each of 14 days, more on one of the others,
+    // none on 14, and none today: were today a day of it, the middle one of
+    // 30 would have none.
+    for day in 1..=14 {
         wrote(
             &mut made,
             (&format!("a{day}"), -day * DAY - 3 * HOUR),
@@ -99,7 +100,6 @@ fn the_usual_day_is_the_middle_one_of_the_29_before_today_hour_by_hour() {
         );
     }
     wrote(&mut made, ("c", -16 * DAY - 3 * HOUR), OPUS, 90_000);
-    wrote(&mut made, ("d", -3 * HOUR), OPUS, 2_000);
     // From 10:00 on, on 14 days: the middle one of 29 has none.
     for day in 1..=14 {
         wrote(
@@ -115,10 +115,11 @@ fn the_usual_day_is_the_middle_one_of_the_29_before_today_hour_by_hour() {
         .usual
         .iter()
         .enumerate()
-        .filter(|(_, n)| **n > 0.0)
+        .filter(|(_, written)| written.n > 0.0)
+        .map(|(hour, written)| (hour, written.n, written.short.as_str()))
         .collect();
     // 800 in the hour are 200 in a quarter of it.
-    assert_eq!(hours, [(9, &200.0)]);
+    assert_eq!(hours, [(9, 200.0, "200")]);
 }
 
 #[test]
@@ -160,10 +161,106 @@ fn a_day_of_two_models_is_said_in_each_size() {
     let [slot] = &clock.slots[..] else {
         panic!("one quarter hour, not {:?}", clock.slots);
     };
-    assert_eq!(
-        slot.parts[0].hover,
-        "11:45 to 12:00 today: Opus 5.6 9.0k (1.8k in one size)"
-    );
+    assert_eq!(slot.when, "11:45 to 12:00 today");
+    assert_eq!(slot.parts[0].said, "9.0k (1.8k in one size)");
+}
+
+#[test]
+fn a_day_that_has_no_size_is_not_said_to_have_no_usual_one() {
+    let mut made = Made::new();
+    for n in 0..(20 * 29_i64) {
+        let secs = -(n / 20 + 1) * DAY - 60 - n % 20;
+        made.reply("o", (&format!("o{n}"), secs), text_alone(OPUS, 75, 150));
+    }
+    // One reply is too few for a size of Fable 5.2.
+    wrote(&mut made, ("t", -60), FABLE, 9_000);
+    let clock = page(&made).clock;
+    assert_eq!(clock.written.one.as_ref().map(|one| &*one.short), Some("—"));
+    assert_eq!(clock.times.counted, "3.0× your usual day");
+    assert_eq!(clock.times.one.as_deref(), Some("not known in one size"));
+}
+
+#[test]
+fn a_day_on_which_nothing_was_written_is_a_day_in_each_size() {
+    let mut made = Made::new();
+    // On 14 of the 29 days before today: the middle one has none.
+    for n in 0..(20 * 14_i64) {
+        let secs = -(n / 20 + 1) * DAY - 60 - n % 20;
+        made.reply("o", (&format!("o{n}"), secs), text_alone(OPUS, 75, 150));
+    }
+    made.reply("o", ("last", -60), text_alone(OPUS, 75, 150));
+    let times = page(&made).clock.times;
+    assert_eq!(times.counted, "no usual day yet");
+    assert_eq!(times.one.as_deref(), Some("no usual day yet"));
+}
+
+#[test]
+fn a_reply_without_a_token_has_no_bar() {
+    let mut made = Made::new();
+    wrote(&mut made, ("a", -2 * HOUR), OPUS, 0);
+    wrote(&mut made, ("b", -60), OPUS, 0);
+    wrote(&mut made, ("c", -30), FABLE, 10);
+    let clock = page(&made).clock;
+    let bars = clock.slots.iter().flat_map(|slot| &slot.parts);
+    let bars: Vec<_> = bars.map(|part| part.model.as_str()).collect();
+    assert_eq!((clock.slots.len(), bars), (1, vec!["Fable 5.2"]));
+}
+
+/// The clock of `made` at `now` by the clock on the wall of `zone`.
+fn clock_at(made: &Made, now: DateTime<Utc>, zone: Zone) -> DayClock {
+    let going = crate::held::Going::default();
+    crate::today::today(
+        (now, zone),
+        (&made.facts, &going),
+        &made.outside,
+        &made.params,
+    )
+    .clock
+}
+
+#[test]
+fn a_minute_in_which_nothing_happens_leaves_the_clock_as_it_was() {
+    let mut made = Made::new();
+    wrote(&mut made, ("a", -5 * HOUR), OPUS, 1_000);
+    made.turn("one", -5 * HOUR - 90, "go");
+    let clock = |secs| clock_at(&made, at(secs), crate::made::zone());
+    assert_eq!(clock(1), clock(59));
+    assert_ne!(clock(59).now, clock(60).now);
+}
+
+/// Where the clocks change, which is said to a process of its own: the
+/// computer's own zone is read from its environment.
+const CHANGING: &str = "America/New_York";
+
+#[test]
+fn on_a_day_the_clocks_change_no_bar_lies_on_another() {
+    if std::env::var("TZ").as_deref() != Ok(CHANGING) {
+        let name = "today::clock::tests::on_a_day_the_clocks_change_no_bar_lies_on_another";
+        let itself = std::env::current_exe().expect("this test's program");
+        let run = std::process::Command::new(itself)
+            .args(["--exact", name])
+            .env("TZ", CHANGING)
+            .output()
+            .expect("it runs");
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    // Noon of the days on which summer time begins and ends there.
+    for noon in ["2026-03-08T16:00:00Z", "2026-11-01T17:00:00Z"] {
+        let noon: DateTime<Utc> = noon.parse().expect("a time");
+        let before = Zone::Here.offset(noon - LAST_DAY);
+        assert_ne!(Zone::Here.offset(noon), before, "the clocks change");
+        let mut made = Made::new();
+        for slot in 0..96 {
+            let secs = (noon - at(0)).num_seconds() - slot * 900 - 1;
+            wrote(&mut made, (&format!("r{slot}"), secs), OPUS, 10);
+        }
+        let clock = clock_at(&made, noon, Zone::Here);
+        let places: Vec<f64> = clock.slots.iter().map(|slot| slot.at * 96.0).collect();
+        let wanted: Vec<f64> = (0..96).map(|slot| f64::from((48 + slot) % 96)).collect();
+        assert_eq!(places, wanted);
+    }
 }
 
 #[test]
@@ -180,23 +277,20 @@ fn a_tick_stands_for_each_turn_and_each_stop_of_the_last_day() {
     let said = |ticks: &ClockTicks| -> Vec<(f64, String)> {
         let ticks = ticks.ticks.iter();
         ticks
-            .map(|tick| (tick.at * 24.0, tick.hover.clone()))
+            .map(|tick| (tick.at * 24.0, tick.when.clone()))
             .collect()
     };
     assert_eq!(clock.turns.said, "3 turns");
     assert_eq!(
         said(&clock.turns),
         [
-            (12.0, "12:00 yesterday: a turn of yours".to_string()),
-            (6.0, "06:00 today: a turn of yours".to_string()),
-            (12.0, "12:00 today: a turn of yours".to_string()),
+            (12.0, "12:00 yesterday".to_string()),
+            (6.0, "06:00 today".to_string()),
+            (12.0, "12:00 today".to_string()),
         ]
     );
     assert_eq!(clock.stops.said, "1 stop");
-    assert_eq!(
-        said(&clock.stops),
-        [(11.0, "11:00 today: you stopped an agent".to_string())]
-    );
+    assert_eq!(said(&clock.stops), [(11.0, "11:00 today".to_string())]);
     // The page's other picture of the day counts the same ones.
     let spoke = |name: &str| {
         let mut spokes = today.you.spokes.iter();
@@ -213,7 +307,7 @@ fn a_world_without_a_line_has_a_hand_and_nothing_else() {
     let clock = page(&Made::new()).clock;
     assert!(clock.slots.is_empty() && clock.models.is_empty());
     assert!(clock.turns.ticks.is_empty() && clock.stops.ticks.is_empty());
-    assert!(clock.usual.iter().all(|n| *n == 0.0));
+    assert!(clock.usual.iter().all(|written| written.n == 0.0));
     assert_eq!((clock.written.n, clock.now), (0.0, 0.5));
     assert_eq!(
         (clock.turns.said.as_str(), clock.stops.said.as_str()),

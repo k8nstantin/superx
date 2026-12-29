@@ -26,10 +26,10 @@ body:has(.s-app) { background-attachment: fixed; }
 .s-seg button { padding: 4px 10px; border-radius: 999px; font-size: 12.5px; color: #b9c8f7; }
 .s-seg button[aria-pressed='true'] { background: #3d63db; color: #fff; font-weight: 700; }
 .s-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid #5b7be0; margin-top: 8px; }
-.s-tabs a { padding: 5px 10px 7px; font-size: 13px; color: #c9d5fa; border-bottom: 2px solid transparent; text-decoration: none; }
+.s-tabs a { padding: 5px 8px 7px; font-size: 13px; color: #c9d5fa; border-bottom: 2px solid transparent; text-decoration: none; }
 .s-tabs a[aria-current] { color: #fff; font-weight: 700; border-color: #fff; }
 
-.s-now { background: #10267a; border-radius: 16px; padding: 16px 18px; box-shadow: inset 0 0 0 1px #3a57b8, 0 8px 24px rgba(6, 16, 64, 0.28); scroll-margin-top: 110px; }
+.s-now { background: #10267a; border-radius: 16px; padding: 16px 18px; box-shadow: inset 0 0 0 1px #3a57b8, 0 8px 24px rgba(6, 16, 64, 0.28); scroll-margin-top: var(--under-bar); }
 .s-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
 .s-head h2 { margin: 0; font: 600 18px 'Space Grotesk', system-ui, sans-serif; }
 .s-live { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; padding: 2px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px #3ee08b; color: #3ee08b; }

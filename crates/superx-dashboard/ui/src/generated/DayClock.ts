@@ -10,7 +10,7 @@ import type { Twice } from "./Twice";
  */
 export type DayClock = { 
 /**
- * Where its hand stands: the time on the wall, as a share of a day.
+ * Where its hand stands: the minute on the wall, as a share of a day.
  */
 now: number, 
 /**
@@ -22,7 +22,8 @@ now_said: string,
  */
 written: Amount, 
 /**
- * The same as so many usual days, or that there is none yet.
+ * The same as so many usual days, that there is none yet, or that it is
+ * not known in one size.
  */
 times: Twice, 
 /**
@@ -40,7 +41,7 @@ slot: number,
 /**
  * The tokens of a quarter hour in each of the 24 hours of the usual day.
  */
-usual: Array<number>, 
+usual: Array<Amount>, 
 /**
  * The operator's turns.
  */

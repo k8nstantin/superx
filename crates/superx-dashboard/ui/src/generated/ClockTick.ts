@@ -9,6 +9,6 @@ export type ClockTick = {
  */
 at: number, 
 /**
- * `14:05 today: a turn of yours`.
+ * `14:05 today`.
  */
-hover: string, };
+when: string, };

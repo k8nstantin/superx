@@ -25,8 +25,8 @@ type Props = { clock: DayClock; size: Size }
  * hour by model, the usual day, the operator's turns and stops, and now.
  */
 export function ClockChart({ clock, size }: Props) {
-  const top = largest([...clock.slots.map((slot) => slot.parts.reduce((sum, part) => sum + part.n, 0)), ...clock.usual])
-  const usual = clock.usual.map((n, hour) => point(INNER + (n / top) * LONG, turn((hour + 0.5) / clock.usual.length)))
+  const top = largest([...clock.slots.map((slot) => slot.parts.reduce((sum, part) => sum + part.n, 0)), ...clock.usual.map((hour) => hour.n)])
+  const usual = clock.usual.map((written, hour) => point(INNER + (written.n / top) * LONG, turn((hour + 0.5) / clock.usual.length)))
   const [now, hand] = [turn(clock.now), OUTER + 6]
   const [x, y] = point(hand, now)
   const marks = [
@@ -97,7 +97,7 @@ function bars(clock: DayClock, top: number): Mark[] {
       sum += part.n
       const outer = INNER + (sum / top) * LONG
       const [x, y] = point(outer, (from + to) / 2)
-      return { d: piece([inner, outer], [from, to]), fill: part.colour, opacity: 0.5 + 0.5 * slot.age, hover: part.hover, x, y, glows: true }
+      return { d: piece([inner, outer], [from, to]), fill: part.colour, opacity: 0.5 + 0.5 * slot.age, hover: `${slot.when}: ${part.model} ${part.said}`, x, y, glows: true }
     })
   })
 }
@@ -107,7 +107,7 @@ function ticks(of: ClockTicks, reach: [number, number]): Mark[] {
   return of.ticks.map((tick): Mark => {
     const at = turn(tick.at)
     const [x, y] = point(reach[1], at)
-    return { d: '', hit: piece(reach, [at - NEAR, at + NEAR]), fill: '#fff', hover: tick.hover, x, y }
+    return { d: '', hit: piece(reach, [at - NEAR, at + NEAR]), fill: '#fff', hover: `${tick.when}: ${of.each}`, x, y }
   })
 }
 
