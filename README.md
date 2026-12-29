@@ -6,6 +6,12 @@ Your coding agents already run all day. SuperX captures every line they write, l
 
 Every fact is an insert. Nothing is overwritten, so the history is evidence rather than a story.
 
+![The Status page: warnings, the agents that run now, and what each of them does](superx-mod-website/img/status.jpg)
+
+*The dashboard, with made-up projects and figures.*
+
+**[Version 2.0](https://github.com/k8nstantin/superx/releases/tag/v2.0.0)** is rebuilt from the kernel up. [Watch the film](https://github.com/k8nstantin/superx/releases/download/v2.0.0/superx-2.0.mp4) (10 minutes), or go to [a new instance](#a-new-instance).
+
 ---
 
 ## What it does
