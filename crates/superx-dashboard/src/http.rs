@@ -1,10 +1,13 @@
 //! The routes: the pages' answers, and the files of the page itself. It
 //! answers GET alone, and only under its own name on this Mac.
 
+mod files;
+mod session;
+
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::uri::Authority;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{from_fn, from_fn_with_state, Next};
@@ -15,17 +18,22 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::answers::{Answers, Moment};
+use crate::desk::Desk;
+use crate::front::{status, Status};
 use crate::held::Held;
 use crate::looks::{unless_stopped, Clock};
+use crate::range::Range;
+use crate::sessions::{sessions, Sessions, OPENS_WITH, RANGES};
 use crate::system::system;
 use crate::time::Zone;
 use crate::today::{today, Today};
-use crate::{within, MODULE_NAME};
+use crate::{apart, MODULE_NAME};
 
 /// The port HTTP leaves out of a request's Host.
 const HTTP_DEFAULT_PORT: u16 = 80; // skill-allow: §9-const — HTTP's own default port (RFC 9110), not a policy tunable
-/// Where the page that shows them is: its addresses that are no file.
-const PAGES: [&str; 1] = ["/"];
+/// The addresses of the pages, which are no files: Status, Sessions, and Today
+/// until its sections have moved to their own pages.
+const PAGES: [&str; 3] = ["/", "/sessions", "/today"];
 /// The page's own file.
 const INDEX: &str = "index.html";
 /// The page loads nothing from any other address, and stands in no other page.
@@ -41,17 +49,20 @@ struct Files;
 #[derive(Clone)]
 pub struct Pages {
     held: Arc<Held>,
+    desk: Arc<Desk>,
     answers: Arc<Answers>,
     zone: Zone,
     clock: Clock,
 }
 
 impl Pages {
-    /// The pages of what is held, none asked for yet.
+    /// The pages of what is held, none asked for yet; the texts of a
+    /// conversation are asked for at `desk`.
     #[must_use]
-    pub fn new(held: Arc<Held>, zone: Zone, clock: Clock) -> Self {
+    pub fn new(held: Arc<Held>, desk: Arc<Desk>, zone: Zone, clock: Clock) -> Self {
         Self {
             held,
+            desk,
             answers: Arc::default(),
             zone,
             clock,
@@ -66,6 +77,26 @@ impl Pages {
         let outside = self.held.outside();
         let clock = (now, self.zone);
         today(clock, (&facts, &going), &outside, &resolved.params)
+    }
+
+    /// The page Status, of the facts of one moment and one range.
+    fn status(&self, now: chrono::DateTime<chrono::Utc>, range: Range) -> Status {
+        let resolved = self.held.params();
+        let going = self.held.going();
+        let facts = self.held.facts();
+        let outside = self.held.outside();
+        let clock = (now, self.zone);
+        status(clock, (&facts, &going), &outside, &resolved.params, range)
+    }
+
+    /// The page Sessions, of the facts of one moment and one range.
+    fn sessions(&self, now: chrono::DateTime<chrono::Utc>, range: Range) -> Sessions {
+        let resolved = self.held.params();
+        let going = self.held.going();
+        let facts = self.held.facts();
+        let outside = self.held.outside();
+        let clock = (now, self.zone);
+        sessions(clock, (&facts, &going), &outside, &resolved.params, range)
     }
 }
 
@@ -87,8 +118,19 @@ fn failed(status: StatusCode, error: impl Into<String>) -> Response {
 /// Every route, for the server at `port`.
 pub fn router(pages: Pages, port: u16) -> Router {
     Router::new()
+        .route("/api/status", get(status_page))
+        .route("/api/sessions", get(sessions_page))
         .route("/api/today", get(today_page))
         .route("/api/system", get(system_page))
+        .route("/api/session/{agent}/{key}", get(session::head_answer))
+        .route("/api/session/{agent}/{key}/talk", get(session::talk_answer))
+        .route(
+            "/api/session/{agent}/{key}/export",
+            get(files::export_answer),
+        )
+        .route("/api/find", get(files::find_answer))
+        .route("/api/line/{row}", get(session::line_answer))
+        .route("/session/{agent}/{key}/talk", get(session::page))
         .route("/api/{*rest}", any(no_such_answer))
         .fallback(file)
         .layer(from_fn(only_get))
@@ -175,8 +217,85 @@ async fn system_page(State(pages): State<Pages>) -> Response {
     Json(system(&pages.held, (pages.clock)())).into_response()
 }
 
-/// The page Today; while the first read goes on, how far it is.
 async fn today_page(State(pages): State<Pages>, headers: HeaderMap) -> Response {
+    let page = PageOf {
+        held_as: ("today", ""),
+        said: "the page Today",
+    };
+    computed_page(pages, &headers, page, Pages::today).await
+}
+
+/// What a page of a range is asked for.
+#[derive(serde::Deserialize)]
+struct Asked {
+    range: Option<String>,
+}
+
+impl Asked {
+    /// The range asked for, `else_it` without one; none when it is none of `of`.
+    fn range(&self, of: &[Range], else_it: Range) -> Option<Range> {
+        let Some(name) = self.range.as_deref() else {
+            return Some(else_it);
+        };
+        Range::named(name).filter(|range| of.contains(range))
+    }
+}
+
+/// The answer to a range that is none of `of`.
+fn no_such_range(of: &[Range]) -> Response {
+    let names: Vec<&str> = of.iter().map(|range| range.name()).collect();
+    let error = format!("a range is one of {}", names.join(", "));
+    failed(StatusCode::BAD_REQUEST, error)
+}
+
+async fn status_page(
+    State(pages): State<Pages>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+) -> Response {
+    let opens_with = pages.held.params().params.default_range;
+    let Some(range) = asked.range(&Range::EVERY, opens_with) else {
+        return no_such_range(&Range::EVERY);
+    };
+    let made = move |pages: &Pages, now| pages.status(now, range);
+    let page = PageOf {
+        held_as: ("status", range.name()),
+        said: "the page Status",
+    };
+    computed_page(pages, &headers, page, made).await
+}
+
+async fn sessions_page(
+    State(pages): State<Pages>,
+    Query(asked): Query<Asked>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(range) = asked.range(&RANGES, OPENS_WITH) else {
+        return no_such_range(&RANGES);
+    };
+    let made = move |pages: &Pages, now| pages.sessions(now, range);
+    let page = PageOf {
+        held_as: ("sessions", range.name()),
+        said: "the page Sessions",
+    };
+    computed_page(pages, &headers, page, made).await
+}
+
+/// Which page is computed.
+struct PageOf {
+    /// What its answer is held under: its name, and its range.
+    held_as: (&'static str, &'static str),
+    /// What an error calls it.
+    said: &'static str,
+}
+
+/// A page's answer, computed once for each state of the facts and held; while the first read goes on, how far it is.
+async fn computed_page<T: serde::Serialize>(
+    pages: Pages,
+    headers: &HeaderMap,
+    page: PageOf,
+    made: impl FnOnce(&Pages, chrono::DateTime<chrono::Utc>) -> T + Send + 'static,
+) -> Response {
     if let first_read @ Some(_) = pages.held.going().first_read {
         let error = "the lines are being read".to_string();
         let still = Json(Failed { error, first_read });
@@ -184,27 +303,17 @@ async fn today_page(State(pages): State<Pages>, headers: HeaderMap) -> Response 
     }
     let resolved = pages.held.params();
     let (limit, most) = (resolved.params.command, resolved.params.page);
-    let computing = tokio::task::spawn_blocking(move || {
+    let computing = move || {
         let changes = pages.held.changes();
         let now = (pages.clock)();
         let moment = Moment { changes, now };
-        let made = || pages.today(now);
-        pages.answers.of("today", (moment, most), made)
-    });
-    let computed = async {
-        let ended = computing.await;
-        ended.map_err(|source| crate::Error::Broken {
-            what: "the page Today",
-            source,
-        })
+        let made = || made(&pages, now);
+        pages.answers.of(page.held_as, (moment, most), made)
     };
-    let answer = match within(limit, "the page Today", computed).await {
+    let answer = match apart(limit, page.said, computing).await {
         Ok(Ok(answer)) => answer,
         Ok(Err(e)) => return failed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-        Err(e) => {
-            log_failed(&e);
-            return failed(StatusCode::INTERNAL_SERVER_ERROR, e.said());
-        }
+        Err(e) => return not_computed(&e),
     };
     let asked = headers.get(header::IF_NONE_MATCH);
     let mark = [(header::ETAG, answer.mark.clone())];
@@ -215,6 +324,11 @@ async fn today_page(State(pages): State<Pages>, headers: HeaderMap) -> Response 
     (mark, json, answer.body).into_response()
 }
 
+fn not_computed(e: &crate::Error) -> Response {
+    log_failed(e);
+    failed(StatusCode::INTERNAL_SERVER_ERROR, e.said())
+}
+
 /// A file of the page, or the page itself at its addresses.
 async fn file(uri: Uri) -> Response {
     let path = uri.path();
@@ -223,6 +337,11 @@ async fn file(uri: Uri) -> Response {
     } else {
         path.trim_start_matches('/')
     };
+    built(name)
+}
+
+/// The built file of this name.
+fn built(name: &str) -> Response {
     let Some(file) = Files::get(name) else {
         return failed(StatusCode::NOT_FOUND, "there is no such page");
     };

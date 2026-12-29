@@ -13,7 +13,8 @@ use crate::commands::{in_time, Commands, NotSaid};
 use crate::held::Held;
 use crate::known::Known;
 use crate::looks::Look;
-use crate::params::Adapter;
+use crate::params::{Adapter, Params};
+use crate::stats::systems::{KnownBy, Program};
 use crate::MODULE_NAME;
 
 /// Where the programs and their instance are.
@@ -31,6 +32,7 @@ pub struct Adapters {
     commands: Arc<dyn Commands>,
     places: Places,
     known: BTreeMap<String, (Watch, Known<Stands>)>,
+    ports: Known<BTreeMap<u16, bool>>,
 }
 
 impl Adapters {
@@ -42,6 +44,7 @@ impl Adapters {
             commands,
             places,
             known: BTreeMap::new(),
+            ports: Known::default(),
         }
     }
 
@@ -53,6 +56,25 @@ impl Adapters {
             (Ok(rest), Some(home)) => home.join(rest),
             (Ok(_), None) | (Err(_), _) => program.to_path_buf(),
         }
+    }
+
+    /// Knocks at the ports by which a program is known to run. One that gives
+    /// no answer in time is not listened at.
+    async fn knock(&mut self, now: DateTime<Utc>, params: &Params) {
+        if !self.ports.is_due(now) {
+            return;
+        }
+        let by_port = |program: &&Program| program.known_by == KnownBy::Port;
+        let programs = params.programs.iter().filter(by_port);
+        let mut ports = BTreeMap::new();
+        for port in programs.filter_map(|program| program.port) {
+            let asked = async { Ok(self.commands.listens(port).await) };
+            let said = in_time(params.command, asked).await;
+            ports.insert(port, said.unwrap_or(false));
+        }
+        self.ports
+            .take(Ok(ports.clone()), now, params.paces.adapters);
+        self.held.learn(|outside| outside.ports = ports);
     }
 
     async fn ask(&mut self, adapter: &Adapter, now: DateTime<Utc>) {
@@ -88,6 +110,7 @@ impl Look for Adapters {
         for adapter in &resolved.params.adapters {
             self.ask(adapter, now).await;
         }
+        self.knock(now, &resolved.params).await;
         resolved.params.paces.passes.every
     }
 }

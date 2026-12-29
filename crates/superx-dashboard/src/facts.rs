@@ -11,6 +11,12 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use superx_jeffe::value::Uuid;
 
+use crate::did::{Did, Edit, Printed};
+use crate::marks::{Mark, Marks};
+use crate::rows::Rows;
+use crate::signs::Heard;
+use crate::who::Whos;
+
 /// A text that many facts share.
 pub type Text = Arc<str>;
 
@@ -155,6 +161,8 @@ pub struct Asked {
     pub command: Option<Text>,
     /// The file it is about.
     pub file: Option<Text>,
+    /// What it does to files and what it ships, as far as it says so.
+    pub did: Did,
 }
 
 /// How many tests a text says passed and failed.
@@ -179,6 +187,12 @@ pub struct Done {
     pub cargo: Option<Tests>,
     /// The tests a pytest run would report.
     pub pytest: Option<Tests>,
+    /// The lines it changed, when the agent recorded them.
+    pub edit: Option<Edit>,
+    /// What it says of commits, pushes and pull requests.
+    pub printed: Option<Box<Printed>>,
+    /// What else its text tells.
+    pub heard: Heard,
     /// The row that holds it.
     pub row: Uuid,
 }
@@ -198,12 +212,14 @@ pub enum Fact {
     Turn(DateTime<Utc>, Text),
     /// The operator stopped the agent.
     Stopped(DateTime<Utc>),
-    /// The context was emptied.
-    Emptied(DateTime<Utc>),
+    /// Something else happened.
+    Mark(DateTime<Utc>, Mark),
     /// A pull request of the session: its repository and number.
     Pull(Text, u64),
     /// Something a reply answers, to that helper or to the agent itself.
     Prompted(Option<Text>, DateTime<Utc>),
+    /// A message that is no line of a reply.
+    Message(DateTime<Utc>),
 }
 
 /// What one line gives.
@@ -213,8 +229,25 @@ pub struct Line {
     pub mark: Option<u128>,
     /// When it was written.
     pub at: Option<DateTime<Utc>>,
+    /// Its number, for an agent that numbers its lines.
+    pub step: Option<i64>,
+    /// What a conversation shows of it.
+    pub whos: Whos,
     /// What it says.
     pub facts: Vec<Fact>,
+}
+
+impl Line {
+    /// The line of a row that is a message: one that holds no line of a reply
+    /// is a message of its own.
+    #[must_use]
+    pub fn of_a_message(mut self) -> Self {
+        let is_reply = |fact: &Fact| matches!(fact, Fact::Reply(_));
+        if !self.facts.iter().any(is_reply) {
+            self.facts.extend(self.at.map(Fact::Message));
+        }
+        self
+    }
 }
 
 /// A reply, its lines put together.
@@ -275,17 +308,30 @@ pub struct Session {
     pub turns: BTreeSet<(DateTime<Utc>, Text)>,
     /// When the operator stopped the agent.
     pub stops: BTreeSet<DateTime<Utc>>,
-    /// When its context was emptied.
-    pub emptied: BTreeSet<DateTime<Utc>>,
+    /// What else happened, and when.
+    pub marks: Marks,
     /// Its pull requests.
     pub pulls: BTreeSet<(Text, u64)>,
     /// What replies answered, for the agent and for each helper.
     pub prompted: HashMap<Option<Text>, BTreeSet<DateTime<Utc>>>,
+    /// How many messages that are no reply it has at each time.
+    pub messages: BTreeMap<DateTime<Utc>, u64>,
+    /// The entity the kernel knows it by.
+    pub entity: Option<Uuid>,
     /// Its last line.
     pub last: Option<DateTime<Utc>>,
 }
 
 impl Session {
+    /// Whether the operator wrote within so many seconds before `at`.
+    #[must_use]
+    pub fn is_steered(&self, at: DateTime<Utc>, within_secs: u64) -> bool {
+        let mut before = self.turns.iter().rev().map(|(turn, _)| *turn);
+        let last = before.find(|turn| *turn <= at);
+        let ago = last.and_then(|last| (at - last).to_std().ok());
+        ago.is_some_and(|ago| ago.as_secs() <= within_secs)
+    }
+
     fn put(&mut self, fact: Fact) {
         match fact {
             Fact::Reply(piece) => self.put_piece(piece),
@@ -307,15 +353,14 @@ impl Session {
             Fact::Stopped(at) => {
                 self.stops.insert(at);
             }
-            Fact::Emptied(at) => {
-                self.emptied.insert(at);
-            }
+            Fact::Mark(at, mark) => self.marks.add(at, mark),
             Fact::Pull(repository, number) => {
                 self.pulls.insert((repository, number));
             }
             Fact::Prompted(whom, at) => {
                 self.prompted.entry(whom).or_default().insert(at);
             }
+            Fact::Message(at) => *self.messages.entry(at).or_default() += 1,
         }
     }
 
@@ -345,10 +390,11 @@ impl Session {
         self.loose.retain(|_, result| result.at() >= from);
         self.turns.retain(|(at, _)| *at >= from);
         self.stops.retain(|at| *at >= from);
-        self.emptied.retain(|at| *at >= from);
+        self.marks.forget(from);
         for times in self.prompted.values_mut() {
             times.retain(|at| *at >= from);
         }
+        self.messages.retain(|at, _| *at >= from);
         self.last >= Some(from)
     }
 }
@@ -371,6 +417,8 @@ pub struct Facts {
     /// The session that has a reply: the first it was found in.
     home_of: HashMap<Text, SessionName>,
     seen: HashSet<u128>,
+    /// How many rows there are, by the hour.
+    pub rows: Rows,
     /// What was set aside.
     pub aside: Aside,
 }
@@ -403,15 +451,23 @@ impl Facts {
             | Fact::Loose(..)
             | Fact::Turn(..)
             | Fact::Stopped(_)
-            | Fact::Emptied(_)
+            | Fact::Mark(..)
             | Fact::Pull(..)
-            | Fact::Prompted(..) => return Some(session.clone()),
+            | Fact::Prompted(..)
+            | Fact::Message(_) => return Some(session.clone()),
         };
         let home = self
             .home_of
             .entry(reply.clone())
             .or_insert_with(|| session.clone());
         (home == session).then(|| session.clone())
+    }
+
+    /// Notes the entity of a session that has facts.
+    pub fn know(&mut self, session: &SessionName, entity: Uuid) {
+        if let Some(held) = self.sessions.get_mut(session) {
+            held.entity = Some(entity);
+        }
     }
 
     /// Counts lines that could not be read; the name they are counted under.
@@ -428,6 +484,7 @@ impl Facts {
 
     /// Lets go of every fact older than `from`.
     pub fn forget(&mut self, from: DateTime<Utc>) {
+        self.rows.forget(from);
         self.sessions.retain(|_, session| session.forget(from));
         let sessions = &self.sessions;
         self.home_of.retain(|reply, home| {

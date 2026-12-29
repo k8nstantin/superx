@@ -111,6 +111,18 @@ superx restart                 # stop + start — one command to pick up
                                # a freshly built binary
 ```
 
+`tools/superx.sh` starts and stops the programs of an instance, each by
+its name or all of them in the order they need each other, the database
+first. After a restart of the machine it is the one command to run:
+
+```bash
+tools/superx.sh start              # database, kernel, claude-code,
+                                   # antigravity, dashboard
+tools/superx.sh stop               # all, in the opposite order
+tools/superx.sh restart dashboard  # one of them
+tools/superx.sh status
+```
+
 After upgrading the binary, `superx restart` moves the background OS
 to the new build. Live viewers (`actions --live`, `read --live`)
 render client-side — re-run them after an upgrade to pick up renderer

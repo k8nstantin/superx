@@ -16,6 +16,7 @@ pub mod adapters;
 pub mod hubs;
 pub mod lines;
 pub mod passes;
+pub mod standings;
 
 /// What time it is, as the loops are told it.
 pub type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;

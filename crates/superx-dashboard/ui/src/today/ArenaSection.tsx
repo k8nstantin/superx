@@ -7,24 +7,27 @@ import { address } from '../parts/Opens'
 import { Section } from '../parts/Section'
 import { useSize } from '../size'
 
-/** Which model, which effort: every one that answered a turn in thirty days, as a mark. */
-export function ArenaSection({ arena, quality }: { arena: Arena; quality: Quality }) {
+/**
+ * Which model, which effort: every one that answered a turn in thirty days,
+ * as a mark. Without `quality` it is the picture alone: its page has the table.
+ */
+export function ArenaSection({ arena, quality }: { arena: Arena; quality?: Quality }) {
   const { size } = useSize()
-  const rows = quality.rows.map((row) => [
+  const rows = quality?.rows.map((row) => [
     row.name,
     row.is_too_few ? `${row.turns}, too few to judge` : row.turns,
     ...row.cells.map((cell) => (size === 'one' && cell.one !== null ? cell.one : cell.said)),
   ])
   return (
-    <Section title="Which model, which effort · 30 days" more={arena.opens} right={<Marks size={size} />} isDark>
+    <Section title="Which model, which effort · 30 days" more={quality && arena.opens} right={<Marks size={size} />} isDark>
       {arena.marks.length === 0 ? (
         <p className="muted">No model answered a turn of yours in 30 days.</p>
       ) : (
         <div className="scroll">
-          <ArenaChart arena={arena} size={size} opens={address(arena.opens)} />
+          <ArenaChart arena={arena} size={size} opens={quality ? address(arena.opens) : null} />
         </div>
       )}
-      <AsTable head={['Model and effort', 'Turns from you', ...quality.columns]} rows={rows} />
+      {quality && rows && <AsTable head={['Model and effort', 'Turns from you', ...quality.columns]} rows={rows} />}
     </Section>
   )
 }

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use superx_jeffe::value::{RecordId, RecordIdKey, Uuid};
+use superx_jeffe::value::{Object, RecordId, RecordIdKey, ToSql, Uuid, Value};
 use superx_jeffe::{Answer, Call, LineHead, LineStore, LineText, Lines, NamedSession};
 
 use crate::gate::{refused, Act, Gate};
@@ -19,8 +19,11 @@ pub struct Row {
     pub at: DateTime<Utc>,
     /// The session's entity.
     pub session: u128,
+    pub event: Option<&'static str>,
     pub kind: Option<&'static str>,
     pub text: Option<String>,
+    /// What it holds in place of a text.
+    pub instead: Option<Value>,
 }
 
 #[derive(Default)]
@@ -76,11 +79,33 @@ impl Store {
             id,
             at,
             session,
+            event: (lines == Lines::Event).then_some("transcript_event"),
             kind,
             text,
+            instead: None,
         };
         self.kept.lock().unwrap().rows.push(row);
         id
+    }
+
+    /// An event of session 1 that has no text and holds `instead`.
+    pub fn without_text(
+        &self,
+        at: DateTime<Utc>,
+        (event, kind): (&'static str, Option<&'static str>),
+        instead: Object,
+    ) {
+        let row = Row {
+            lines: Lines::Event,
+            id: id_at(at),
+            at,
+            session: 1,
+            event: Some(event),
+            kind,
+            text: None,
+            instead: Some(Value::Object(instead)),
+        };
+        self.kept.lock().unwrap().rows.push(row);
     }
 
     /// The session's name is given at `at`.
@@ -108,7 +133,11 @@ impl Store {
 }
 
 fn chars(row: &Row) -> usize {
-    row.text.as_ref().map_or(0, |text| text.chars().count())
+    match (&row.text, &row.instead) {
+        (Some(text), _) => text.chars().count(),
+        (None, Some(instead)) => instead.to_sql().chars().count(),
+        (None, None) => 0,
+    }
 }
 
 #[async_trait]
@@ -131,7 +160,7 @@ impl LineStore for Store {
         let head = |row: &Row| LineHead {
             id: row.id,
             at: row.at,
-            event: (row.lines == Lines::Event).then(|| "transcript_event".into()),
+            event: row.event.map(ToString::to_string),
             kind: row.kind.map(ToString::to_string),
             chars: u64::try_from(chars(row)).unwrap(),
         };
@@ -162,13 +191,13 @@ impl LineStore for Store {
         }
         let text = |row: Row| LineText {
             id: row.id,
-            event: (row.lines == Lines::Event).then(|| "transcript_event".into()),
+            event: row.event.map(ToString::to_string),
             session: Some(entity(row.session)),
             key: None,
             role: None,
             kind: row.kind.map(ToString::to_string),
             text: row.text,
-            instead: None,
+            instead: row.instead,
         };
         Ok(texts.into_iter().map(text).collect())
     }

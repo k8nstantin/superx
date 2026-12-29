@@ -12,10 +12,10 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use superx_jeffe::value::{RecordId, Uuid};
 use superx_jeffe::{Kernel, LineHead, LineText, Lines, Reader};
 
-use crate::batches::{batches, is_wanted, Wanted};
+use crate::batches::{batches, gives_facts, is_wanted, kind, Wanted};
 use crate::cursor::Cursor;
 use crate::first::{self, Amount, First};
-use crate::held::{Held, Owned};
+use crate::held::{with_texts, Held};
 use crate::left::{Left, Why};
 use crate::names::{Names, Whose};
 use crate::time::{window, Zone};
@@ -181,7 +181,8 @@ impl Reading {
     /// reading again.
     async fn settings(&mut self, now: DateTime<Utc>) -> Result<()> {
         let names = params::names().map_err(Error::Fallbacks)?;
-        let values = self.kernel.values(&self.entity, &names).await?;
+        let values = self.kernel.values(&self.entity, &names);
+        let values = self.held.turn.of(values).await??;
         for name in self.held.set(&values)? {
             start::log_refused(&name);
         }
@@ -202,7 +203,7 @@ impl Reading {
         let mut after = self.place.of(lines).from();
         // bounded-by: the rows of the table, each page from the last id on.
         loop {
-            let page = self.reader.heads(lines, after).await?;
+            let page = self.held.turn.of(self.reader.heads(lines, after)).await??;
             let Some(last) = page.last().map(|head| head.id) else {
                 return Ok(());
             };
@@ -221,20 +222,18 @@ impl Reading {
         let cursor = self.place.of(lines);
         let new: Vec<&LineHead> = page.iter().filter(|head| !cursor.holds(head.id)).collect();
         let mut wanted = Vec::new();
-        let mut without_text = 0;
         for head in &new {
-            match (is_wanted(lines, head), head.chars) {
-                (false, _) => cursor.took(head.id),
-                (true, 0) => {
-                    without_text += 1;
-                    cursor.took(head.id);
-                }
-                (true, chars) => wanted.push(Wanted { id: head.id, chars }),
+            let (id, chars) = (head.id, head.chars);
+            match is_wanted(lines, head) {
+                false => cursor.took(id),
+                true => wanted.push(Wanted { id, chars }),
             }
         }
-        if without_text > 0 {
-            self.held.without_text(without_text);
-        }
+        // The lines of the conversation are counted by their own time, when
+        // they are read; every other row here, by the time it was written.
+        let others = new.iter().filter(|head| !gives_facts(lines, head));
+        self.held
+            .count_rows(others.map(|head| (head.at, kind(head))));
         let rows = crate::len64(new.len());
         self.count(turn, |amount| amount.rows += rows);
         let most_chars = self.held.params().params.batch_chars;
@@ -251,6 +250,12 @@ impl Reading {
         if let Some(first) = &mut self.first {
             read(&mut first.amount);
         }
+    }
+
+    /// One question for texts, once it is its turn.
+    async fn texts(&self, lines: Lines, ids: &[Uuid]) -> Result<Vec<LineText>> {
+        let given = self.held.turn.of(self.reader.texts(lines, ids)).await?;
+        given.map_err(Error::from)
     }
 
     /// The pause between two batches, for the others that use the database.
@@ -270,7 +275,7 @@ impl Reading {
             return self.one_by_one(lines, batch, turn).await;
         }
         let ids: Vec<Uuid> = batch.iter().map(|wanted| wanted.id).collect();
-        match self.reader.texts(lines, &ids).await.map_err(Error::from) {
+        match self.texts(lines, &ids).await {
             Ok(texts) => {
                 self.stuck = None;
                 self.take(lines, batch, texts, turn).await
@@ -291,8 +296,7 @@ impl Reading {
     async fn one_by_one(&mut self, lines: Lines, batch: &[Wanted], turn: &mut Turn) -> Result<()> {
         for wanted in batch {
             let one = std::slice::from_ref(wanted);
-            let texts = self.reader.texts(lines, &[wanted.id]).await;
-            let failed = match texts.map_err(Error::from) {
+            let failed = match self.texts(lines, &[wanted.id]).await {
                 Ok(texts) => {
                     self.take(lines, one, texts, turn).await?;
                     continue;
@@ -337,43 +341,37 @@ impl Reading {
                 .names
                 .last()
                 .unwrap_or(Reader::first_id_at(DateTime::UNIX_EPOCH));
-            self.names.take(self.reader.sessions(after).await?);
+            let given = self.held.turn.of(self.reader.sessions(after)).await??;
+            self.names.take(given);
         }
-        let (mut owned, mut unnamed) = (Vec::new(), 0);
-        let mut missing: BTreeMap<Uuid, Wanted> = batch.iter().map(|w| (w.id, *w)).collect();
-        for line in texts {
-            match self.names.whose(&line) {
-                Whose::Session(session) => {
-                    missing.remove(&line.id);
-                    owned.push(Owned { session, line });
-                }
-                Whose::Unnamed => {
-                    missing.remove(&line.id);
-                    unnamed += 1;
-                }
-                Whose::NotKnown => {}
-            }
-        }
+        let sorted = self.names.sort(texts, |id| self.left.has_no_session(id));
         self.count(turn, |amount| amount.add(batch));
-        let unreadable = self.aside(move |held| held.put(&owned, unnamed)).await?;
+        let (owned, unnamed) = (sorted.owned, sorted.unnamed);
+        let unreadable = self
+            .aside(move |held| held.put(lines, &with_texts(owned), unnamed))
+            .await?;
         for kind in unreadable {
             self.warn_once_a_day(kind, turn.now);
         }
+        if sorted.of_none > 0 {
+            log_of_none(sorted.of_none);
+        }
+        let pace = self.held.params().params.paces.passes;
+        let mut waits: BTreeMap<Duration, u64> = BTreeMap::new();
         for wanted in batch {
             self.place.of(lines).took(wanted.id);
-            if missing.contains_key(&wanted.id) {
-                self.keep_back(lines, *wanted, turn.now);
-            } else {
+            if sorted.read.contains(&wanted.id) {
                 self.left.found(wanted.id);
+                continue;
+            }
+            let left = &mut self.left;
+            let wait = left.leave(lines, *wanted, Why::NoSession, turn.now, pace);
+            if !sorted.files.contains(&wanted.id) {
+                *waits.entry(wait).or_default() += 1;
             }
         }
+        waits.into_iter().for_each(log_kept_back);
         Ok(())
-    }
-
-    fn keep_back(&mut self, lines: Lines, wanted: Wanted, now: DateTime<Utc>) {
-        let pace = self.held.params().params.paces.passes;
-        let wait = self.left.leave(lines, wanted, Why::NoSession, now, pace);
-        log_kept_back(wanted.id, wait);
     }
 
     /// The lines left out that are due: those without a session together, one
@@ -411,7 +409,7 @@ impl Reading {
 
     async fn again(&mut self, lines: Lines, batch: &[Wanted], turn: &mut Turn) -> Result<()> {
         let ids: Vec<Uuid> = batch.iter().map(|wanted| wanted.id).collect();
-        match self.reader.texts(lines, &ids).await.map_err(Error::from) {
+        match self.texts(lines, &ids).await {
             Ok(texts) => self.take(lines, batch, texts, turn).await,
             Err(e) => {
                 for wanted in batch {
@@ -470,8 +468,12 @@ fn log_left(row: Uuid, e: &Error, wait: Duration) {
     tracing::warn!(target: MODULE_NAME, row = %*row, error = %e, retry_in_secs = wait.as_secs(), "a line is left out; it is asked for again");
 }
 
-fn log_kept_back(row: Uuid, wait: Duration) {
-    tracing::warn!(target: MODULE_NAME, row = %*row, retry_in_secs = wait.as_secs(), "a line's session has no name yet; the line is asked for again");
+fn log_kept_back((wait, rows): (Duration, u64)) {
+    tracing::warn!(target: MODULE_NAME, rows, retry_in_secs = wait.as_secs(), "the session of some lines has no name yet; they are asked for again");
+}
+
+fn log_of_none(rows: u64) {
+    tracing::info!(target: MODULE_NAME, rows, "files an agent keeps for itself, and notes of their capture, are of no session: they are in the counts of rows and in no conversation");
 }
 
 fn log_unreadable(kind: &str) {

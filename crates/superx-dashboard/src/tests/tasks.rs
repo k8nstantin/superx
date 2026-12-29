@@ -42,7 +42,8 @@ fn commit(id: &str, secs: i64, subject: &str) -> Commit {
     Commit {
         id: id.into(),
         tree: id.into(),
-        has_parent: true,
+        parents: vec!["p".into()],
+        files: Vec::new(),
         author: "Ann".into(),
         at: at(secs),
         subject: subject.into(),

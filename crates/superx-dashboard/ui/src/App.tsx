@@ -7,8 +7,8 @@ import { usePage } from './usePage'
 
 /** The pages; those whose step is not built yet are named and lead nowhere. */
 const PAGES = [
-  { name: 'Today', to: '/' },
-  { name: 'Sessions', to: null },
+  { name: 'Today', to: '/today' },
+  { name: 'Sessions', to: '/sessions' },
   { name: 'Long view', to: null },
   { name: 'System', to: null },
 ]
@@ -27,7 +27,7 @@ export function App() {
                 {one.name}
               </span>
             ) : (
-              <a key={one.name} href={one.to} aria-current="page">
+              <a key={one.name} href={one.to} aria-current={one.name === 'Today' ? 'page' : undefined}>
                 {one.name}
               </a>
             ),

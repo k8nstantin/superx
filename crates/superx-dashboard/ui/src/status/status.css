@@ -1,0 +1,80 @@
+/* The page Status, as its design was locked on 2026-12-28. Every size and
+   colour is that page's; the names begin with s- so that they touch nothing of
+   the page Today. */
+.s-app { display: flex; min-height: 100vh; font: 13px system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; line-height: normal; color: #f4f7ff; }
+body:has(.s-app) { background-attachment: fixed; }
+.s-app button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+.s-app button:disabled { cursor: default; opacity: 0.6; }
+
+.s-menu { position: sticky; top: 0; height: 100vh; flex: none; width: 208px; background: rgba(8, 20, 72, 0.78); border-right: 1px solid #5b7be0; padding: 18px 12px 12px; display: flex; flex-direction: column; gap: 4px; }
+.s-name { font: 700 22px 'Space Grotesk', system-ui; padding: 0 14px 16px; }
+.s-menu a { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 10px; font-size: 15px; color: #b9c8f7; text-align: left; text-decoration: none; }
+.s-menu a:hover { background: rgba(61, 99, 219, 0.35); }
+.s-menu a[aria-current] { background: #3d63db; color: #fff; font-weight: 700; }
+.s-run { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #3ee08b; color: #0a1a55; }
+.s-foot { margin-top: auto; border-top: 1px solid #2c459f; padding: 12px 6px; font-size: 12.5px; display: grid; gap: 8px; color: #eaf0ff; }
+.s-foot > * { color: #c9d5fa; }
+.s-dot { display: inline-block; width: 10px; height: 10px; border-radius: 9px; margin-right: 6px; vertical-align: -1px; }
+
+.s-main { flex: 1; min-width: 0; margin: 0; padding: 20px 28px 60px; max-width: 1500px; display: flex; flex-direction: column; gap: 18px; }
+.s-bar { position: sticky; top: 0; z-index: 5; margin: 0 -28px; padding: 10px 28px 0; background: #1d3cb4f2; box-shadow: 0 6px 18px rgba(6, 16, 64, 0.25); }
+.s-top { display: flex; align-items: center; gap: 14px; }
+.s-top h1 { margin: 0; font: 700 26px 'Space Grotesk', system-ui; }
+.s-space { flex: 1; }
+.s-muted { color: #b9c8f7; }
+.s-seg { display: inline-flex; gap: 2px; background: rgba(8, 20, 72, 0.5); border-radius: 999px; padding: 3px; }
+.s-seg button { padding: 4px 10px; border-radius: 999px; font-size: 12.5px; color: #b9c8f7; }
+.s-seg button[aria-pressed='true'] { background: #3d63db; color: #fff; font-weight: 700; }
+.s-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid #5b7be0; margin-top: 8px; }
+.s-tabs a { padding: 5px 10px 7px; font-size: 13px; color: #c9d5fa; border-bottom: 2px solid transparent; text-decoration: none; }
+.s-tabs a[aria-current] { color: #fff; font-weight: 700; border-color: #fff; }
+
+.s-now { background: #10267a; border-radius: 16px; padding: 16px 18px; box-shadow: inset 0 0 0 1px #3a57b8, 0 8px 24px rgba(6, 16, 64, 0.28); scroll-margin-top: 110px; }
+.s-head { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+.s-head h2 { margin: 0; font: 600 18px 'Space Grotesk', system-ui, sans-serif; }
+.s-live { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; padding: 2px 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px #3ee08b; color: #3ee08b; }
+.s-hint { font-size: 12.5px; color: #b9c8f7; }
+.s-sign { flex: none; overflow: visible; }
+
+.s-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13.5px; }
+.s-table th { text-align: left; font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: #b9c8f7; padding: 0 6px 8px; white-space: nowrap; border-bottom: 1px solid #2c459f; }
+.s-table td { font-variant-numeric: normal; padding: 12px 6px; overflow: hidden; text-align: left; border-bottom: 1px solid #2c459f; vertical-align: middle; }
+.s-table .r { text-align: right; }
+.s-table tbody tr { cursor: pointer; }
+.s-table tbody tr:hover { background: rgba(61, 99, 219, 0.28); }
+.s-session { display: block; color: inherit; text-decoration: none; }
+.s-product { font-weight: 700; font-size: 15px; }
+.s-key { color: #b9c8f7; font-weight: 500; }
+.s-mono { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 11.5px; color: #b9c8f7; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-line { display: flex; align-items: center; gap: 6px; }
+.s-square { width: 10px; height: 10px; border-radius: 3px; flex: 0 1 auto; }
+.s-strong { font-weight: 600; }
+.s-effort { font-size: 11.5px; color: #b9c8f7; margin-left: 16px; }
+.s-doing { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px; }
+.s-track { flex: 1; height: 6px; border-radius: 3px; background: #27408f; overflow: hidden; }
+.s-track > span { display: block; height: 100%; }
+.s-shipped { font-size: 12.5px; white-space: nowrap; }
+.s-waits { color: #ffc53d; font-weight: bolder; }
+.s-in { color: #3ee08b; }
+.s-out { color: #ff6b7a; }
+.s-written { font-family: 'Space Grotesk', system-ui, sans-serif; font-weight: 700; font-size: 16px; }
+.s-think { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+.s-think > :last-child { font-size: 11px; color: #b9c8f7; white-space: nowrap; }
+.s-think .s-track { flex: none; width: 30px; height: 5px; }
+.s-think .s-track > span { background: #8fb0ff; }
+.s-open { color: #8fb0ff; font-size: 18px; }
+
+.s-under { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 12px; }
+.s-gone { font-size: 12px; background: rgba(8, 20, 72, 0.55); border-radius: 999px; padding: 3px 10px; color: #b9c8f7; text-decoration: none; }
+.s-gone:hover { background: rgba(61, 99, 219, 0.35); }
+.s-gone b { color: #f4f7ff; font-weight: 700; }
+.s-all { font-size: 13px; color: #8fb0ff; font-weight: 600; text-decoration: none; }
+.s-all:hover { color: #fff; }
+.s-said { margin: 0; padding: 10px 16px; border-radius: 10px; font-size: 14px; background: #10267a; box-shadow: inset 0 0 0 2px #ff6b7a; }
+.s-reading { display: grid; gap: 12px; }
+.s-reading progress { width: 100%; accent-color: #8fb0ff; }
+
+@keyframes s-pulse { 0% { transform: scale(0.6); opacity: 0.95; } 100% { transform: scale(3); opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .s-pulse { animation: s-pulse 1.8s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+}

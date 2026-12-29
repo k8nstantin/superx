@@ -3,12 +3,14 @@
 //! repository names.
 
 use std::io::ErrorKind;
+use std::net::Ipv4Addr;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
+use tokio::net::TcpStream;
 use tokio::process::Command;
 
 /// Settings under which git would run a program the repository names,
@@ -50,6 +52,9 @@ pub trait Commands: Send + Sync {
     async fn gh(&self, args: &[&str]) -> Said;
     /// `program --home home status --json`: an adapter's own answer.
     async fn adapter(&self, program: &Path, home: &Path) -> Said;
+    /// Whether something listens at this port of this Mac: a connection that
+    /// is made and closed, and says nothing.
+    async fn listens(&self, port: u16) -> bool;
 }
 
 /// The programs of this Mac.
@@ -84,6 +89,12 @@ impl Commands for Machine {
         let mut command = Command::new(program);
         command.arg("--home").arg(home).args(["status", "--json"]);
         run(command).await
+    }
+
+    async fn listens(&self, port: u16) -> bool {
+        TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .is_ok()
     }
 }
 

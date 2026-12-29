@@ -1,8 +1,13 @@
 use super::*;
 use crate::facts::Tests;
+use chrono::{DateTime, Utc};
 use serde_json::json;
 
 const AT: &str = "2026-12-26T12:00:00Z";
+
+fn signs() -> Signs {
+    crate::made::fallbacks().signs
+}
 
 fn at() -> DateTime<Utc> {
     AT.parse().unwrap()
@@ -20,7 +25,7 @@ fn line(kind: &str, step: i64, more: impl Into<Json>) -> Line {
     let mut line = json!({ "type": kind, "step_index": step, "source": "MODEL", "status": "DONE", "created_at": AT });
     let fields = line.as_object_mut().unwrap();
     fields.extend(more.into().as_object().unwrap().clone());
-    read(&session(), &line.to_string(), row()).unwrap()
+    read(&session(), &line.to_string(), row(), &signs()).unwrap()
 }
 
 fn planner(more: impl Into<Json>) -> Line {
@@ -150,7 +155,10 @@ fn a_checkpoint_empties_the_context_and_is_a_reply_of_no_named_model() {
     );
     // Its content is the summary the context is emptied to, not text it wrote.
     assert_eq!(piece.wrote.chars, 0);
-    assert_eq!(line.facts.last(), Some(&Fact::Emptied(at())));
+    assert_eq!(
+        line.facts.last(),
+        Some(&Fact::Mark(at(), Mark::Emptied(None)))
+    );
 }
 
 #[test]
@@ -212,7 +220,7 @@ fn the_same_line_has_the_same_mark_and_another_session_another() {
     );
     let text = json!({ "type": "SYSTEM_MESSAGE", "step_index": 4, "created_at": AT }).to_string();
     let of = |name: &str| {
-        read(&SessionName::parse(name).unwrap(), &text, row())
+        read(&SessionName::parse(name).unwrap(), &text, row(), &signs())
             .unwrap()
             .mark
     };
@@ -226,6 +234,37 @@ fn a_line_that_is_not_whole_is_not_read() {
         "{}",
         "{\"type\":\"GENERIC\",\"step_index\":1}",
     ] {
-        assert_eq!(read(&session(), text, row()), Err(NotRead::Form), "{text}");
+        assert_eq!(
+            read(&session(), text, row(), &signs()),
+            Err(NotRead::Form),
+            "{text}"
+        );
     }
+}
+
+#[test]
+fn a_call_says_the_lines_it_puts_in_and_takes_out() {
+    let of = |name: &str, args: Json| {
+        let calls = json!({ "tool_calls": [{ "name": name, "args": args }] });
+        match planner(calls).facts.get(1) {
+            Some(Fact::Asked(_, asked)) => asked.did.clone(),
+            other => panic!("a call, not {other:?}"),
+        }
+    };
+    let edit = |added, replaced| {
+        Some(Edit {
+            added,
+            replaced: Some(replaced),
+        })
+    };
+    let written = of("write_file", json!({ "Path": "/w/a", "Content": "a\nb" }));
+    assert_eq!(written.edit, edit(2, 0));
+    let changed = json!({ "Path": "/w/a", "Target": "a\nb\nc", "Replacement": "d" });
+    assert_eq!(of("edit_file", changed).edit, edit(1, 3));
+    assert_eq!(of("read_file", json!({ "Path": "/w/a" })), Did::default());
+    let ran = of(
+        "run_command",
+        json!({ "CommandLine": "cd /w/kite && cargo test" }),
+    );
+    assert!(ran.shell.unwrap().verifies);
 }

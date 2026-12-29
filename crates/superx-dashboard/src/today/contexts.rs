@@ -6,6 +6,7 @@ use ts_rs::TS;
 
 use crate::board::{CONTEXTS, LAST_DAY};
 use crate::labels;
+use crate::marks::Mark;
 use crate::say::{many, Twice};
 use crate::sums::Sum;
 use crate::today::{legend, Kind, Page, Part};
@@ -46,7 +47,8 @@ pub(super) fn new_replies<'w, 'a>(page: &Page<'w, 'a>, seen: &Seen<'_>) -> Vec<&
 /// How often a session's context was emptied in the last day.
 pub(super) fn emptied(page: &Page<'_, '_>, seen: &Seen<'_>) -> u64 {
     let since = page.work.now - LAST_DAY;
-    crate::len64(seen.facts.emptied.iter().filter(|at| **at >= since).count())
+    let is_emptied = |mark: &Mark| matches!(mark, Mark::Emptied(_));
+    seen.facts.marks.count(since, is_emptied)
 }
 
 pub(super) fn contexts(page: &Page<'_, '_>) -> Contexts {

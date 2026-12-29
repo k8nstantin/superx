@@ -138,7 +138,8 @@ pub fn tokens(n: u64) -> String {
 }
 
 /// `n`, which is not negative, to the nearest whole number.
-fn whole(n: f64) -> u64 {
+#[must_use]
+pub fn whole(n: f64) -> u64 {
     // A float has no checked way to a whole number; its text has.
     format!("{:.0}", n.max(0.0)).parse().unwrap_or(u64::MAX)
 }

@@ -1,0 +1,4 @@
+/* The page Sessions; what it shares with the page Status is in status.css. */
+.e-choices { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin: 0 0 14px; }
+.e-find { width: 270px; padding: 7px 12px; border: 0; border-radius: 10px; font: 13px system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; color: #f4f7ff; background: rgba(8, 20, 72, 0.5); box-shadow: inset 0 0 0 1px #3a57b8; }
+.e-find::placeholder { color: #b9c8f7; }

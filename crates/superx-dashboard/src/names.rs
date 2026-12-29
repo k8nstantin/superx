@@ -1,11 +1,13 @@
 //! Which session a captured line is of.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use superx_jeffe::value::{RecordId, Uuid};
 use superx_jeffe::{LineText, NamedSession};
 
 use crate::facts::SessionName;
+use crate::held::Owned;
+use crate::instead::{kind_of, CAPTURE_ERROR, FILE};
 
 /// Whose a line is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +18,23 @@ pub enum Whose {
     Unnamed,
     /// Not known yet: its session's name was not read.
     NotKnown,
+}
+
+/// The lines of a batch, by whose they are. Those not known yet are in none.
+#[derive(Default)]
+pub struct Sorted {
+    /// Those of a session.
+    pub owned: Vec<Owned>,
+    /// How many are of sessions whose names say no agent.
+    pub unnamed: u64,
+    /// How many are files an agent keeps for itself, as its memory, and notes
+    /// of their capture: they are of no session.
+    pub of_none: u64,
+    /// The rows of all these.
+    pub read: HashSet<Uuid>,
+    /// Files, and notes of their capture, whose owner has no name so far: most likely they are of no
+    /// session.
+    pub files: HashSet<Uuid>,
 }
 
 /// The names the sessions were given.
@@ -57,6 +76,33 @@ impl Names {
             Some(Some(None)) => Whose::Unnamed,
             Some(None) | None => Whose::NotKnown,
         }
+    }
+}
+
+impl Names {
+    /// Sorts the texts of a batch. A session has its name before its first row
+    /// is written: such a file whose owner has none when it is asked for again,
+    /// which `is_again` says, is of no session.
+    #[must_use]
+    pub fn sort(&self, texts: Vec<LineText>, is_again: impl Fn(Uuid) -> bool) -> Sorted {
+        let mut sorted = Sorted::default();
+        for line in texts {
+            let kind = kind_of(line.event.as_deref(), line.kind.as_deref());
+            let is_file = matches!(kind, Some(FILE | CAPTURE_ERROR));
+            let id = line.id;
+            match self.whose(&line) {
+                Whose::Session(session) => sorted.owned.push(Owned { session, line }),
+                Whose::Unnamed => sorted.unnamed += 1,
+                Whose::NotKnown if is_file && is_again(id) => sorted.of_none += 1,
+                Whose::NotKnown if is_file => {
+                    sorted.files.insert(id);
+                    continue;
+                }
+                Whose::NotKnown => continue,
+            }
+            sorted.read.insert(id);
+        }
+        sorted
     }
 }
 
@@ -106,5 +152,20 @@ mod tests {
         assert_eq!(names.whose(&line(Some(4), None)), Whose::NotKnown);
         assert_eq!(names.whose(&line(None, None)), Whose::NotKnown);
         assert_eq!(names.last(), Some(id(3)));
+    }
+
+    #[test]
+    fn a_file_without_a_session_is_of_none_once_it_was_asked_for_again() {
+        let mut other = line(Some(4), None);
+        other.id = id(98);
+        let mut file = line(Some(4), None);
+        file.kind = Some("file".to_string());
+        let sort = |is_again: bool| {
+            let sorted = Names::default().sort(vec![other.clone(), file.clone()], |_| is_again);
+            (sorted.of_none, sorted.read, sorted.files)
+        };
+        let (none, the_file) = (HashSet::new(), HashSet::from([id(99)]));
+        assert_eq!(sort(false), (0, none.clone(), the_file.clone()));
+        assert_eq!(sort(true), (1, the_file, none), "the other waits");
     }
 }

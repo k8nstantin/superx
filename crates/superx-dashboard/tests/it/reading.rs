@@ -2,6 +2,7 @@
 //! of the calls: every captured line read once, whatever the calls do.
 
 use serde_json::json;
+use superx_dashboard::marks::Mark;
 use superx_jeffe::{Call, Limits, Lines};
 
 use crate::gate::Act;
@@ -150,7 +151,9 @@ async fn of_the_events_the_lines_that_give_facts_are_read_and_a_row_without_text
     reading.pass(at(0)).await.unwrap();
     assert_eq!(rig.store.asked().len(), 1);
     let facts = rig.held.facts();
-    assert_eq!(facts.sessions().next().unwrap().1.emptied.len(), 1);
+    let marks = &facts.sessions().next().unwrap().1.marks;
+    let is_emptied = |mark: &Mark| matches!(mark, Mark::Emptied(_));
+    assert_eq!(marks.count(chrono::DateTime::UNIX_EPOCH, is_emptied), 1);
     assert_eq!(facts.aside.without_text, 1);
 }
 
@@ -243,6 +246,22 @@ async fn lines_of_a_session_without_a_name_are_kept_back_until_it_has_one() {
     reading.pass(at(2)).await.unwrap();
     assert_eq!((replies(&rig), rig.held.going().left), (2, 0));
     assert_eq!(rig.held.facts().aside.twice, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_of_no_session_is_asked_for_twice_and_never_again() {
+    let mut rig = Rig::new().await;
+    let file = Some(r#"{"type":"file"}"#);
+    rig.store.row(Lines::Event, 7, at(-100), Some("file"), file);
+    let mut reading = rig.begin().await;
+    reading.pass(at(0)).await.unwrap();
+    assert_eq!(rig.held.going().left, 1);
+    reading.pass(at(2)).await.unwrap();
+    assert_eq!((rig.held.going().left, rig.store.asked().len()), (0, 2));
+    for secs in [10, 100, 1_000, 5_000] {
+        reading.pass(at(secs)).await.unwrap();
+    }
+    assert!(rig.store.asked().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

@@ -7,13 +7,16 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use superx_jeffe::value::Uuid;
 
+use crate::did::Did;
 use crate::facts::{Act, Asked, Done, Fact, Facts, Line, Piece, SessionName, Text, Tokens, Wrote};
 use crate::git::{Commit, MainLine};
 use crate::hub::Hub;
 use crate::outside::Outside;
 use crate::params::{resolve, Params};
 use crate::product::Products;
+use crate::signs::Heard;
 use crate::time::Zone;
+use crate::who::Whos;
 use crate::work::Work;
 
 /// So many seconds from noon of 2026-12-26, the day the tests are at.
@@ -85,6 +88,9 @@ pub(crate) fn done(secs: i64) -> Done {
         error: None,
         cargo: None,
         pytest: None,
+        edit: None,
+        printed: None,
+        heard: Heard::default(),
         row: row(),
     }
 }
@@ -94,7 +100,8 @@ pub(crate) fn commit((id, tree): (&str, &str), secs: i64, subject: &str, added: 
     Commit {
         id: id.into(),
         tree: tree.into(),
-        has_parent: true,
+        parents: vec!["p".into()],
+        files: Vec::new(),
         author: "Ann".into(),
         at: at(secs),
         subject: subject.into(),
@@ -115,6 +122,7 @@ pub(crate) fn asked(reply: &str, secs: i64, command: &str) -> Asked {
         said: None,
         command: Some(command.into()),
         file: None,
+        did: Did::default(),
     }
 }
 
@@ -166,6 +174,8 @@ impl Made {
             Line {
                 mark: None,
                 at,
+                step: None,
+                whos: Whos::default(),
                 facts,
             },
         );

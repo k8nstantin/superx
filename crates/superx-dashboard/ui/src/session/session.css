@@ -1,0 +1,95 @@
+/* The conversation of one session, as its board was approved. Every size and
+   colour is the board's; the names begin with t-. */
+.t-app { height: 100vh; }
+.t-main { height: 100vh; min-height: 640px; padding-bottom: 20px; gap: 16px; }
+.t-back { color: #8fb0ff; font-size: 14px; text-decoration: none; white-space: nowrap; }
+.t-back:hover { color: #fff; }
+
+.t-of { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; min-width: 0; }
+.t-who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.t-who h1 { font: 700 26px 'Space Grotesk', system-ui, sans-serif; white-space: nowrap; }
+.t-task { font: 500 19px 'Space Grotesk', system-ui, sans-serif; color: #eaf0ff; }
+.t-state { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.t-state > span { font-weight: 400; color: #b9c8f7; }
+.t-mind { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.t-of .t-mind { font-size: 14px; color: #eaf0ff; }
+.t-square { display: inline-block; width: 8px; height: 8px; border-radius: 3px; flex: none; }
+.t-square.is-large { width: 10px; height: 10px; }
+
+.t-strip { flex: none; min-width: 0; padding: 16px 24px 12px; border-radius: 14px; background: linear-gradient(180deg, #081650 0%, #0e2272 100%); box-shadow: inset 0 0 0 1px #3a57b8, 0 8px 24px rgba(6, 16, 64, 0.28); }
+.t-strip svg { display: block; width: 100%; height: auto; }
+.t-strip text { font-size: 12px; fill: #b9c8f7; }
+.t-strip .t-name { font-size: 12.5px; font-weight: 600; fill: #f4f7ff; }
+.t-bar { cursor: pointer; }
+.t-bar:hover > :last-child { filter: brightness(1.4); }
+
+.t-card { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 14px; padding: 20px 24px 22px; border-radius: 14px; background: #10267a; box-shadow: inset 0 0 0 1px #3a57b8, 0 8px 24px rgba(6, 16, 64, 0.28); }
+.t-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+.t-title h2 { font: 600 18px 'Space Grotesk', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.t-app .t-button { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 14px; border-radius: 9px; background: #3d63db; color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.t-app .t-button:hover { background: #4a71ea; }
+.t-newest { margin-left: auto; }
+.t-legend { display: flex; flex-wrap: wrap; gap: 6px 3px; }
+.t-legend button { display: inline-flex; align-items: center; gap: 5px; padding: 2px 4px; border-radius: 6px; font-size: 12px; color: #b9c8f7; white-space: nowrap; }
+.t-legend button:hover:enabled { background: rgba(61, 99, 219, 0.35); }
+.t-legend button[aria-pressed='true'] { background: #3d63db; color: #fff; }
+.t-legend button:disabled { opacity: 0.45; }
+.t-note { font-size: 13px; color: #b9c8f7; }
+
+.t-lines { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; scrollbar-width: thin; scrollbar-color: #3a57b8 transparent; padding-right: 10px; }
+.t-app .t-edge { display: block; padding: 0 0 10px 114px; font-size: 13px; color: #8fb0ff; }
+.t-app .t-lines > .t-edge:last-child { padding: 10px 0 0 114px; }
+.t-edge:hover { text-decoration: underline; }
+.t-row { display: grid; grid-template-columns: 66px 28px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; }
+.t-time { padding-top: calc(var(--pad) + 6px); font-size: 12px; color: #b9c8f7; font-variant-numeric: tabular-nums; text-align: right; }
+.t-spine { align-self: stretch; display: flex; justify-content: center; padding-top: calc(var(--pad) + 5px); }
+.t-sign { display: block; flex: none; }
+.t-body { padding: var(--pad) 0; min-width: 0; }
+.t-head { padding-top: calc(var(--pad) + 3px); }
+.t-reply { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: #b9c8f7; white-space: nowrap; }
+.t-reply .t-mind { gap: 6px; }
+.t-reply b { min-width: 86px; text-align: right; color: #f4f7ff; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.t-you { max-width: 900px; width: fit-content; min-width: 220px; padding: 12px 18px 14px; border-radius: 14px; background: #eef3ff; color: #0a1a58; box-shadow: 0 8px 22px rgba(4, 12, 52, 0.45); }
+.t-you.is-queued { padding: 11px 18px 13px; background: rgba(238, 243, 255, 0.13); border: 1.5px dashed #eef3ff; color: #f4f7ff; box-shadow: none; }
+.t-caps { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #2246c2; }
+.is-queued .t-caps { color: #eaf0ff; }
+.t-turn { margin-top: 3px; font-size: 16.5px; line-height: 1.45; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-wrote { max-width: 900px; font-size: 14.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-thought { display: flex; align-items: baseline; gap: 10px; min-width: 0; min-height: 22px; padding-top: 4px; }
+.t-thinking { max-width: 900px; min-width: 0; font-size: 13.5px; line-height: 1.5; font-style: italic; color: #b9c8f7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-label { font-size: 12px; color: #b9c8f7; white-space: nowrap; }
+.t-thin, .t-app button.t-thin { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 26px; text-align: left; }
+.t-thin b { font-size: 13px; font-weight: 600; white-space: nowrap; }
+button.t-thin:hover { background: rgba(61, 99, 219, 0.2); border-radius: 6px; }
+.t-first { flex: 1 1 auto; min-width: 0; overflow: hidden; font: 12px/1.4 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #b9c8f7; white-space: nowrap; text-overflow: ellipsis; }
+.t-tool { padding: 2px 8px; border-radius: 6px; background: #1b3391; font: 600 12px/1.4 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: #eaf0ff; }
+.t-what { flex: 1 1 auto; min-width: 0; overflow: hidden; font-size: 14px; color: #eaf0ff; white-space: nowrap; text-overflow: ellipsis; }
+.t-chars { font-size: 12px; color: #b9c8f7; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.t-dashes { flex: 1 1 auto; border-top: 2px dashed #b9c8f7; opacity: 0.6; }
+.t-program { opacity: 0.78; }
+.t-field { margin-top: 6px; color: #b9c8f7; }
+.t-block { max-width: 980px; margin: 6px 0 4px; padding: 12px 14px; border-radius: 10px; background: #081650; box-shadow: inset 0 0 0 1px #2c459f; color: #eaf0ff; font: 12.5px/1.55 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.t-app .t-more { display: block; margin-top: 6px; font: 600 12.5px system-ui, sans-serif; color: #8fb0ff; }
+.t-you:not(.is-queued) .t-more { color: #2246c2; }
+.t-more:hover { text-decoration: underline; }
+
+.t-input { padding: 7px 12px; border: 1px solid #3a57b8; border-radius: 9px; background: rgba(8, 20, 72, 0.5); color: #f4f7ff; font: 13px system-ui, sans-serif; }
+.t-input::placeholder { color: #8e9ccb; }
+.t-search { width: 240px; }
+
+.t-hit { display: grid; grid-template-columns: 140px 16px 120px minmax(0, 1fr); gap: 10px; align-items: start; width: 100%; padding: 8px 6px; border-bottom: 1px solid #2c459f; text-align: left; }
+.t-hit:hover { background: rgba(61, 99, 219, 0.28); }
+.t-app .t-hit { border-bottom: 1px solid #2c459f; }
+.t-when { font-size: 12px; color: #b9c8f7; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.t-kind { overflow: hidden; font-size: 12px; color: #b9c8f7; text-overflow: ellipsis; white-space: nowrap; }
+.t-around { font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.t-around mark { padding: 0 2px; border-radius: 3px; background: #ffc53d; color: #0a1a58; }
+
+.t-dialog { width: 560px; max-width: calc(100vw - 32px); padding: 22px 24px; border: 1px solid #5b7be0; border-radius: 14px; background: #10267a; color: #f4f7ff; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5); }
+.t-dialog::backdrop { background: rgba(4, 10, 40, 0.6); }
+.t-dialog h3 { margin: 0 0 14px; font: 700 19px 'Space Grotesk', system-ui; }
+.t-form { display: grid; grid-template-columns: 150px 1fr; gap: 12px 10px; align-items: center; margin-bottom: 14px; }
+.t-dialog .s-said, .t-dialog .t-note { margin-bottom: 14px; overflow-wrap: anywhere; }
+.t-ends { display: flex; justify-content: flex-end; gap: 10px; }
+.t-app .is-ghost { background: rgba(8, 20, 72, 0.5); box-shadow: inset 0 0 0 1px #3a57b8; }

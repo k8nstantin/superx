@@ -1,8 +1,8 @@
 //! Days, hours and pauses: what a time is on this Mac's own clock.
 
 use chrono::{
-    DateTime, Days, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike,
-    Utc,
+    DateTime, Days, FixedOffset, Local, NaiveDate, NaiveDateTime, Offset, TimeDelta, TimeZone,
+    Timelike, Utc,
 };
 
 /// The clock on the wall a day is counted by.
@@ -21,6 +21,15 @@ impl Zone {
         match self {
             Self::Here => at.with_timezone(&Local).naive_local(),
             Self::Fixed(zone) => at.with_timezone(&zone).naive_local(),
+        }
+    }
+
+    /// How far that clock is from UTC at `at`.
+    #[must_use]
+    pub fn offset(self, at: DateTime<Utc>) -> FixedOffset {
+        match self {
+            Self::Here => at.with_timezone(&Local).offset().fix(),
+            Self::Fixed(zone) => zone,
         }
     }
 

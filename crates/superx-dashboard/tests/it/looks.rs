@@ -189,3 +189,32 @@ async fn what_keeps_failing_is_tried_ever_more_rarely() {
     let waits: Vec<i32> = tried.windows(2).map(|two| two[1] - two[0]).collect();
     assert_eq!(waits[..10], [2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn what_still_stands_is_asked_once_for_each_newest_commit() {
+    let mut rig = Rig::new().await;
+    rig.store.message(1, at(-100), &work("r1", -100));
+    let programs = Programs::default();
+    let _running = run(&mut rig, &programs).await;
+    let blames = |git: Vec<String>| {
+        let own = git.into_iter().filter(|args| args.starts_with("blame"));
+        own.count()
+    };
+    wait(10).await;
+    assert_eq!(blames(programs.asked(Program::Git)), 1);
+    {
+        let outside = rig.held.outside();
+        let standing = outside.standings.values().next().unwrap().last().unwrap();
+        let stood = standing.landings["c"];
+        assert_eq!((stood.landed, stood.kept), (9, 2));
+        assert_eq!((standing.files, standing.left_out), (1, 0));
+    }
+    wait(180).await;
+    assert_eq!(blames(programs.asked(Program::Git)), 0, "nothing moved");
+    programs.moves_to("2");
+    wait(70).await;
+    assert_eq!(blames(programs.asked(Program::Git)), 1);
+    let outside = rig.held.outside();
+    let standing = outside.standings.values().next().unwrap().last().unwrap();
+    assert_eq!(standing.basis.tip, "c2");
+}

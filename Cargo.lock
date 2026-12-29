@@ -3836,8 +3836,10 @@ version = "1.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "base64",
  "chrono",
  "clap",
+ "futures-util",
  "mime_guess",
  "regex",
  "rust-embed",

@@ -12,8 +12,10 @@ use crate::labels;
 use crate::say::{self, percent, when, Amount};
 use crate::states::State;
 use crate::sums::Sum;
+use crate::talk;
+use crate::tasks::Task;
 use crate::today::{Bar, Page};
-use crate::work::{Called, Place, Seen};
+use crate::work::{Called, Place, Seen, Work};
 
 /// The section "Running now".
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -75,6 +77,8 @@ pub struct Card {
 pub struct Ended {
     /// Its name.
     pub session: String,
+    /// Where its conversation is.
+    pub opens: String,
     /// Its product.
     pub product: String,
     /// Its branch and its last reply.
@@ -95,13 +99,6 @@ pub(super) fn running(page: &Page<'_, '_>) -> Running {
         first.map_or(seen.last.at, |worked| worked.at())
     };
     open.sort_by_key(|seen| (seen.state, began(seen), seen.name.to_string()));
-    let is_new = |seen: &&Seen<'_>| {
-        seen.state == State::Ended
-            && work.now - seen.last.at <= LAST_DAY
-            && work.replies_of(seen).len() >= LEAST_REPLIES
-    };
-    let mut ended: Vec<&Seen<'_>> = work.sessions.iter().filter(is_new).collect();
-    ended.sort_by_key(|seen| std::cmp::Reverse(seen.last.at));
     let last = work.sessions.iter().map(|seen| seen.last.at).max();
     let none = open.is_empty().then(|| match last {
         Some(at) => format!(
@@ -113,22 +110,31 @@ pub(super) fn running(page: &Page<'_, '_>) -> Running {
     Running {
         none,
         cards: open.into_iter().map(|seen| card(page, seen)).collect(),
-        ended: ended.into_iter().map(|seen| gone(page, seen)).collect(),
+        ended: ended(work),
     }
 }
 
-fn gone(page: &Page<'_, '_>, seen: &Seen<'_>) -> Ended {
-    let (place, branch) = labels::session_place(page.work, seen);
-    let replies = page.work.replies_of(seen).iter();
+/// The sessions that ended in the last day, the last one first.
+pub(crate) fn ended(work: &Work<'_>) -> Vec<Ended> {
+    let is_new = |seen: &&Seen<'_>| {
+        seen.state == State::Ended
+            && work.now - seen.last.at <= LAST_DAY
+            && work.replies_of(seen).len() >= LEAST_REPLIES
+    };
+    let mut ended: Vec<&Seen<'_>> = work.sessions.iter().filter(is_new).collect();
+    ended.sort_by_key(|seen| std::cmp::Reverse(seen.last.at));
+    ended.into_iter().map(|seen| gone(work, seen)).collect()
+}
+
+fn gone(work: &Work<'_>, seen: &Seen<'_>) -> Ended {
+    let (place, branch) = labels::session_place(work, seen);
+    let replies = work.replies_of(seen).iter();
     let last = replies.map(|worked| worked.reply.last).max();
-    let last = page
-        .work
-        .zone
-        .wall(last.unwrap_or(seen.last.at))
-        .format("%H:%M");
+    let last = work.zone.wall(last.unwrap_or(seen.last.at)).format("%H:%M");
     Ended {
         session: seen.name.to_string(),
-        product: product(place.product.as_deref()),
+        opens: talk::address(seen.name),
+        product: labels::product(&place),
         line: match branch {
             Some(branch) => format!("{branch}, last reply {last}"),
             None => format!("last reply {last}"),
@@ -136,35 +142,20 @@ fn gone(page: &Page<'_, '_>, seen: &Seen<'_>) -> Ended {
     }
 }
 
-fn product(name: Option<&str>) -> String {
-    name.unwrap_or(labels::NO_PRODUCT).to_string()
-}
-
 fn card(page: &Page<'_, '_>, seen: &Seen<'_>) -> Card {
     let work = page.work;
     let last = work.last_own(seen);
     let place = last.map_or_else(Place::default, |last| last.place.clone());
-    let title = labels::task_at(page.tasks, &place).and_then(|task| task.title.clone());
-    let task = match (&place.task, title) {
-        (Some(key), Some(title)) => format!("{key}, {title}"),
-        (Some(key), None) => key.to_string(),
-        (None, _) => "No task".to_string(),
-    };
-    let branch = last.and_then(|last| last.reply.piece.branch.as_deref());
-    let mut hover = format!("{}\n{task}", doing(page, seen));
-    if let Some(branch) = branch {
-        hover.push_str(&format!("\n{branch}"));
-    }
     let sum = Sum::of(work.replies_of(seen));
     let mind = last.map(|last| labels::mind(work, &last.mind));
-    let (context, context_said) = context(page, seen).unwrap_or((None, "none yet".to_string()));
+    let (context, context_said) = context(work, seen).unwrap_or((None, "none yet".to_string()));
     Card {
         session: seen.name.to_string(),
         state: seen.state,
         ago: format!("{} ago", say::time(work.now - seen.last.at)),
-        product: product(place.product.as_deref()),
+        product: labels::product(&place),
         key: place.task.as_ref().map(ToString::to_string),
-        hover,
+        hover: hover(work, page.tasks, seen),
         opens: Door::talk(seen.name),
         bars: bars(
             work.replies_of(seen).iter().map(|worked| worked.at()),
@@ -189,8 +180,26 @@ fn card(page: &Page<'_, '_>, seen: &Seen<'_>) -> Card {
     }
 }
 
+/// What a session does now, its task with what that is about, and its branch,
+/// each on a line.
+pub(crate) fn hover(work: &Work<'_>, tasks: &[Task<'_, '_>], seen: &Seen<'_>) -> String {
+    let last = work.last_own(seen);
+    let place = last.map_or_else(Place::default, |last| last.place.clone());
+    let title = labels::task_at(tasks, &place).and_then(|task| task.title.clone());
+    let task = match (&place.task, title) {
+        (Some(key), Some(title)) => format!("{key}, {title}"),
+        (Some(key), None) => key.to_string(),
+        (None, _) => "No task".to_string(),
+    };
+    let doing = doing(work, seen);
+    match last.and_then(|last| last.reply.piece.branch.as_deref()) {
+        Some(branch) => format!("{doing}\n{task}\n{branch}"),
+        None => format!("{doing}\n{task}"),
+    }
+}
+
 /// `56% thinking`.
-pub(super) fn thinking(sum: &Sum) -> String {
+pub(crate) fn thinking(sum: &Sum) -> String {
     match sum.thinking_share() {
         Some(share) => format!("{} thinking", percent(share)),
         None => "thinking not captured".to_string(),
@@ -199,11 +208,10 @@ pub(super) fn thinking(sum: &Sum) -> String {
 
 /// The context of the last reply: its share of what the model takes, when that
 /// is known, and in words.
-pub(super) fn context(page: &Page<'_, '_>, seen: &Seen<'_>) -> Option<(Option<f64>, String)> {
-    let last = page.work.last_own(seen)?;
+pub(crate) fn context(work: &Work<'_>, seen: &Seen<'_>) -> Option<(Option<f64>, String)> {
+    let last = work.last_own(seen)?;
     let read = last.reply.piece.tokens.read();
-    let takes = page
-        .work
+    let takes = work
         .model(last.mind.model.as_deref())
         .and_then(|model| model.context);
     let share = takes.map(|takes| read as f64 / takes as f64);
@@ -217,12 +225,15 @@ pub(super) fn context(page: &Page<'_, '_>, seen: &Seen<'_>) -> Option<(Option<f6
 }
 
 /// What a session does now.
-fn doing(page: &Page<'_, '_>, seen: &Seen<'_>) -> String {
+fn doing(work: &Work<'_>, seen: &Seen<'_>) -> String {
+    if seen.state == State::Ended {
+        return "Ended".to_string();
+    }
     if seen.state == State::Paused {
         let waits = seen.last.turn_ended || seen.last.asks;
         return if waits { "Waiting for you" } else { "Quiet" }.to_string();
     }
-    let open = page.work.open_calls(seen);
+    let open = work.open_calls(seen);
     let Some(last) = open.last() else {
         return "Writing".to_string();
     };

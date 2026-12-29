@@ -9,6 +9,10 @@ export type Ended = {
  */
 session: string, 
 /**
+ * Where its conversation is.
+ */
+opens: string, 
+/**
  * Its product.
  */
 product: string, 

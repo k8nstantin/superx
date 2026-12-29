@@ -23,6 +23,7 @@ use tokio::task::JoinSet;
 
 use crate::commands::{Commands, Machine};
 use crate::daemon::{stop_wait, PidFile};
+use crate::desk::Desk;
 use crate::held::Held;
 use crate::http::{self, Pages};
 use crate::instance::Instance;
@@ -30,6 +31,7 @@ use crate::looks::adapters::{Adapters, Places};
 use crate::looks::hubs::Hubs;
 use crate::looks::lines::MainLines;
 use crate::looks::passes::Passes;
+use crate::looks::standings::Standings;
 use crate::looks::{self, unless_stopped, Clock, Look};
 use crate::read::Reading;
 use crate::time::Zone;
@@ -161,6 +163,8 @@ pub struct Started {
     pub entity: RecordId,
     /// What the loops share.
     pub held: Arc<Held>,
+    /// Where the pages ask for the texts of a conversation.
+    pub desk: Arc<Desk>,
     /// Each loop, with the name a log calls it by.
     pub looks: Vec<(&'static str, Box<dyn Look>)>,
     /// Where the page is asked for.
@@ -192,6 +196,7 @@ async fn begin(instance: &Instance, known: &mut Registered, began: Instant) -> R
     let reader = Reader::open(&kernel, place).await?;
     let clock: Clock = Arc::new(Utc::now);
     let zone = Zone::Here;
+    let desk = Arc::new(Desk::beside(&reader, Arc::clone(&held.turn)));
     let own = (kernel.fork().await?, entity.clone());
     let reading = Reading::begin(own.0, reader, own.1, Arc::clone(&held), (zone, clock())).await?;
     let port = held.params().params.port;
@@ -211,6 +216,7 @@ async fn begin(instance: &Instance, known: &mut Registered, began: Instant) -> R
         kernel,
         entity,
         held,
+        desk,
         looks,
         listener,
         port,
@@ -228,7 +234,7 @@ async fn listen(port: u16) -> Result<TcpListener> {
     })
 }
 
-/// The four loops over the sources.
+/// The five loops over the sources.
 #[must_use]
 pub fn looks(
     reading: Reading,
@@ -241,6 +247,7 @@ pub fn looks(
     let home: Option<PathBuf> = places.home.clone();
     let (passes_held, _) = own();
     let (lines_held, lines_commands) = own();
+    let (standings_held, standings_commands) = own();
     let (hubs_held, hubs_commands) = own();
     let (adapters_held, adapters_commands) = own();
     vec![
@@ -248,6 +255,10 @@ pub fn looks(
         (
             "git",
             Box::new(MainLines::new(lines_held, lines_commands, zone, home)),
+        ),
+        (
+            "standing",
+            Box::new(Standings::new(standings_held, standings_commands)),
         ),
         ("github", Box::new(Hubs::new(hubs_held, hubs_commands))),
         (
@@ -278,7 +289,7 @@ pub async fn serve(started: Started, mut stop: watch::Receiver<bool>, bounds: Bo
         let running = looks::run(look, Arc::clone(&started.clock), stop.clone());
         tasks.spawn(named(name, running));
     }
-    let pages = Pages::new(started.held, started.zone, started.clock);
+    let pages = Pages::new(started.held, started.desk, started.zone, started.clock);
     let router = http::router(pages, started.port);
     let serving = http::serve(started.listener, router, stop.clone(), bounds.answers);
     tasks.spawn(named("pages", serving));

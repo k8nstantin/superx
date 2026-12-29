@@ -6,6 +6,7 @@ use crate::facts::{Act, Fact};
 use crate::git::MainLine;
 use crate::hub::{Became, Checks, Hub, Issue, Pull};
 use crate::made::{asked, at, commit, done, on, zone, Made, DAY};
+use crate::marks::Mark;
 use crate::states::State;
 
 fn page(made: &Made) -> Today {
@@ -347,7 +348,7 @@ fn the_four_sessions_that_stored_the_most_are_drawn() {
             });
         }
     }
-    made.say("s5", -599, vec![Fact::Emptied(at(-599))]);
+    made.say("s5", -599, vec![Fact::Mark(at(-599), Mark::Emptied(None))]);
     let contexts = page(&made).contexts;
     let names: Vec<&str> = contexts.sessions.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(

@@ -14,9 +14,9 @@
 //!   begins, [`batches`] which rows it asks for together, [`left`] those it
 //!   asks for again, [`first`] how far a start has read, [`names`] whose a
 //!   line is; [`held`] is what the loops
-//!   share; [`claude`] and [`antigravity`] turn a line into [`facts`], each
+//!   share; [`instead`] gives a row without a text one; [`claude`] and [`antigravity`] turn a line into [`facts`], each
 //!   the only file that knows its agent's fields, [`counts`] finds the tests a
-//!   text reports;
+//!   text reports, [`did`] what a call changes, looks at and ships;
 //! - what is not in the lines: [`product`] which product and task a line is
 //!   of, [`git`] what a main line holds, [`landings`] what that says, [`hub`]
 //!   pull requests and issues, [`adapters`] how the adapters stand;
@@ -29,12 +29,13 @@
 //!   its tasks and [`stage`] where each stands; [`say`] writes a number as
 //!   the pages show it and [`labels`] what a model, a task and a session are
 //!   called;
-//! - [`today`] is the answer of the page Today, a file for each of its
+//! - [`front`] is the answer of the page Status, [`range`] the spans it can
+//!   be asked for; [`sessions`] is the answer of the page Sessions; [`today`] is the answer of the page Today, a file for each of its
 //!   sections, [`days`] the measures of a day, [`board`] what the approved
 //!   pages fix;
 //! - [`params`] the parameters, [`waits`] every wait, [`time`] the clock on
 //!   the wall, [`models`] the table of models, [`states`] whether a session
-//!   runs.
+//!   runs, [`tools`] what a tool does and which files are the work.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -43,23 +44,31 @@ use std::time::Duration;
 pub mod adapters;
 pub mod answers;
 pub mod antigravity;
+pub mod bands;
 pub mod batches;
 pub mod board;
+pub mod change;
 pub mod claude;
 pub mod commands;
 pub mod counts;
 pub mod cursor;
 pub mod daemon;
 pub mod days;
+pub mod desk;
+pub mod did;
 pub mod doors;
+pub mod export;
 pub mod facts;
+pub mod find;
 pub mod first;
+pub mod front;
 pub mod git;
 pub mod ground;
 pub mod held;
 pub mod http;
 pub mod hub;
 pub mod instance;
+pub mod instead;
 pub mod known;
 pub mod labels;
 pub mod landings;
@@ -68,25 +77,42 @@ pub mod looks;
 #[cfg(test)]
 #[path = "tests/made.rs"]
 pub(crate) mod made;
+pub mod marks;
 pub mod models;
 pub mod names;
 pub mod outside;
 pub mod params;
+pub mod patterns;
+pub mod places;
 pub mod product;
+pub mod range;
 pub mod read;
+pub(crate) mod refused;
+pub mod rows;
 pub mod say;
 pub mod serve;
+pub mod session;
+pub mod sessions;
+pub mod shown;
+pub(crate) mod shown_antigravity;
+pub(crate) mod shown_claude;
+pub mod signs;
 pub mod size;
 pub mod stage;
+pub mod standing;
 pub mod start;
 pub mod states;
+pub mod stats;
 pub mod status;
 pub mod sums;
 pub mod system;
+pub mod talk;
 pub mod tasks;
 pub mod time;
 pub mod today;
+pub mod tools;
 pub mod waits;
+pub mod who;
 pub mod work;
 
 use superx_jeffe::{Failure, KernelError, Outcome};
@@ -140,6 +166,9 @@ pub enum Error {
         /// How it ended.
         source: tokio::task::JoinError,
     },
+    /// The database gives no turn any more.
+    #[error("the database gives no turn any more")]
+    NoTurn,
     /// The program's own fallbacks are not of their shape.
     #[error("the parameters' fallbacks: {0}")]
     Fallbacks(serde_json::Error),
@@ -155,7 +184,7 @@ impl Error {
     pub fn what_failed(&self) -> &'static str {
         match self {
             Self::Kernel(KernelError::Log(_)) => "log",
-            Self::Kernel(_) => "database",
+            Self::Kernel(_) | Self::NoTurn => "database",
             Self::TimedOut { .. } => "timed out",
             Self::Io { .. } | Self::NotJson { .. } => "file",
             Self::Broken { .. } | Self::Fallbacks(_) => "program",
@@ -215,6 +244,19 @@ pub async fn within<T, E: Into<Error>>(
             limit_ms: limit.as_millis(),
         }),
     }
+}
+
+/// `computing`, on a thread that may be kept busy, for at most `limit`.
+pub(crate) async fn apart<T: Send + 'static>(
+    limit: Duration,
+    what: &'static str,
+    computing: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
+    let computed = async {
+        let ended = tokio::task::spawn_blocking(computing).await;
+        ended.map_err(|source| Error::Broken { what, source })
+    };
+    within(limit, what, computed).await
 }
 
 /// `n` as a u64: a length that fits in memory always fits.

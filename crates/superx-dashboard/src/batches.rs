@@ -3,8 +3,10 @@
 use superx_jeffe::value::Uuid;
 use superx_jeffe::{LineHead, Lines};
 
+use crate::instead::{kind_of_head, CAPTURE_ERROR};
+
 /// The event an adapter writes for a line that is not of a conversation.
-const TRANSCRIPT_EVENT: &str = "transcript_event";
+pub const TRANSCRIPT_EVENT: &str = "transcript_event";
 /// The kinds of such lines that give facts.
 const KINDS: [&str; 3] = ["attachment", "system", "pr-link"];
 
@@ -17,31 +19,61 @@ pub struct Wanted {
     pub chars: u64,
 }
 
-/// Whether a row's text can give facts.
+/// Whether a row holds a line of a session, or a note of its capture: a
+/// conversation has a place for it.
 #[must_use]
 pub fn is_wanted(lines: Lines, head: &LineHead) -> bool {
     match lines {
         Lines::Message => true,
         Lines::Event => {
-            head.event.as_deref() == Some(TRANSCRIPT_EVENT)
-                && head
-                    .kind
-                    .as_deref()
-                    .is_some_and(|kind| KINDS.contains(&kind))
+            let of_a_session = [TRANSCRIPT_EVENT, CAPTURE_ERROR];
+            head.event
+                .as_deref()
+                .is_some_and(|event| of_a_session.contains(&event))
         }
     }
+}
+
+/// Whether the line of this row gives facts.
+#[must_use]
+pub fn gives_facts(lines: Lines, head: &LineHead) -> bool {
+    is_wanted(lines, head) && is_of_talk(kind_of_head(head))
+}
+
+/// Whether a line gives facts, and is of the conversation: every message, and
+/// of the other lines those of three kinds. `kind` is what an event says.
+#[must_use]
+pub fn is_of_talk(kind: Option<&str>) -> bool {
+    kind.is_none_or(|kind| KINDS.contains(&kind))
+}
+
+/// What kind of row it is: of a line, the line's own kind; else the event.
+#[must_use]
+pub fn kind(head: &LineHead) -> &str {
+    let kind = head.kind.as_deref().or(head.event.as_deref());
+    kind.unwrap_or(crate::rows::MESSAGE)
 }
 
 /// `wanted` in its order, parted so that each part has at most `most_chars`
 /// characters and `most_rows` rows; a row that is longer is a part alone.
 #[must_use]
 pub fn batches(wanted: &[Wanted], most_chars: u64, most_rows: usize) -> Vec<&[Wanted]> {
+    parted(wanted, |row| row.chars, most_chars, most_rows)
+}
+
+/// `rows` parted in the same way, whatever they are.
+pub fn parted<T>(
+    rows: &[T],
+    chars_of: impl Fn(&T) -> u64,
+    most_chars: u64,
+    most_rows: usize,
+) -> Vec<&[T]> {
     let mut parts = Vec::new();
-    let mut rest = wanted;
+    let mut rest = rows;
     while !rest.is_empty() {
         let mut chars = 0_u64;
         let fits = rest.iter().take(most_rows).take_while(|row| {
-            chars = chars.saturating_add(row.chars);
+            chars = chars.saturating_add(chars_of(row));
             chars <= most_chars
         });
         let (part, after) = rest.split_at(fits.count().max(1));
@@ -85,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn every_message_and_of_the_events_three_kinds_of_lines() {
+    fn every_line_has_a_place_and_those_of_three_kinds_are_of_the_conversation() {
         let head = |event: Option<&str>, kind: Option<&str>| LineHead {
             id: row(),
             at: chrono::DateTime::UNIX_EPOCH,
@@ -94,15 +126,22 @@ mod tests {
             chars: 1,
         };
         assert!(is_wanted(Lines::Message, &head(None, None)));
+        assert!(is_of_talk(None));
         for kind in KINDS {
-            assert!(is_wanted(
-                Lines::Event,
-                &head(Some("transcript_event"), Some(kind))
-            ));
+            let line = head(Some("transcript_event"), Some(kind));
+            assert!(is_wanted(Lines::Event, &line) && is_of_talk(Some(kind)));
         }
+        let other = head(Some("transcript_event"), Some("progress"));
+        assert!(is_wanted(Lines::Event, &other) && !is_of_talk(Some("progress")));
+        assert!(is_wanted(
+            Lines::Event,
+            &head(Some("transcript_event"), None)
+        ));
+        // A note of the capture is of the session, and gives no facts.
+        let note = head(Some("capture_error"), None);
+        assert!(is_wanted(Lines::Event, &note) && !gives_facts(Lines::Event, &note));
+        assert!(gives_facts(Lines::Message, &head(None, None)));
         for (event, kind) in [
-            (Some("transcript_event"), Some("progress")),
-            (Some("transcript_event"), None),
             (Some("message_captured"), Some("system")),
             (None, Some("system")),
         ] {

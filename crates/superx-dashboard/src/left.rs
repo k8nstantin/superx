@@ -69,6 +69,13 @@ impl Left {
         wait
     }
 
+    /// Whether the line was left out because its session had no name.
+    #[must_use]
+    pub fn has_no_session(&self, id: Uuid) -> bool {
+        let left = self.0.get(&id);
+        left.is_some_and(|left| left.why == Why::NoSession)
+    }
+
     /// The line was read.
     pub fn found(&mut self, id: Uuid) {
         self.0.remove(&id);
@@ -122,5 +129,6 @@ mod tests {
         assert!(left.is_empty() && left.due(now).is_empty());
         let wait = left.leave(Lines::Event, wanted, Why::NoSession, now, pace);
         assert_eq!(wait.as_secs(), 2, "read once, it begins again");
+        assert!(left.has_no_session(id));
     }
 }

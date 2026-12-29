@@ -32,8 +32,8 @@ pub struct Commit {
     pub id: String,
     /// The hash of what it holds.
     pub tree: String,
-    /// Whether it has a parent here.
-    pub has_parent: bool,
+    /// The hashes of its parents, the main line's own first.
+    pub parents: Vec<String>,
     /// Its author's name.
     pub author: String,
     /// When it was made.
@@ -46,6 +46,19 @@ pub struct Commit {
     pub added: u64,
     /// Lines removed.
     pub removed: u64,
+    /// The files it changed.
+    pub files: Vec<Touched>,
+}
+
+/// A file a commit changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Touched {
+    /// Where it lies from then on.
+    pub path: String,
+    /// Where it lay before, when the commit moved it.
+    pub was: Option<String>,
+    /// Lines added.
+    pub added: u64,
 }
 
 /// The main line of a repository.
@@ -161,7 +174,7 @@ pub async fn main_line(
     if commands.git(folder, &args).await?.trim() == "true" {
         // Where a shallow clone's history stops, a commit reads as if it had
         // brought every file there is.
-        commits.retain(|commit| commit.has_parent);
+        commits.retain(|commit| !commit.parents.is_empty());
     }
     let args = [
         "rev-parse",
@@ -227,8 +240,9 @@ fn commit(text: &str) -> Option<Commit> {
     let (id, tree, parents, author) = (next()?, next()?, next()?, next()?);
     let (at, subject, body, files) = (next()?, next()?, next()?, next()?);
     let (mut added, mut removed) = (0_u64, 0_u64);
-    for line in files.lines() {
-        let mut counts = line.split('\t');
+    let mut touched = Vec::new();
+    for line in files.lines().filter(|line| !line.is_empty()) {
+        let mut counts = line.splitn(3, '\t');
         // A file git has no count for has "-" there and adds none.
         let mut count = || {
             counts
@@ -236,20 +250,41 @@ fn commit(text: &str) -> Option<Commit> {
                 .and_then(|n| n.parse::<u64>().ok())
                 .unwrap_or(0)
         };
-        added = added.saturating_add(count());
+        let own = count();
+        added = added.saturating_add(own);
         removed = removed.saturating_add(count());
+        let (path, was) = moved(counts.next()?);
+        touched.push(Touched {
+            path,
+            was,
+            added: own,
+        });
     }
     Some(Commit {
         id: id.to_string(),
         tree: tree.to_string(),
-        has_parent: !parents.is_empty(),
+        parents: parents.split_whitespace().map(str::to_string).collect(),
         author: author.to_string(),
         at: DateTime::parse_from_rfc3339(at).ok()?.to_utc(),
         subject: subject.to_string(),
         body: body.trim().to_string(),
         added,
         removed,
+        files: touched,
     })
+}
+
+/// Where a file lies and, when the commit moved it, where it lay: git writes
+/// `old => new`, with what both share left outside of `{…}`.
+fn moved(name: &str) -> (String, Option<String>) {
+    let Some((before, after)) = name.split_once(" => ") else {
+        return (name.to_string(), None);
+    };
+    let (shared, was) = before.split_once('{').unwrap_or(("", before));
+    let (is, rest) = after.split_once('}').unwrap_or((after, ""));
+    // A folder that is only on one side leaves two slashes on the other.
+    let path = |own: &str| format!("{shared}{own}{rest}").replace("//", "/");
+    (path(is), Some(path(was)))
 }
 
 #[cfg(test)]
@@ -267,8 +302,24 @@ mod tests {
             ("kite: a tail (#7)", "one\ntwo")
         );
         assert_eq!(first.at.to_rfc3339(), "2026-12-24T14:07:00+00:00");
-        assert!(first.has_parent && !second.has_parent);
+        assert_eq!((first.parents.len(), second.parents.len()), (2, 0));
+        let names: Vec<&str> = first.files.iter().map(|file| &*file.path).collect();
+        assert_eq!(names, ["a.rs", "b.png", "c d.md"]);
         assert_eq!((second.added, second.removed), (0, 0));
+    }
+
+    #[test]
+    fn a_file_that_was_moved_has_both_its_names() {
+        let cases = [
+            ("a.rs", "a.rs", None),
+            ("a.rs => b.rs", "b.rs", Some("a.rs")),
+            ("src/{a => b}/c.rs", "src/b/c.rs", Some("src/a/c.rs")),
+            ("src/{ => b}/c.rs", "src/b/c.rs", Some("src/c.rs")),
+            ("src/{b => }/c.rs", "src/c.rs", Some("src/b/c.rs")),
+        ];
+        for (name, is, was) in cases {
+            assert_eq!(moved(name), (is.into(), was.map(str::to_string)), "{name}");
+        }
     }
 
     #[test]

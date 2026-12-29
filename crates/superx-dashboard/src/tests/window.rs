@@ -4,6 +4,7 @@
 use super::tests::{page_of, sized, week};
 use crate::facts::Fact;
 use crate::made::{asked, at, done, on, text_alone, Made, DAY};
+use crate::marks::Mark;
 use serde_json::Value;
 
 /// Facts of 40 days ago: replies of text alone of a model that also works in
@@ -37,7 +38,11 @@ fn old(made: &mut Made) {
         then + 1_900,
         vec![Fact::Stopped(at(then + 1_900))],
     );
-    made.say("one", then + 1_950, vec![Fact::Emptied(at(then + 1_950))]);
+    made.say(
+        "one",
+        then + 1_950,
+        vec![Fact::Mark(at(then + 1_950), Mark::Emptied(None))],
+    );
 }
 
 #[test]

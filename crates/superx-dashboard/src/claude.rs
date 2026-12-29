@@ -1,17 +1,26 @@
-//! A line of Claude Code into facts: the one file that knows its fields.
+//! A line of Claude Code into facts: what each means. Its fields are in
+//! [`line`].
 
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
 use serde_json::Value as Json;
 use superx_jeffe::value::Uuid;
 
+use crate::did::{edits, Did, Printed, Shell, Texts};
 use crate::facts::{Act, Asked, Done, Fact, Line, Piece, Text, Tokens, Wrote};
-use crate::{counts, NotRead};
+use crate::marks::Mark;
+use crate::say::whole;
+use crate::signs::{Heard, Signs};
+use crate::{counts, shown_claude, NotRead};
+
+pub(crate) mod line;
+
+use line::{Attachment, Block, Content, Message, Raw, Usage};
 
 /// How the text begins of a line that says the operator stopped the agent.
-const STOPPED: &str = "[Request interrupted by user";
+pub(crate) const STOPPED: &str = "[Request interrupted by user";
 /// How texts begin that stand where the operator's own would.
-const NOT_WRITTEN: [&str; 2] = ["[Request interrupted", "This session is being continued"];
+pub(crate) const NOT_WRITTEN: [&str; 2] =
+    ["[Request interrupted", "This session is being continued"];
 /// Where a turn typed by the operator came from, when it has no origin.
 const TYPED: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
 /// Why a reply ended when the agent handed over to the operator.
@@ -21,9 +30,11 @@ const SYNTHETIC: &str = "<synthetic>";
 /// The branch git names when none is checked out.
 const NO_BRANCH: &str = "HEAD";
 /// What stands for a turn that is a picture alone.
-const PICTURE: &str = "(picture)";
+pub(crate) const PICTURE: &str = "(picture)";
+/// The blocks of a line that are a picture or a document.
+const ATTACHED: [&str; 2] = ["image", "document"];
 /// The fields a call is described by, the first there is.
-const DESCRIBES: [&str; 6] = [
+pub(crate) const DESCRIBES: [&str; 6] = [
     "description",
     "file_path",
     "pattern",
@@ -31,105 +42,24 @@ const DESCRIBES: [&str; 6] = [
     "url",
     "skill",
 ];
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Raw {
-    r#type: String,
-    uuid: Option<Uuid>,
-    timestamp: Option<DateTime<Utc>>,
-    #[serde(default)]
-    is_sidechain: bool,
-    #[serde(default)]
-    is_meta: bool,
-    #[serde(default)]
-    is_compact_summary: bool,
-    agent_id: Option<Text>,
-    cwd: Option<Text>,
-    git_branch: Option<Text>,
-    effort: Option<Text>,
-    subtype: Option<String>,
-    prompt_source: Option<String>,
-    origin: Option<Origin>,
-    message: Option<Message>,
-    attachment: Option<Attachment>,
-    pr_repository: Option<Text>,
-    pr_number: Option<u64>,
-}
+/// Those a conversation names a call by when it has none of them.
+pub(crate) const OTHER_DESCRIBES: [&str; 2] = ["command", "prompt"];
+/// The word of the line that says a context was emptied.
+pub(crate) const EMPTIED: &str = "compact_boundary";
+/// What a wait is for that names nothing.
+const OPERATION: &str = "operation";
 
-#[derive(Deserialize)]
-struct Origin {
-    kind: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    id: Option<Text>,
-    model: Option<Text>,
-    stop_reason: Option<String>,
-    usage: Option<Usage>,
-    content: Option<Content>,
-}
-
-#[derive(Default, Deserialize)]
-struct Usage {
-    input_tokens: Option<u64>,
-    cache_read_input_tokens: Option<u64>,
-    cache_creation_input_tokens: Option<u64>,
-    cache_creation: Option<Creation>,
-    output_tokens: Option<u64>,
-    output_tokens_details: Option<Details>,
-}
-
-#[derive(Deserialize)]
-struct Creation {
-    ephemeral_5m_input_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct Details {
-    thinking_tokens: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Content {
-    Text(String),
-    Blocks(Vec<Block>),
-}
-
-#[derive(Deserialize)]
-struct Block {
-    r#type: String,
-    text: Option<String>,
-    id: Option<Text>,
-    name: Option<Text>,
-    input: Option<Json>,
-    tool_use_id: Option<Text>,
-    content: Option<Json>,
-    is_error: Option<bool>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Attachment {
-    r#type: Option<String>,
-    command_mode: Option<String>,
-    origin: Option<Origin>,
-    #[serde(default)]
-    is_meta: bool,
-    prompt: Option<Json>,
-}
-
-/// What a line of Claude Code says; `row` is the row that holds it.
+/// What a line of Claude Code says; `row` is the row that holds it, and
+/// `signs` what is looked for in answers.
 ///
 /// # Errors
 ///
 /// It is not JSON, or lacks what every line of its type has.
-pub fn read(text: &str, row: Uuid) -> Result<Line, NotRead> {
+pub fn read(text: &str, row: Uuid, signs: &Signs) -> Result<Line, NotRead> {
     let raw: Raw = serde_json::from_str(text).map_err(|_not_its_form| NotRead::Form)?;
     let facts = match raw.r#type.as_str() {
         "assistant" => reply(&raw)?,
-        "user" => user(&raw, row)?,
+        "user" => user(&raw, row, signs)?,
         "attachment" => queued(&raw)?,
         "system" => system(&raw)?,
         "pr-link" => pull(&raw)?,
@@ -138,6 +68,8 @@ pub fn read(text: &str, row: Uuid) -> Result<Line, NotRead> {
     Ok(Line {
         mark: raw.uuid.map(|uuid| uuid.as_u128()),
         at: raw.timestamp,
+        step: None,
+        whos: shown_claude::forms(&raw, &signs.refusals).whos(),
         facts,
     })
 }
@@ -181,7 +113,7 @@ fn reply(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
     let mut facts = vec![Fact::Reply(piece)];
     for block in blocks(message) {
         if let ("tool_use", Some(call)) = (block.r#type.as_str(), &block.id) {
-            facts.push(Fact::Asked(call.clone(), asked(id, at, block)));
+            facts.push(Fact::Asked(call.clone(), asked(id, raw, at, block)));
         }
     }
     Ok(facts)
@@ -234,12 +166,15 @@ fn blocks(message: &Message) -> &[Block] {
     }
 }
 
-fn asked(reply: &Text, at: DateTime<Utc>, block: &Block) -> Asked {
+fn asked(reply: &Text, raw: &Raw, at: DateTime<Utc>, block: &Block) -> Asked {
     let field = |name: &str| -> Option<Text> {
         let value = block.input.as_ref()?.get(name)?.as_str()?;
         Some(value.into())
     };
     let tool: Text = block.name.clone().unwrap_or_else(|| "".into());
+    let command = field("command");
+    let shell = command.as_deref();
+    let shell = shell.map(|command| Box::new(Shell::of(command, raw.cwd.as_deref())));
     Asked {
         reply: reply.clone(),
         at,
@@ -252,47 +187,84 @@ fn asked(reply: &Text, at: DateTime<Utc>, block: &Block) -> Asked {
         },
         tool,
         said: DESCRIBES.iter().find_map(|name| field(name)),
-        command: field("command"),
+        command,
         file: field("file_path").or_else(|| field("notebook_path")),
+        did: Did {
+            edit: block.input.as_ref().and_then(edits::asked),
+            texts: block.input.as_ref().map_or_else(Texts::default, |input| {
+                edits::texts(input, "new_string", "old_string")
+            }),
+            shell,
+        },
     }
 }
 
 /// A line of type user: results, a stop, a turn, or what the program sent in
 /// the operator's place. Each is what the next reply answers.
-fn user(raw: &Raw, row: Uuid) -> Result<Vec<Fact>, NotRead> {
+fn user(raw: &Raw, row: Uuid, signs: &Signs) -> Result<Vec<Fact>, NotRead> {
     let message = raw.message.as_ref().ok_or(NotRead::Form)?;
     let at = time(raw)?;
     let mut facts = vec![Fact::Prompted(helper(raw), at)];
-    let results = blocks(message)
-        .iter()
-        .filter(|block| block.r#type == "tool_result");
-    let mut has_results = false;
-    for block in results {
-        has_results = true;
+    let is_result = |block: &&Block| block.r#type == "tool_result";
+    let results: Vec<&Block> = blocks(message).iter().filter(is_result).collect();
+    for block in &results {
         if let Some(call) = &block.tool_use_id {
-            facts.push(Fact::Done(call.clone(), done(block, at, row)));
+            let mut done = done(block, (at, row), signs);
+            // What the agent recorded is of its line: of one result alone.
+            let own = raw.tool_use_result.as_ref().filter(|_| results.len() == 1);
+            done.edit = own.and_then(edits::recorded);
+            done.heard.is_new_file = own.is_some_and(edits::is_new_file);
+            done.heard.denied = raw.tool_denial_kind.clone();
+            facts.push(Fact::Done(call.clone(), done));
         }
     }
+    facts.extend(marks(raw, message).map(|mark| Fact::Mark(at, mark)));
     let said = said(message.content.as_ref());
     if said.starts_with(STOPPED) {
         facts.push(Fact::Stopped(at));
     }
-    let of_operator = match raw
-        .origin
-        .as_ref()
-        .and_then(|origin| origin.kind.as_deref())
-    {
+    if results.is_empty() && is_of_operator(raw) {
+        facts.extend(turn(at, &said));
+    }
+    Ok(facts)
+}
+
+/// Whether the operator wrote a line of type user that holds no result.
+pub(crate) fn is_of_operator(raw: &Raw) -> bool {
+    let origin = raw.origin.as_ref();
+    let is_typed = match origin.and_then(|origin| origin.kind.as_deref()) {
         Some(kind) => kind == "human",
         None => raw
             .prompt_source
             .as_ref()
             .is_some_and(|from| TYPED.contains(&from.as_str())),
     };
-    let is_other = has_results || raw.is_sidechain || raw.is_meta || raw.is_compact_summary;
-    if of_operator && !is_other {
-        facts.extend(turn(at, &said));
+    is_typed && !(raw.is_sidechain || raw.is_meta || raw.is_compact_summary)
+}
+
+/// What else a line of type user says happened.
+fn marks<'r>(raw: &'r Raw, message: &'r Message) -> impl Iterator<Item = Mark> + 'r {
+    let is_said = |value: &Option<Json>| value.as_ref().is_some_and(is_something);
+    let stepped_in = is_said(&raw.interrupted_message_id) || is_said(&raw.user_feedback);
+    let result = raw.tool_use_result.as_ref();
+    let interrupted = result.and_then(|result| result.get("interrupted")?.as_bool());
+    let is_attached = |block: &&Block| ATTACHED.contains(&block.r#type.as_str());
+    let attached = blocks(message).iter().filter(is_attached);
+    let once = [
+        (stepped_in, Mark::SteppedIn),
+        (interrupted == Some(true), Mark::Interrupted),
+    ];
+    let once = once.into_iter().filter(|(is, _)| *is).map(|(_, mark)| mark);
+    once.chain(attached.map(|_| Mark::Attached))
+}
+
+/// Whether a field holds anything.
+fn is_something(value: &Json) -> bool {
+    match value {
+        Json::Null | Json::Bool(false) => false,
+        Json::String(text) => !text.is_empty(),
+        Json::Bool(true) | Json::Number(_) | Json::Array(_) | Json::Object(_) => true,
     }
-    Ok(facts)
 }
 
 /// The text of a content: its own, or that of its text blocks.
@@ -317,18 +289,20 @@ fn turn(at: DateTime<Utc>, text: &str) -> Option<Fact> {
     (!is_other).then(|| Fact::Turn(at, text.into()))
 }
 
-/// A turn the operator wrote while the agent worked.
-fn queued(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
-    let Some(sent) = &raw.attachment else {
-        return Err(NotRead::Form);
-    };
+/// Whether what was sent beside the conversation is a turn the operator wrote
+/// while the agent worked.
+pub(crate) fn is_queued_turn(sent: &Attachment) -> bool {
     let is_prompt = sent.r#type.as_deref() == Some("queued_command")
         && sent.command_mode.as_deref() == Some("prompt");
-    let from = sent
-        .origin
-        .as_ref()
-        .and_then(|origin| origin.kind.as_deref());
-    if !is_prompt || sent.is_meta || from.is_some_and(|kind| kind != "human") {
+    let origin = sent.origin.as_ref();
+    let from = origin.and_then(|origin| origin.kind.as_deref());
+    is_prompt && !sent.is_meta && from.is_none_or(|kind| kind == "human")
+}
+
+/// A turn the operator wrote while the agent worked.
+fn queued(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
+    let sent = raw.attachment.as_ref().ok_or(NotRead::Form)?;
+    if !is_queued_turn(sent) {
         return Ok(Vec::new());
     }
     let at = time(raw)?;
@@ -339,10 +313,20 @@ fn queued(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
 }
 
 fn system(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
-    if raw.subtype.as_deref() != Some("compact_boundary") {
+    let is_emptied = raw.subtype.as_deref() == Some(EMPTIED);
+    let millis = raw.duration_ms.filter(|millis| *millis > 0.0);
+    let waited = millis.map(|millis| Mark::Waited {
+        what: raw.subtype.as_deref().unwrap_or(OPERATION).into(),
+        millis: whole(millis),
+    });
+    let before = raw.compact_metadata.as_ref();
+    let emptied = || Mark::Emptied(before.and_then(|before| before.pre_tokens));
+    let marks: Vec<Mark> = waited.into_iter().chain(is_emptied.then(emptied)).collect();
+    if marks.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(vec![Fact::Emptied(time(raw)?)])
+    let at = time(raw)?;
+    Ok(marks.into_iter().map(|mark| Fact::Mark(at, mark)).collect())
 }
 
 fn pull(raw: &Raw) -> Result<Vec<Fact>, NotRead> {
@@ -365,7 +349,7 @@ fn texts(value: &Json) -> String {
     texts.join(" ")
 }
 
-fn done(block: &Block, at: DateTime<Utc>, row: Uuid) -> Done {
+fn done(block: &Block, (at, row): (DateTime<Utc>, Uuid), signs: &Signs) -> Done {
     let text = block.content.as_ref().map_or(String::new(), texts);
     let first_line = || text.lines().next().unwrap_or("");
     Done {
@@ -374,6 +358,9 @@ fn done(block: &Block, at: DateTime<Utc>, row: Uuid) -> Done {
         error: block.is_error.unwrap_or(false).then(|| first_line().into()),
         cargo: counts::cargo(&text),
         pytest: counts::pytest(&text),
+        edit: None,
+        printed: Printed::of(&text),
+        heard: Heard::of(&text, signs),
         row,
     }
 }

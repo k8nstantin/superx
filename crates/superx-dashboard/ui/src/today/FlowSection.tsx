@@ -9,8 +9,8 @@ import { figure, useSize } from '../size'
 
 const COLUMNS = ['Product', 'Model and effort', 'Kind of token']
 
-/** Where the tokens went: from product, through model and effort, to the kind of token. */
-export function FlowSection({ flow }: { flow: Flow }) {
+/** Where the tokens went: from product, through model and effort, to the kind of token; `isAlone` is the picture alone. */
+export function FlowSection({ flow, isAlone = false }: { flow: Flow; isAlone?: boolean }) {
   const { size } = useSize()
   const [chosen, setChosen] = useState(0)
   const side = flow.sides[chosen] ?? flow.sides[0]
@@ -45,7 +45,7 @@ export function FlowSection({ flow }: { flow: Flow }) {
       ) : (
         <p className="muted">No tokens in 7 days.</p>
       )}
-      <AsTable head={['Of', 'Name', `Tokens ${side.name.toLowerCase()}`, 'Share']} rows={rows} />
+      {!isAlone && <AsTable head={['Of', 'Name', `Tokens ${side.name.toLowerCase()}`, 'Share']} rows={rows} />}
     </Section>
   )
 }

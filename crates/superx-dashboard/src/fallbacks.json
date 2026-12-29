@@ -52,7 +52,53 @@
     { "name": "Claude Code", "agent": "claude_code", "program": "~/.local/bin/superx-claude-code" },
     { "name": "Antigravity", "agent": "antigravity", "program": "~/.local/bin/superx-antigravity" }
   ],
-  "attr_dashboard_limits": { "behind_secs": 120, "context_pct": 70, "failed_pct": 10, "unchecked_lines": 200, "few_turns": 30, "value_tokens": 100000 },
+  "attr_dashboard_limits": { "behind_secs": 120, "context_pct": 70, "failed_pct": 10, "unchecked_lines": 200, "few_turns": 30, "value_tokens": 100000, "apart_lines": 100000 },
   "attr_dashboard_size": { "model": "", "min_replies": 20 },
-  "attr_dashboard_advice": { "emptied_times": 5, "pause_secs": 3600, "stored_again_tokens": 50000, "commands_hours": 2, "read_above_tokens": 150000 }
+  "attr_dashboard_advice": { "emptied_times": 5, "pause_secs": 3600, "stored_again_tokens": 50000, "commands_hours": 2, "read_above_tokens": 150000 },
+  "attr_dashboard_default_range": "24h",
+  "attr_dashboard_newest_rows": 500,
+  "attr_dashboard_tools": {
+    "write": ["Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file"],
+    "read": ["Read", "Glob", "Grep", "NotebookRead", "read_file"],
+    "shell": ["Bash", "run_shell_command", "Shell", "run_terminal_cmd", "run_command"],
+    "helper": ["Agent", "Task"],
+    "web": ["WebFetch", "WebSearch", "web_fetch", "google_web_search"]
+  },
+  "attr_dashboard_work": { "steering_secs": 600, "revisit_at": 3, "files_now": 4, "files_of_a_call": 8, "at_once_secs": 300, "by_day_after_hours": 72 },
+  "attr_dashboard_scratch": {
+    "begins": ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"],
+    "holds": ["/.claude/"]
+  },
+  "attr_dashboard_gates": [
+    { "name": "test", "label": "cargo test", "passes": "test result: ok", "fails": "FAILED" },
+    { "name": "lint", "label": "cargo clippy", "passes": "Finished", "fails": "error:" },
+    { "name": "audit", "holds": "skill_audit", "passes": "SKILL AUDIT CLEAN" }
+  ],
+  "attr_dashboard_secrets": [
+    "AKIA[A-Z0-9]{16}",
+    "ghp_[A-Za-z0-9]{36}",
+    "github_pat_[A-Za-z0-9_-]{22}",
+    "xoxb-[A-Za-z0-9_-]{10}",
+    "sk-ant-[A-Za-z0-9_-]{20}",
+    "ATATT[A-Za-z0-9_=-]{30}"
+  ],
+  "attr_dashboard_bands": { "churn_ok": 25, "churn_bad": 50, "directed_bad": 40, "directed_ok": 70, "pass_ok": 85, "pass_bad": 60, "tool_fail_warn": 5, "tool_fail_bad": 15, "context_warn": 70, "context_bad": 90, "lag_warn": 300, "lag_bad": 1800, "self_churn_bad": 50, "revisited_bad": 2 },
+  "attr_dashboard_bright_line": [{ "holds": "/crates/superx-kernel/" }, { "ends": ".surql" }],
+  "attr_dashboard_branch_score": { "steering": 30, "kept": 25, "tests": 20, "tools": 15 },
+  "attr_dashboard_lists": { "long": 12, "short": 8, "line_chars": 160, "weeks": 4, "minutes": 60 },
+  "attr_dashboard_compare": { "standing_files": 4000, "blames_at_once": 8, "least_turns": 20, "least_lines": 100, "busy_hours": 72, "after_switch_secs": 3600 },
+  "attr_dashboard_not_code": [
+    "(^|/)(dist|target|node_modules|vendor)/",
+    "package-lock\\.json$",
+    "\\.(png|jpg|svg|ttf|woff2?|csv|ipynb|snap|lock)$"
+  ],
+  "attr_dashboard_programs": [
+    { "name": "Database", "does": "Holds everything captured", "port": 8000, "known_by": "passes" },
+    { "name": "Claude Code adapter", "does": "Copies every line of Claude Code", "known_by": { "adapter": "claude_code" } },
+    { "name": "Antigravity adapter", "does": "Copies every line of Antigravity", "known_by": { "adapter": "antigravity" } },
+    { "name": "This dashboard", "does": "Shows it; changes nothing", "port": 6001, "known_by": "itself" },
+    { "name": "Old SuperX program", "does": "Serves the dashboard of today", "port": 5150, "known_by": "port" }
+  ],
+  "attr_dashboard_talk": { "lines": 200, "fold_chars": 4000, "strip_bars": 1000, "tool_lines": 20 },
+  "attr_dashboard_find": { "hits": 50, "secs": 20, "around_chars": 90 }
 }

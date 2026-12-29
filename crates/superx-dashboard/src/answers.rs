@@ -26,9 +26,12 @@ pub struct Answer {
     pub body: String,
 }
 
-/// The last answer of each page.
+/// A page and its range; no range, for a page that has none.
+pub type Named = (&'static str, &'static str);
+
+/// The last answer of each page, of each range.
 #[derive(Debug, Default)]
-pub struct Answers(Mutex<BTreeMap<&'static str, (Moment, Answer)>>);
+pub struct Answers(Mutex<BTreeMap<Named, (Moment, Answer)>>);
 
 impl Answers {
     /// The answer of `page` at `at`: the one held, when the facts are the same
@@ -41,7 +44,7 @@ impl Answers {
     /// The answer cannot be written as JSON.
     pub fn of<T: Serialize>(
         &self,
-        page: &'static str,
+        page: Named,
         (at, most): (Moment, Duration),
         compute: impl FnOnce() -> T,
     ) -> serde_json::Result<Answer> {
@@ -50,7 +53,7 @@ impl Answers {
             let age = (at.now - moment.now).to_std();
             moment.changes == at.changes && age.is_ok_and(|age| age < most)
         };
-        if let Some((_, answer)) = held.get(page).filter(|(moment, _)| is_new(moment)) {
+        if let Some((_, answer)) = held.get(&page).filter(|(moment, _)| is_new(moment)) {
             return Ok(answer.clone());
         }
         let body = serde_json::to_string(&compute())?;
@@ -82,7 +85,7 @@ mod tests {
             };
             let moment = Moment { changes, now };
             answers
-                .of("today", (moment, most), compute)
+                .of(("today", ""), (moment, most), compute)
                 .expect("an answer")
         };
         let first = ask(1, 0, "a");

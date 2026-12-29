@@ -19,8 +19,14 @@ path = "src/main.rs"
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true
+# The bytes of a captured file that is no text, in an export and on a page; in
+# the lock already, by the database's own crates.
+base64 = "0.22"
 chrono.workspace = true
 clap.workspace = true
+# `unfold`: an export is a stream that asks for its next batch when the one
+# before it was taken.
+futures-util = { version = "0.3", default-features = false }
 mime_guess = "2"
 regex = "1"
 rust-embed = "8"

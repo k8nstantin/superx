@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use serde_json::{json, Value as Json};
+use superx_dashboard::desk::Desk;
 use superx_dashboard::held::Held;
 use superx_dashboard::looks::adapters::Places;
 use superx_dashboard::looks::Clock;
@@ -40,6 +41,7 @@ pub struct Rig {
     pub gate: Gate,
     pub store: Store,
     pub held: Arc<Held>,
+    pub desk: Arc<Desk>,
     pub kernel: Kernel,
     pub entity: RecordId,
 }
@@ -66,10 +68,15 @@ impl Rig {
         let entity = start::register(&kernel, &mut None).await.unwrap();
         store.name(1, at(-90_000), "claude_code/one");
         let held = Arc::new(Held::new().unwrap());
+        let reader = Reader::over(&kernel, Arc::new(store.clone()))
+            .await
+            .unwrap();
+        let desk = Arc::new(Desk::beside(&reader, Arc::clone(&held.turn)));
         Self {
             gate,
             store,
             held,
+            desk,
             kernel,
             entity,
         }
@@ -81,6 +88,7 @@ impl Rig {
         let reader = Reader::over(&self.kernel, Arc::new(self.store.clone()))
             .await
             .unwrap();
+        self.desk = Arc::new(Desk::beside(&reader, Arc::clone(&self.held.turn)));
         let (kernel, entity) = (self.kernel.clone(), self.entity.clone());
         let held = Arc::clone(&self.held);
         let reading = Reading::begin(kernel, reader, entity, held, (zone(), at(0)))
@@ -104,6 +112,7 @@ impl Rig {
             kernel: self.kernel.clone(),
             entity: self.entity.clone(),
             held: Arc::clone(&self.held),
+            desk: Arc::clone(&self.desk),
             looks,
             port: listener.local_addr().unwrap().port(),
             listener,

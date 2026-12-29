@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::commands::{Commands, NotSaid};
 use crate::facts::Text;
 use crate::git::{self, Repository};
-use crate::params::{Params, Patterns};
+use crate::params::Params;
+use crate::patterns::Patterns;
 
 /// Whether a product's work can be seen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -181,6 +182,25 @@ impl Products {
         };
         let (_, name) = self.repositories.get(common)?;
         Some((renamed(name, params), Kept::Here))
+    }
+
+    /// The product whose repository holds `path`, asked of git or not; none for
+    /// a path in no repository known here.
+    #[must_use]
+    pub fn holding(&self, path: &Path, params: &Params) -> Option<Text> {
+        // `~` is the home folder, as a shell writes it.
+        let in_home = path.strip_prefix("~").ok().zip(self.home.as_ref());
+        let in_home = in_home.map(|(rest, home)| home.join(rest));
+        let path = in_home.as_deref().unwrap_or(path);
+        let looked_up = path.ancestors().find_map(|folder| {
+            let (name, kept) = self.of(folder.to_str()?, params)?;
+            (kept == Kept::Here).then_some(name)
+        });
+        looked_up.or_else(|| {
+            let mut all = self.repositories.iter();
+            let (_, (_, name)) = all.find(|(common, _)| path.starts_with(worktree(common)))?;
+            Some(renamed(name, params))
+        })
     }
 
     /// Every repository, with the name of its product.
