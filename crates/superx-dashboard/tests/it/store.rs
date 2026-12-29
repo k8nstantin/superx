@@ -162,11 +162,13 @@ impl LineStore for Store {
         }
         let text = |row: Row| LineText {
             id: row.id,
+            event: (row.lines == Lines::Event).then(|| "transcript_event".into()),
             session: Some(entity(row.session)),
             key: None,
             role: None,
             kind: row.kind.map(ToString::to_string),
             text: row.text,
+            instead: None,
         };
         Ok(texts.into_iter().map(text).collect())
     }
