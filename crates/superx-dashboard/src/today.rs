@@ -26,6 +26,7 @@ use crate::work::{Work, Worked};
 pub mod advice;
 pub mod arena;
 pub mod boxes;
+pub mod clock;
 pub mod consumption;
 pub mod contexts;
 pub mod flow;
@@ -99,6 +100,8 @@ pub struct Today {
     pub one_size: OneSize,
     /// How many of the boxes have each tone.
     pub counts: Vec<boxes::Count>,
+    /// The last 24 hours as a clock.
+    pub clock: clock::DayClock,
     /// The sessions that run, are paused or ended.
     pub running: running::Running,
     /// The eight boxes.
@@ -201,6 +204,7 @@ pub fn today(
         page_secs: u32::try_from(params.page.as_secs()).unwrap_or(u32::MAX),
         one_size: one_size(&work),
         counts: boxes::counts(&boxes),
+        clock: clock::clock(&from),
         running: running::running(&from),
         boxes,
         arena: arena::arena(&from, &measured),

@@ -15,6 +15,8 @@ pub const CARD_SPAN: TimeDelta = TimeDelta::hours(2);
 pub const CARD_BAR: TimeDelta = TimeDelta::minutes(5);
 /// The part of an hour an agent's time is counted by.
 pub const SLOT: TimeDelta = TimeDelta::minutes(10);
+/// One bar of the clock of the last 24 hours.
+pub const CLOCK_SLOT: TimeDelta = TimeDelta::minutes(15);
 /// The least of the operator's time a day's ratio is made of.
 pub const LEAST_OF_YOURS: TimeDelta = TimeDelta::minutes(15);
 /// The days of a page's longest span, today among them.

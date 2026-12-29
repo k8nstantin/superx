@@ -5,6 +5,7 @@ import type { Box } from "./Box";
 import type { Consumption } from "./Consumption";
 import type { Contexts } from "./Contexts";
 import type { Count } from "./Count";
+import type { DayClock } from "./DayClock";
 import type { Flow } from "./Flow";
 import type { OneSize } from "./OneSize";
 import type { Operator } from "./Operator";
@@ -35,6 +36,10 @@ one_size: OneSize,
  * How many of the boxes have each tone.
  */
 counts: Array<Count>, 
+/**
+ * The last 24 hours as a clock.
+ */
+clock: DayClock, 
 /**
  * The sessions that run, are paused or ended.
  */

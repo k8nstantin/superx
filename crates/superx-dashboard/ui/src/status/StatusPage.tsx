@@ -12,6 +12,7 @@ import './status.css'
 import './cards.css'
 
 const TABS: Tab[] = [
+  { id: 'day', name: 'Last 24 hours' },
   { id: 'warnings', name: 'Warnings' },
   { id: 'running', name: 'Running now' },
   { id: 'models', name: 'Models' },

@@ -1,0 +1,222 @@
+//! The clock over small made-up worlds, every number worked out by hand. The
+//! tests are at noon.
+
+use crate::facts::Fact;
+use crate::made::{at, text_alone, Made, DAY};
+use crate::today::tests::page_of as page;
+
+use super::*;
+
+const HOUR: i64 = 3_600;
+
+/// What `model` wrote at `secs`.
+fn wrote(made: &mut Made, (id, secs): (&str, i64), model: &str, written: u64) {
+    let model = model.into();
+    made.reply("one", (id, secs), |piece| {
+        piece.model = Some(model);
+        piece.tokens.written = written;
+    });
+}
+
+const OPUS: &str = "claude-opus-5-6";
+const FABLE: &str = "claude-fable-5-2";
+
+#[test]
+fn each_quarter_hour_holds_what_each_model_wrote_in_it() {
+    let mut made = Made::new();
+    // The first and the last second of 11:30 to 11:45, and the next one.
+    wrote(&mut made, ("a", -1_800), FABLE, 100);
+    wrote(&mut made, ("b", -901), OPUS, 2_000);
+    wrote(&mut made, ("c", -900), OPUS, 30);
+    // The first moment of the clock, the one before it, and this very one.
+    wrote(&mut made, ("d", -DAY), OPUS, 7);
+    wrote(&mut made, ("e", -DAY - 1), OPUS, 900_000);
+    wrote(&mut made, ("f", 0), OPUS, 5);
+    let clock = page(&made).clock;
+    let slots: Vec<(f64, Vec<&str>)> = clock
+        .slots
+        .iter()
+        .map(|slot| {
+            let parts = slot.parts.iter().map(|part| part.hover.as_str());
+            (slot.at * 96.0, parts.collect())
+        })
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            (48.0, vec!["12:00 to 12:15 yesterday: Opus 5.6 7"]),
+            (
+                46.0,
+                vec![
+                    "11:30 to 11:45 today: Opus 5.6 2.0k",
+                    "11:30 to 11:45 today: Fable 5.2 100",
+                ]
+            ),
+            (47.0, vec!["11:45 to 12:00 today: Opus 5.6 35"]),
+        ]
+    );
+    let ages: Vec<f64> = clock.slots.iter().map(|slot| slot.age * 95.0).collect();
+    assert_eq!(ages, [0.0, 94.0, 95.0]);
+    assert_eq!((clock.now, clock.now_said.as_str()), (0.5, "12:00"));
+    assert_eq!(clock.slot, 1.0 / 96.0);
+}
+
+#[test]
+fn what_the_bars_the_models_and_the_middle_say_is_one_sum() {
+    let mut made = Made::new();
+    wrote(&mut made, ("a", -20 * HOUR), FABLE, 400);
+    wrote(&mut made, ("b", -HOUR), OPUS, 1_000);
+    wrote(&mut made, ("c", -60), FABLE, 200);
+    let clock = page(&made).clock;
+    let models: Vec<_> = clock
+        .models
+        .iter()
+        .map(|m| (&*m.name, m.written.n))
+        .collect();
+    assert_eq!(models, [("Opus 5.6", 1_000.0), ("Fable 5.2", 600.0)]);
+    let bars = clock.slots.iter().flat_map(|slot| &slot.parts);
+    assert_eq!(bars.map(|part| part.n).sum::<f64>(), 1_600.0);
+    assert_eq!(clock.written.n, 1_600.0);
+}
+
+#[test]
+fn the_usual_day_is_the_middle_one_of_the_29_before_today_hour_by_hour() {
+    let mut made = Made::new();
+    // From 09:00 to 10:00: 800 on each of 15 days, more on one of the others,
+    // and on today, which is no day before today.
+    for day in 1..=15 {
+        wrote(
+            &mut made,
+            (&format!("a{day}"), -day * DAY - 3 * HOUR),
+            OPUS,
+            500,
+        );
+        wrote(
+            &mut made,
+            (&format!("b{day}"), -day * DAY - 2 * HOUR - 1),
+            FABLE,
+            300,
+        );
+    }
+    wrote(&mut made, ("c", -16 * DAY - 3 * HOUR), OPUS, 90_000);
+    wrote(&mut made, ("d", -3 * HOUR), OPUS, 2_000);
+    // From 10:00 on, on 14 days: the middle one of 29 has none.
+    for day in 1..=14 {
+        wrote(
+            &mut made,
+            (&format!("e{day}"), -day * DAY - 2 * HOUR),
+            OPUS,
+            4_000,
+        );
+    }
+    let clock = page(&made).clock;
+    assert_eq!(clock.usual.len(), 24);
+    let hours: Vec<_> = clock
+        .usual
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| **n > 0.0)
+        .collect();
+    // 800 in the hour are 200 in a quarter of it.
+    assert_eq!(hours, [(9, &200.0)]);
+}
+
+#[test]
+fn the_middle_says_how_many_usual_days_were_written() {
+    let mut made = Made::new();
+    wrote(&mut made, ("now", -60), OPUS, 1_250);
+    assert_eq!(page(&made).clock.times.counted, "no usual day yet");
+    // Every whole day before today wrote 500.
+    for day in 1..=29 {
+        wrote(
+            &mut made,
+            (&format!("r{day}"), -day * DAY - HOUR),
+            OPUS,
+            500,
+        );
+    }
+    let times = page(&made).clock.times;
+    assert_eq!(times.counted, "2.5× your usual day");
+    assert_eq!(times.one, None);
+}
+
+#[test]
+fn a_day_of_two_models_is_said_in_each_size() {
+    let mut made = Made::new();
+    // Opus 5.6 writes half a character a token, Fable 5.2 two and a half.
+    // Twenty replies of each on each day before today: 3,000 and 6,000 tokens.
+    for n in 0..(20 * 29_i64) {
+        let secs = -(n / 20 + 1) * DAY - 60 - n % 20;
+        made.reply("o", (&format!("o{n}"), secs), text_alone(OPUS, 75, 150));
+        made.reply("t", (&format!("t{n}"), secs), text_alone(FABLE, 750, 300));
+    }
+    made.reply("o", ("last", -60), text_alone(OPUS, 4_500, 9_000));
+    let clock = page(&made).clock;
+    // Fable 5.2 wrote the most, so its token is the one size, in which one of
+    // Opus 5.6 is a fifth: 6,600 on each day before, 1,800 in the last quarter hour.
+    assert_eq!(clock.times.counted, "1.0× your usual day");
+    assert_eq!(clock.times.one.as_deref(), Some("0.3× your usual day"));
+    assert_eq!(clock.written.one.as_ref().map(|one| one.n), Some(1_800.0));
+    let [slot] = &clock.slots[..] else {
+        panic!("one quarter hour, not {:?}", clock.slots);
+    };
+    assert_eq!(
+        slot.parts[0].hover,
+        "11:45 to 12:00 today: Opus 5.6 9.0k (1.8k in one size)"
+    );
+}
+
+#[test]
+fn a_tick_stands_for_each_turn_and_each_stop_of_the_last_day() {
+    let mut made = Made::new();
+    for secs in [-DAY - 1, -DAY, -6 * HOUR, 0] {
+        made.turn("one", secs, "go");
+    }
+    for secs in [-DAY - 1, -HOUR] {
+        made.say("one", secs, vec![Fact::Stopped(at(secs))]);
+    }
+    let today = page(&made);
+    let clock = today.clock;
+    let said = |ticks: &ClockTicks| -> Vec<(f64, String)> {
+        let ticks = ticks.ticks.iter();
+        ticks
+            .map(|tick| (tick.at * 24.0, tick.hover.clone()))
+            .collect()
+    };
+    assert_eq!(clock.turns.said, "3 turns");
+    assert_eq!(
+        said(&clock.turns),
+        [
+            (12.0, "12:00 yesterday: a turn of yours".to_string()),
+            (6.0, "06:00 today: a turn of yours".to_string()),
+            (12.0, "12:00 today: a turn of yours".to_string()),
+        ]
+    );
+    assert_eq!(clock.stops.said, "1 stop");
+    assert_eq!(
+        said(&clock.stops),
+        [(11.0, "11:00 today: you stopped an agent".to_string())]
+    );
+    // The page's other picture of the day counts the same ones.
+    let spoke = |name: &str| {
+        let mut spokes = today.you.spokes.iter();
+        spokes
+            .find(|spoke| spoke.name == name)
+            .map(|spoke| spoke.word.as_str())
+    };
+    assert_eq!(spoke("Your turns"), Some("3"));
+    assert_eq!(spoke("Times you stopped an agent"), Some("1"));
+}
+
+#[test]
+fn a_world_without_a_line_has_a_hand_and_nothing_else() {
+    let clock = page(&Made::new()).clock;
+    assert!(clock.slots.is_empty() && clock.models.is_empty());
+    assert!(clock.turns.ticks.is_empty() && clock.stops.ticks.is_empty());
+    assert!(clock.usual.iter().all(|n| *n == 0.0));
+    assert_eq!((clock.written.n, clock.now), (0.0, 0.5));
+    assert_eq!(
+        (clock.turns.said.as_str(), clock.stops.said.as_str()),
+        ("0 turns", "0 stops")
+    );
+}

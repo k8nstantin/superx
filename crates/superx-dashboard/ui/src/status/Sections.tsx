@@ -9,6 +9,7 @@ import { Fleet } from './Fleet'
 import { Front } from './Front'
 import { Gauges } from './Gauges'
 import { History } from './History'
+import { LastDay } from './LastDay'
 import { Numbers } from './Numbers'
 import { Productivity } from './Productivity'
 import { Quality } from './Quality'
@@ -27,6 +28,7 @@ export function Sections({ page }: { page: Status }) {
   }, [])
   return (
     <>
+      <LastDay today={today} />
       <Warnings lamps={stats.lamps} />
       <Numbers of={stats.numbers} />
       <RunningNow now={page.now} />
