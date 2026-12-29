@@ -84,6 +84,8 @@ Workflow: an issue defines the work, one short-lived branch per issue, a PR whos
 
 ## A new instance
 
+It needs `surreal`, `envsubst` (from gettext), Rust and Node.
+
 ```bash
 export SUPERX_HOME=~/.superx
 mkdir -p "$SUPERX_HOME"/{params,db,logs}

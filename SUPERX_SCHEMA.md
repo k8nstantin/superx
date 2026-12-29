@@ -68,8 +68,8 @@ evolution means a new uid, or an operator-approved migration.
 | `sch_json` | `option<string>` | optional JSON-schema for payload validation |
 | `memory_tier` | `string` | ASSERT ∈ `['core','working','archival','recall']` |
 
-Kernel metamodel seed types are runtime INSERTs by the boot
-orchestrator (G3), not DDL — they are listed in kernel code, not here.
+Kernel metamodel seed types are runtime INSERTs by each program at its
+start, not DDL — they are listed in kernel code, not here.
 
 ### 3.2 `cursor_type` — cursor-kind metamodel
 Same immutability + UNIQUE-uid contract as `type_definition`.
@@ -228,7 +228,7 @@ v2.1 indexes back conversation rendering and per-agent queries.
 ## 5b. Delta in v2.2 (operator directive, issue #150)
 
 1. New `module` table — the module registration ledger (above).
-   Purely additive: fresh instances get it at initialize; existing
+   Purely additive: fresh instances get it with the schema; existing
    instances apply the one new section under the operator path.
 
 ## 5. Deltas from v1 (`archive/pre-reset-2026-08-06`)
