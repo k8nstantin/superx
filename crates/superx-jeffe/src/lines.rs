@@ -1,10 +1,11 @@
 //! Reading captured lines back: what `message` and `telemetry_stream` hold, in
 //! the order of their ids, and nothing written.
 //!
-//! In two steps. [`Reader::heads`] says which rows there are and how long the
-//! text of each is; [`Reader::texts`] brings the texts of those asked for. So
-//! the caller decides how much one answer holds, however the long lines lie:
-//! at 64 MiB the client drops its socket.
+//! In two steps. [`Reader::heads`] says which rows there are and how much each
+//! holds; [`Reader::texts`] brings what those asked for hold: their text, or,
+//! of a row without one, everything it has instead, as the content of a file
+//! kept beside a transcript. So the caller decides how much one answer holds,
+//! however the long lines lie: at 64 MiB the client drops its socket.
 //!
 //! Its calls have a seam of their own, [`LineStore`]: a program that writes
 //! needs none of them. What each costs is in specs/dashboard/631_dashboard.xml,
@@ -25,15 +26,26 @@ use crate::limits::Limits;
 use crate::rows::Table;
 use crate::types::SESSION_DESCRIPTOR;
 
-const MESSAGE_HEADS: &str = "SELECT id, valid_from AS at, string::len(raw_text ?? '') AS chars \
+// A row without a text is measured by all it holds, written as text: that is
+// never shorter than what it holds, each character of a text being at least
+// one there and each byte two.
+const MESSAGE_HEADS: &str =
+    // skill-allow: §14-cast — the cast's text is only measured, for the caller's budget; no value is read from it
+    "SELECT id, string::len(raw_text ?? <string> $this) AS chars, valid_from AS at \
      FROM type::record('message', $after>..) LIMIT $limit";
 const EVENT_HEADS: &str =
-    "SELECT id, valid_from AS at, lifecycle_event AS event, payload.kind AS kind, \
-     string::len(payload.raw_text ?? '') AS chars \
+    // skill-allow: §14-cast — as above: measured in the database, never sent
+    "SELECT id, string::len(payload.raw_text ?? <string> (payload ?? '')) AS chars, \
+     valid_from AS at, lifecycle_event AS event, payload.kind AS kind \
      FROM type::record('telemetry_stream', $after>..) LIMIT $limit";
-const MESSAGE_TEXTS: &str = "SELECT id, session, role, raw_text AS text FROM $ids LIMIT $limit";
-const EVENT_TEXTS: &str = "SELECT id, subject AS session, payload.session AS key, \
-     payload.kind AS kind, payload.raw_text AS text FROM $ids LIMIT $limit";
+const MESSAGE_TEXTS: &str = "SELECT id, session, role, raw_text AS text, \
+     IF type::is_string(raw_text) THEN NONE ELSE \
+     { content: content, raw: raw, seq: seq, emitted_at: emitted_at } END AS instead \
+     FROM $ids LIMIT $limit";
+const EVENT_TEXTS: &str = "SELECT id, lifecycle_event AS event, subject AS session, \
+     payload.session AS key, payload.kind AS kind, payload.raw_text AS text, \
+     IF type::is_string(payload.raw_text) THEN NONE ELSE payload END AS instead \
+     FROM $ids LIMIT $limit";
 const SESSIONS: &str = "SELECT id, target AS entity, payload.name AS name \
      FROM type::record('state_ledger', $after>..) WHERE type = $attribute LIMIT $limit";
 
@@ -80,17 +92,20 @@ pub struct LineHead {
     pub event: Option<String>,
     /// What kind of line the event holds, when it says.
     pub kind: Option<String>,
-    /// How many characters its text has, each at most four bytes; 0 when it
-    /// has none.
+    /// How many characters its text has, each at most four bytes. Of a row
+    /// without a text, no fewer than what it holds instead has, a byte counted
+    /// as one: a bound for asking, not a count to show. 0 when it holds nothing.
     pub chars: u64,
 }
 
-/// The text of a row, as the agent wrote it. It has no Debug: it holds a line
-/// of a conversation.
+/// What a row holds: its text, as the agent wrote it, or what it has instead.
+/// It has no Debug: it holds a line of a conversation.
 #[derive(Clone)]
 pub struct LineText {
     /// The row's id.
     pub id: Uuid,
+    /// The name of the event; a message has none.
+    pub event: Option<String>,
     /// The entity the row is of: a message's session, an event's subject.
     pub session: Option<RecordId>,
     /// The agent's own key for the session, when an event says it.
@@ -101,6 +116,11 @@ pub struct LineText {
     pub kind: Option<String>,
     /// The line; none in a row without one.
     pub text: Option<String>,
+    /// All that a row without a text holds: of an event its payload, as of a
+    /// file kept beside a transcript its path, size, time and content, which
+    /// is bytes when it is no text; of a message its fields `content`, `raw`,
+    /// `seq` and `emitted_at`. None in a row that has a text.
+    pub instead: Option<Value>,
 }
 
 /// A name a session was given.
@@ -121,7 +141,7 @@ pub trait LineStore: Send + Sync {
     async fn connect(&self) -> Answer<Arc<dyn LineStore>>;
     /// Up to `limit` rows with an id above `after`, in the order of their ids.
     async fn heads(&self, lines: Lines, after: Uuid, limit: u32) -> Answer<Vec<LineHead>>;
-    /// The rows of these ids, with their texts.
+    /// The rows of these ids, with their texts or what they hold instead.
     async fn texts(&self, lines: Lines, ids: Vec<RecordId>) -> Answer<Vec<LineText>>;
     /// Up to `limit` rows of the state ledger with an id above `after` that
     /// give a session its name, in the order of their ids.
@@ -217,11 +237,13 @@ impl LineStore for LineDatabase {
         self.rows(lines.texts(), vars, |mut row| {
             Ok(LineText {
                 id: row.id,
+                event: row.may("event")?,
                 session: row.may("session")?,
                 key: row.may("key")?,
                 role: row.may("role")?,
                 kind: row.may("kind")?,
                 text: row.may("text")?,
+                instead: row.may("instead")?,
             })
         })
         .await
@@ -389,9 +411,10 @@ impl Reader {
         self.limits.read_items
     }
 
-    /// The texts of these rows, in one answer: the caller sees to it, by
-    /// [`LineHead::chars`], that they fit in one. One call, by id; none when
-    /// nothing is asked. An id that is not there has no row in the answer.
+    /// What these rows hold, their texts or what they have instead, in one
+    /// answer: the caller sees to it, by [`LineHead::chars`], that they fit in
+    /// one. One call, by id; none when nothing is asked. An id that is not
+    /// there has no row in the answer.
     ///
     /// # Errors
     ///

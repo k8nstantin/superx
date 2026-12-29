@@ -75,11 +75,13 @@ mod tests {
     fn line(session: Option<u128>, key: Option<&str>) -> LineText {
         LineText {
             id: id(99),
+            event: None,
             session: session.map(entity),
             key: key.map(ToString::to_string),
             role: None,
             kind: None,
             text: None,
+            instead: None,
         }
     }
 

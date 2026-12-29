@@ -110,8 +110,8 @@
     <file name="crates/superx-jeffe/src/lines.rs"><![CDATA[
 pub enum Lines { Message, Event }              // the table message, the table telemetry_stream
 pub struct LineHead { pub id: Uuid, pub at: DateTime<Utc>, pub event: Option<String>, pub kind: Option<String>, pub chars: u64 }
-pub struct LineText { pub id: Uuid, pub session: Option<RecordId>, pub key: Option<String>, pub role: Option<String>,
-                      pub kind: Option<String>, pub text: Option<String> }
+pub struct LineText { pub id: Uuid, pub event: Option<String>, pub session: Option<RecordId>, pub key: Option<String>,
+                      pub role: Option<String>, pub kind: Option<String>, pub text: Option<String>, pub instead: Option<Value> }
 pub struct NamedSession { pub id: Uuid, pub entity: RecordId, pub name: String }
 
 #[async_trait] pub trait LineStore: Send + Sync {                       // the seam: one method, one call
@@ -129,18 +129,19 @@ impl Reader {
     pub async fn texts(&self, lines: Lines, ids: &[Uuid]) -> Result<Vec<LineText>>;             // at most read_items, else an error
     pub async fn sessions(&self, after: Uuid) -> Result<Vec<NamedSession>>;                     // every page, to the last row
 }]]></file>
-    <query of="heads, message">SELECT id, valid_from AS at, string::len(raw_text ?? '') AS chars FROM type::record('message', $after>..) LIMIT $limit</query>
-    <query of="heads, event">SELECT id, valid_from AS at, lifecycle_event AS event, payload.kind AS kind, string::len(payload.raw_text ?? '') AS chars FROM type::record('telemetry_stream', $after>..) LIMIT $limit</query>
-    <query of="texts, message">SELECT id, session, role, raw_text AS text FROM $ids LIMIT $limit</query>
-    <query of="texts, event">SELECT id, subject AS session, payload.session AS key, payload.kind AS kind, payload.raw_text AS text FROM $ids LIMIT $limit</query>
+    <query of="heads, message">SELECT id, string::len(raw_text ?? &lt;string&gt; $this) AS chars, valid_from AS at FROM type::record('message', $after>..) LIMIT $limit</query>
+    <query of="heads, event">SELECT id, string::len(payload.raw_text ?? &lt;string&gt; (payload ?? '')) AS chars, valid_from AS at, lifecycle_event AS event, payload.kind AS kind FROM type::record('telemetry_stream', $after>..) LIMIT $limit</query>
+    <query of="texts, message">SELECT id, session, role, raw_text AS text, IF type::is_string(raw_text) THEN NONE ELSE { content: content, raw: raw, seq: seq, emitted_at: emitted_at } END AS instead FROM $ids LIMIT $limit</query>
+    <query of="texts, event">SELECT id, lifecycle_event AS event, subject AS session, payload.session AS key, payload.kind AS kind, payload.raw_text AS text, IF type::is_string(payload.raw_text) THEN NONE ELSE payload END AS instead FROM $ids LIMIT $limit</query>
     <query of="sessions">SELECT id, target AS entity, payload.name AS name FROM type::record('state_ledger', $after>..) WHERE type = $attribute LIMIT $limit</query>
     <two-steps>A page says how many characters each line has, and only then are texts asked for, as many together as fit. So no answer can pass the 64 MiB at which the client drops the socket, however the long lines lie; a page of 1,000 whole lines could be 6 GB. The database reads a line twice for it: 2.1 s in place of 1.5 s for 506 MB (run).</two-steps>
     <characters>string::len counts characters, and a character is at most 4 bytes. The caller asks for at most 8,000,000 together, so at most 32 MB, or for one line alone, which the adapters hold under 21 MB.</characters>
+    <without-a-text since="2026-12-28" by="the operator: an export holds everything">A row without raw_text gives, as instead, all it holds: an event its payload, as of a file kept beside a transcript (specs/adapters/contract.xml, payload.line) its path, size, time and content, bytes when it is no text; a message its content, raw, seq and emitted_at. Its chars is the length of the same written as SurrealQL, in which no character of a text and no byte is less than one: never under what is sent, so the bound of the element characters holds for it too. A row that has a text is read as before.</without-a-text>
     <costs>heads and texts are read by id, with no index and no scan: 25 to 50 ms for 1,000 heads, 20 ms for 8 MB of text (run). sessions walks the state ledger from an id on; from its first row, the whole of it, 110 ms for 6,318 rows (earlier: 624 e11).</costs>
     <limits>Each call under call_secs, connecting under connect_secs, and page_rows and read_items as they stand. A row whose shape is wrong is an error naming it. Nothing is tried again by the reader.</limits>
     <guard>CI stops a pull request that touches this crate unless its text has a line "Operator-approved:". The builder writes it only with the operator's own words of approval of this file and their date; without them it stops.</guard>
     <enough-for-version-3 proof="read, lines.rs at 3284d93c">Merged. Version 3 needs nothing more of the kernel: a page of a conversation is Reader::texts, by ids the program holds.</enough-for-version-3>
-    <enough-for-version-4 proof="read, lines.rs at 4dbd49c9">Version 4 needs nothing more of the kernel either: the feed, the search, the export and the Console's read are Reader::texts, by ids the program holds. What it cannot give stands in the element carried, not-as-it-is: a count of a table, and the content of a row that has no raw_text.</enough-for-version-4>
+    <enough-for-version-4 proof="read, lines.rs at 4dbd49c9">Version 4 needs nothing more of the kernel either: the feed, the search, the export and the Console's read are Reader::texts, by ids the program holds. What it cannot give stands in the element carried, not-as-it-is: a count of a table. The content of a row that has no raw_text it gives since 2026-12-28 (without-a-text).</enough-for-version-4>
   </kernel>
 
   <!-- ============================================================ the rules of the design -->
