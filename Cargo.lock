@@ -3691,7 +3691,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "superx-antigravity"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3708,7 +3708,7 @@ dependencies = [
 
 [[package]]
 name = "superx-claude-code"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3725,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "superx-dashboard"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -3750,7 +3750,7 @@ dependencies = [
 
 [[package]]
 name = "superx-jeffe"
-version = "1.1.0"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono",
