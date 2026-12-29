@@ -15,7 +15,7 @@ use super::words::{grouped, took};
 const OPAQUE: [&str; 2] = ["signature", "thoughtSignature"];
 /// The fields that link and stamp a line and say nothing of what happened:
 /// named at the top of the file, not written.
-const LINKS: [&str; 16] = [
+pub(super) const LINKS: [&str; 16] = [
     "type",
     "uuid",
     "parentUuid",

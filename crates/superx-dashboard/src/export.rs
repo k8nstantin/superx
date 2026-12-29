@@ -19,6 +19,7 @@ mod file;
 mod forms;
 mod marks;
 mod pieces;
+mod unwritten;
 mod words;
 
 use crate::desk::Desk;

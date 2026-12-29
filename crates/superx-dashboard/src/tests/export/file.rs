@@ -245,3 +245,26 @@ fn a_file_that_is_not_whole_never_says_that_it_is() {
         assert!(!last.contains(END), "{last}");
     }
 }
+
+#[test]
+fn the_end_names_each_field_of_a_message_that_is_not_written() {
+    let refused = r#"{"type":"user","toolRefusal":{"why":"x"},"message":{"content":"Go.","stop_reason":null}}"#;
+    let rows = [given(1, Some("user"), None, refused)];
+    let named = "fields of messages not written · 1 message.stop_reason, 1 toolRefusal\n\nend of export · 1 row · ";
+    let text = written(choices(Form::Text), &rows);
+    assert!(text.contains(named), "{text}");
+    let markdown = written(choices(Form::Markdown), &rows);
+    let named = "---\n\n**fields of messages not written** · 1 `message.stop_reason`, 1 `toolRefusal`\n\n---\n\n**end of export** · 1 row · ";
+    assert!(markdown.contains(named), "{markdown}");
+    let captured = written(choices(Form::Captured), &rows);
+    assert!(
+        captured.starts_with(&format!("{refused}\n{{\"end of export\"")),
+        "{captured}"
+    );
+    let bare = r#"{"type":"user","error":"e"}"#;
+    let whole = written(choices(Form::Text), &[given(1, Some("user"), None, bare)]);
+    assert!(
+        whole.contains("\"error\": \"e\"") && !whole.contains("not written"),
+        "{whole}"
+    );
+}
