@@ -17,7 +17,10 @@ fn each_range_begins_where_its_name_says() {
         assert_eq!(range.said(&work), said);
     }
     assert_eq!(Range::All.from(&work), work.from);
-    assert_eq!(Range::All.said(&work), "all 30 days");
+    assert_eq!(
+        Range::All.said(&work),
+        "all 30 days, since 26 November 2026"
+    );
     assert!(Range::Month.from(&work) >= work.from);
     for range in Range::EVERY {
         assert_eq!(Range::named(range.name()), Some(range));
@@ -47,4 +50,26 @@ fn the_newest_are_counted_over_every_session() {
         let wanted = from.map_or(work.from, at);
         assert_eq!(Range::Newest.from(&work), wanted, "{rows}");
     }
+}
+
+#[test]
+fn all_is_all_there_is_and_says_since_when() {
+    let mut made = Made::new();
+    made.params.days = 3_650;
+    made.reply("one", ("r1", -200 * 24 * HOUR), |_| {});
+    made.reply("one", ("r2", -10), |_| {});
+    let work = made.work(0);
+    let first_day = at(-200 * 24 * HOUR - 12 * HOUR);
+    assert_eq!(Range::All.from(&work), first_day, "the start of its day");
+    assert_eq!(work.replies.len(), 2, "the oldest reply is held");
+    let said = Range::All.said(&work);
+    assert_eq!(said, "all 200 days, since 9 June 2026");
+    assert_eq!(all(&work), "all 200 days");
+}
+
+#[test]
+fn a_first_day_is_called_so() {
+    let mut made = Made::new();
+    made.reply("one", ("r1", -10), |_| {});
+    assert_eq!(all(&made.work(0)), "the first day");
 }

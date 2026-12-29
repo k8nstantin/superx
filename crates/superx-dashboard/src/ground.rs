@@ -140,7 +140,10 @@ fn main_line<'a>(
             let newest = line.commits.first().map(|commit| commit.at);
             (newest, line.commits.len())
         });
-    let failing = known.iter().find_map(|(_, known)| known.failing.as_ref());
+    // A clone that knows nothing hides nothing while another one knows.
+    let of = |repository: &Repository| newest.is_none_or(|(chosen, _)| chosen == repository);
+    let mut asked = known.iter().filter(|(repository, _)| of(repository));
+    let failing = asked.find_map(|(_, known)| known.failing.as_ref());
     if let Some((since, why)) = failing {
         not_known.push(stale("Its main line", *since, why, work));
     } else if newest.is_none() && !repositories.is_empty() {

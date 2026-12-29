@@ -1,6 +1,6 @@
 {
   "attr_dashboard_port": 6001,
-  "attr_dashboard_days": 30,
+  "attr_dashboard_days": 3650,
   "attr_dashboard_poll_secs": 2,
   "attr_dashboard_batch_chars": 8000000,
   "attr_dashboard_catchup_pause_ms": 20,
@@ -44,6 +44,12 @@
     { "id": "claude-opus-5-5", "name": "Opus 5.5", "context": 1000000, "colour": "#da3496" },
     { "id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "context": 1000000, "colour": "#8C9BC9" },
     { "id": "claude-haiku-5-5", "name": "Haiku 5.5", "context": 1000000, "colour": "#D5DDF5" },
+    { "id": "claude-opus-5", "name": "Opus 5", "colour": "#E87CF4" },
+    { "id": "claude-opus-4-8", "name": "Opus 4.8", "colour": "#C9B458" },
+    { "id": "claude-fable-5-1", "name": "Fable 5.1", "colour": "#2E9A5B" },
+    { "id": "claude-fable-5", "name": "Fable 5", "colour": "#94AC64" },
+    { "id": "claude-sonnet-5", "name": "Sonnet 5", "colour": "#287CAC" },
+    { "id": "claude-haiku-4-5-20251001", "name": "Haiku 4.5", "colour": "#7DE8E0" },
     { "id": "gemini-4-argon", "name": "Gemini 4 Argon", "colour": "#D97B2B" },
     { "id": "gemini-4-carbon", "name": "Gemini 4 Carbon", "colour": "#F0B27E" },
     { "id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "colour": "#A85F22" }

@@ -16,7 +16,7 @@ use crate::known::Known;
 use crate::looks::Look;
 use crate::params::Params;
 use crate::product::Products;
-use crate::time::{window, Zone};
+use crate::time::Zone;
 use crate::MODULE_NAME;
 
 /// What git was asked.
@@ -114,7 +114,7 @@ impl MainLines {
             return;
         }
         let wanted = params.mainline_refs.get(&**product).map(String::as_str);
-        let from = window(self.zone, now, params.days);
+        let from = self.held.facts().from(self.zone, now, params.days);
         let asked = main_line(&*self.commands, common, wanted, from, known.last());
         let said = in_time(params.command, asked).await;
         let before = known.last().map(|line| line.tip.clone());

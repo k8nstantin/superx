@@ -184,3 +184,18 @@ fn with_another_one_size_the_same_tokens_are_another_number() {
     assert_eq!(twice.counted, "12k written");
     assert_eq!(twice.one.as_deref(), Some("11k written"));
 }
+
+#[test]
+fn a_model_no_longer_at_work_is_not_the_one_size_however_much_it_wrote() {
+    let mut made = three_models();
+    made.params.days = 3_650;
+    let long_ago = -90 * crate::made::DAY;
+    for n in 0..20 {
+        let old = text_alone("claude-opus-5", 200, 100_000);
+        made.reply("one", (&format!("old-{n}"), long_ago + n), old);
+    }
+    let work = made.work(0);
+    let old = work.sizes.models[&model("claude-opus-5")];
+    assert_eq!((old.written, old.lately), (2_000_000, 0));
+    assert_eq!(work.sizes.one, Some((model(OPUS), 3.0)));
+}

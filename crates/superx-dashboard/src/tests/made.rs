@@ -127,11 +127,14 @@ pub(crate) fn asked(reply: &str, secs: i64, command: &str) -> Asked {
 }
 
 impl Made {
+    /// A world of which the last 30 days are read, unless its test says more.
     pub(crate) fn new() -> Self {
+        let mut params = fallbacks();
+        params.days = 30;
         Self {
             facts: Facts::default(),
             outside: Outside::default(),
-            params: fallbacks(),
+            params,
         }
     }
 

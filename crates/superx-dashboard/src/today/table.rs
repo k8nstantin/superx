@@ -136,6 +136,8 @@ pub(super) fn table(page: &Page<'_, '_>) -> Table {
             }),
         }
     }
+    let from = month(page.work.zone, page.work.now);
+    let replies = tasks.iter().flat_map(|task| task.replies.iter().copied());
     Table {
         products,
         more: (more > 0).then(|| {
@@ -144,10 +146,7 @@ pub(super) fn table(page: &Page<'_, '_>) -> Table {
                 many(crate::len64(more), "more task", "more tasks")
             )
         }),
-        legend: legend(
-            page,
-            tasks.iter().flat_map(|task| task.replies.iter().copied()),
-        ),
+        legend: legend(page, replies.filter(|worked| worked.at() >= from)),
     }
 }
 

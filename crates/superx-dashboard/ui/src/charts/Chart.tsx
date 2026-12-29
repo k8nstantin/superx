@@ -14,6 +14,8 @@ export type Mark = {
   y: number
   /** The address a click on it opens, where it has its own. */
   opens?: string | null
+  /** Whether light stands around it. */
+  glows?: boolean
 }
 
 type Props = {
@@ -79,7 +81,13 @@ export function Chart({ label, width, height, marks, minWidth, opens, under, chi
       <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
         {under}
         {marks.map((one, place) => (
-          <path key={place} d={one.d} fill={one.fill} fillOpacity={place === looked?.place ? 1 : one.opacity} />
+          <path
+            key={place}
+            d={one.d}
+            fill={one.fill}
+            fillOpacity={place === looked?.place ? 1 : one.opacity}
+            className={one.glows ? 'glows' : undefined}
+          />
         ))}
         {children}
         {marks.map((one, place) => (

@@ -3,6 +3,7 @@ import type { Bands } from "./Bands";
 import type { Checks } from "./Checks";
 import type { Code } from "./Code";
 import type { Comparison } from "./Comparison";
+import type { DayClock } from "./DayClock";
 import type { Deviations } from "./Deviations";
 import type { Exposure } from "./Exposure";
 import type { Fleet } from "./Fleet";
@@ -19,6 +20,10 @@ import type { Weeks } from "./Weeks";
  * Every section.
  */
 export type Stats = { 
+/**
+ * All that is held, in words, for what counts all of it: `all 30 days`.
+ */
+held: string, 
 /**
  * Where the measures turn from right to wrong.
  */
@@ -47,6 +52,10 @@ totals: Totals,
  * The range hour by hour, or day by day.
  */
 slots: Array<Slot>, 
+/**
+ * The range as a clock, in the section Models.
+ */
+clock: DayClock, 
 /**
  * The section Code.
  */

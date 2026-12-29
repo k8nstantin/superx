@@ -177,7 +177,7 @@ pub struct Paces {
 pub struct Params {
     /// Where the page is.
     pub port: u16,
-    /// How many days back it reads.
+    /// The most days back it reads; it begins at the first line there is.
     pub days: u32,
     /// The most characters asked for at once.
     pub batch_chars: u64,
@@ -297,7 +297,7 @@ pub fn resolve(set: &HashMap<String, Value>) -> serde_json::Result<Resolved> {
     })?;
     let params = Params {
         port: from.read("port", |port| is_open_to_browsers(*port))?,
-        days: from.read("days", |days| (1..=60).contains(days))?,
+        days: from.read("days", |days| (1..=3650).contains(days))?,
         batch_chars: from.read("batch_chars", |chars| (1..=8_000_000).contains(chars))?,
         command: from.secs("command_secs", 1)?,
         paces: from.paces()?,
@@ -475,8 +475,8 @@ mod tests {
     fn every_fallback_is_of_its_shape_and_every_one_is_read() {
         let none = resolve(&HashMap::new()).expect("resolved");
         assert!(none.refused.is_empty());
-        assert_eq!((none.params.port, none.params.days), (6001, 30));
-        assert_eq!(none.params.models.len(), 8);
+        assert_eq!((none.params.port, none.params.days), (6001, 3650));
+        assert_eq!(none.params.models.len(), 14);
         // One that nothing reads is never refused.
         for name in names().expect("the names") {
             let refused = with(name, &json!({ "no": ["such", "shape"] })).refused;
@@ -492,7 +492,7 @@ mod tests {
             ("port", json!(6667)),
             ("port", json!(70_000)),
             ("days", json!(0)),
-            ("days", json!(61)),
+            ("days", json!(3651)),
             ("days", json!("30")),
             ("poll_secs", json!(0)),
             ("poll_secs", json!(1.5)),

@@ -236,3 +236,21 @@ fn what_is_not_known_of_a_product_is_said_with_why() {
         "what it said before is still there"
     );
 }
+
+#[test]
+fn a_clone_that_does_not_answer_hides_nothing_while_another_one_does() {
+    let mut made = Made::new();
+    made.products(&["kite", "kite-old"]);
+    let same = [("kite-old".to_string(), "kite".to_string())];
+    made.params.products = same.into_iter().collect();
+    made.reply("one", ("r1", -500), on("kite", "7-tail"));
+    made.main_line("kite", MainLine::made(Vec::new()));
+    made.hub("kite", Hub::default());
+    made.hub("kite-old", Hub::default());
+    let not_known = |made: &Made| grounds(&made.work(0)).remove(0).not_known;
+    made.fail("kite-old", -60, "it has no main line");
+    let of_git = |all: Vec<String>| all.into_iter().any(|one| one.starts_with("Its main line"));
+    assert!(!of_git(not_known(&made)), "the other clone answers");
+    made.fail("kite", -60, "no answer in 30 s");
+    assert!(of_git(not_known(&made)), "the one it is read from does not");
+}

@@ -23,7 +23,7 @@ use crate::today::{one_size, OneSize};
 use crate::work::{Seen, Work};
 
 /// The ranges the page can be asked for, in their order.
-pub const RANGES: [Range; 3] = [Range::Day, Range::Week, Range::Month];
+pub const RANGES: [Range; 4] = [Range::Day, Range::Week, Range::Month, Range::All];
 /// The one it opens with, as its approved design has it.
 pub const OPENS_WITH: Range = Range::Week;
 

@@ -9,9 +9,9 @@ const TEXT = 'Tokens are pieces of text. A model reads and writes in them, and e
 const END = LEFT + CHARS * WIDE
 
 /** The size of a token: the same text, cut into the tokens of each model. */
-export function Bricks({ of }: { of: Token[] }) {
+export function Bricks({ of, held }: { of: Token[]; held: string }) {
   return (
-    <Card title="The size of a token · the same text, cut by each model" span={12} of="30 days">
+    <Card title="The size of a token · the same text, cut by each model" span={12} of={held}>
       <div className="s-scroll">
         <svg className="s-bricks" viewBox={`0 0 1180 ${52 + of.length * ROW}`} role="img" aria-label="The same 100 characters of text, cut into the tokens of each model">
           <text className="s-text" x={LEFT} y="20" textLength={CHARS * WIDE} lengthAdjust="spacingAndGlyphs">

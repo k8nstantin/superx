@@ -285,7 +285,12 @@ pub fn address(origin: &str) -> String {
         Some((user, after)) if !user.contains('/') => after.to_string(),
         Some(_) | None => address,
     };
-    without_user.trim_start_matches('/').to_string()
+    // `ssh.HOST` is where a host answers when its own port is closed.
+    let address = without_user.trim_start_matches('/');
+    let host = address
+        .strip_prefix("ssh.")
+        .filter(|host| host.contains('.'));
+    host.unwrap_or(address).to_string()
 }
 
 fn last_part(address: &str) -> &str {
@@ -330,6 +335,7 @@ mod tests {
             "https://token@github.com/ann/kite",
             "ssh://git@github.com/ann/kite.git",
             "git@github.com:ann/kite.git\n",
+            "git@ssh.github.com:ann/kite.git",
         ] {
             assert_eq!(address(origin), "github.com/ann/kite", "{origin}");
             assert_eq!(on_github(origin).as_deref(), Some("ann/kite"), "{origin}");

@@ -230,7 +230,7 @@ fn legend<'r, 'a: 'r>(
 
 /// The models of `replies`, each with its colour and what it used, the most
 /// tokens written first.
-fn by_model<'r, 'a: 'r>(
+pub(crate) fn by_model<'r, 'a: 'r>(
     page: &Page<'_, '_>,
     replies: impl Iterator<Item = &'r Worked<'a>>,
 ) -> Vec<(String, (String, Sum))> {

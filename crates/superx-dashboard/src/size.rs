@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use chrono::{DateTime, Utc};
+
 use crate::facts::{Piece, Text};
 use crate::params::SizeOf;
 use crate::work::Worked;
@@ -18,6 +20,8 @@ pub struct Counted {
     pub tokens: u64,
     /// All the tokens it wrote.
     pub written: u64,
+    /// Of those, the ones of the last thirty days.
+    pub lately: u64,
     /// Whether its lines do not count the tokens of thinking: its size is
     /// "about".
     pub is_about: bool,
@@ -68,14 +72,19 @@ fn wrote_text_alone(piece: &Piece) -> bool {
 }
 
 impl Sizes {
-    /// The sizes that `replies` give, by the parameter `of`.
+    /// The sizes that `replies` give, by the parameter `of`. While that names
+    /// no model, the one size is that of the model that wrote the most since
+    /// `month`: one no longer at work is no measure for those that are.
     #[must_use]
-    pub fn of(replies: &[Worked<'_>], of: &SizeOf) -> Self {
+    pub fn of(replies: &[Worked<'_>], of: &SizeOf, month: DateTime<Utc>) -> Self {
         let mut models: BTreeMap<Option<Text>, Counted> = BTreeMap::new();
         for worked in replies {
             let piece = &worked.reply.piece;
             let counted = models.entry(worked.mind.model.clone()).or_default();
             counted.written = counted.written.saturating_add(piece.tokens.written);
+            if worked.at() >= month {
+                counted.lately = counted.lately.saturating_add(piece.tokens.written);
+            }
             if wrote_text_alone(piece) {
                 counted.replies += 1;
                 counted.chars = counted.chars.saturating_add(piece.wrote.chars);
@@ -85,13 +94,17 @@ impl Sizes {
         }
         let least = of.min_replies;
         let sized = |(model, counted): (&Option<Text>, &Counted)| {
-            Some((model.clone(), counted.size(least)?, counted.written))
+            Some((
+                model.clone(),
+                counted.size(least)?,
+                (counted.lately, counted.written),
+            ))
         };
-        let sized: Vec<(Option<Text>, f64, u64)> = models.iter().filter_map(sized).collect();
+        let sized: Vec<(Option<Text>, f64, (u64, u64))> = models.iter().filter_map(sized).collect();
         let named = sized
             .iter()
             .find(|(model, ..)| model.as_deref() == Some(of.model.as_str()));
-        let most = sized.iter().max_by_key(|(_, _, written)| *written);
+        let most = sized.iter().max_by_key(|(_, _, wrote)| *wrote);
         let one = named
             .or(most)
             .map(|(model, size, _)| (model.clone(), *size));

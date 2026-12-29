@@ -1,14 +1,16 @@
 import type { ReactNode } from 'react'
+import type { DayClock } from '../generated/DayClock'
 import type { Today } from '../generated/Today'
 import type { Weeks } from '../generated/Weeks'
 import { ArenaSection } from '../today/ArenaSection'
+import { ClockSection } from '../today/ClockSection'
 import { FlowSection } from '../today/FlowSection'
 import { YouSection } from '../today/YouSection'
 import { Judged } from './Judged'
 import { Worth } from './Worth'
 
 /** The pictures of the front: the models, the worth, the operator, and where the tokens went. */
-export function Front({ today, worth }: { today: Today | null; worth: Weeks }) {
+export function Front({ today, worth, clock }: { today: Today | null; worth: Weeks; clock: DayClock }) {
   return (
     <>
       <div className="s-place" id="models">
@@ -20,6 +22,7 @@ export function Front({ today, worth }: { today: Today | null; worth: Weeks }) {
         ) : (
           <Coming>Which model, which effort · 30 days</Coming>
         )}
+        <ClockSection clock={clock} />
       </div>
       <div className="s-pair">
         <Worth worth={worth} />

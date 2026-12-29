@@ -5,6 +5,7 @@ use chrono::NaiveDate;
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::board::month;
 use crate::days::{stop_at, Day, Days};
 use crate::ground::Ground;
 use crate::say;
@@ -229,7 +230,9 @@ fn notes(page: &Page<'_, '_>) -> Vec<String> {
         .grounds
         .iter()
         .flat_map(|ground: &Ground<'_>| ground.landings.iter().flatten());
-    let others = crate::len64(landings.filter(|landing| !landing.is_own).count());
+    let from = month(page.work.zone, page.work.now);
+    let others = landings.filter(|landing| !landing.is_own && landing.at >= from);
+    let others = crate::len64(others.count());
     let mut notes = Vec::new();
     match others {
         0 => {}

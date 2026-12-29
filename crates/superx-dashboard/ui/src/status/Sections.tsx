@@ -35,7 +35,7 @@ export function Sections({ page }: { page: Status }) {
           {failed} {today ? `The pictures are of ${today.as_of}.` : 'The pictures of the models are asked for again.'}
         </p>
       )}
-      <Front today={today} worth={stats.worth} />
+      <Front today={today} worth={stats.worth} clock={stats.clock} />
       <Tokens stats={stats} said={said} used={today?.consumption ?? null} />
       <Gauges stats={stats} said={said} />
       <Code stats={stats} said={said} />
@@ -43,7 +43,7 @@ export function Sections({ page }: { page: Status }) {
       <Deviations stats={stats} said={said} />
       <Fleet stats={stats} said={said} work={today?.table ?? null} />
       <Productivity stats={stats} said={said} />
-      <Comparison of={stats.comparison} tokens={stats.tokens} />
+      <Comparison of={stats.comparison} tokens={stats.tokens} held={stats.held} />
       <History history={stats.history} />
       <Systems stats={stats} />
     </>

@@ -210,7 +210,7 @@ impl Reading {
             let is_full = self.reader.is_full(page.len());
             self.page(lines, &page, turn).await?;
             self.place.of(lines).reached(last, turn.now);
-            self.how_far(lines, page.last().map(|head| head.at), turn.now);
+            self.how_far(lines, &page, turn.now);
             if !is_full {
                 return Ok(());
             }
@@ -366,7 +366,7 @@ impl Reading {
             }
             let left = &mut self.left;
             let wait = left.leave(lines, *wanted, Why::NoSession, turn.now, pace);
-            if !sorted.files.contains(&wanted.id) {
+            if !sorted.beside.contains(&wanted.id) {
                 *waits.entry(wait).or_default() += 1;
             }
         }
@@ -443,11 +443,12 @@ impl Reading {
     }
 
     /// Notes how far the first read is, while it goes on.
-    fn how_far(&mut self, lines: Lines, at: Option<DateTime<Utc>>, now: DateTime<Utc>) {
-        let (Some(first), Some(at)) = (&mut self.first, at) else {
+    fn how_far(&mut self, lines: Lines, page: &[LineHead], now: DateTime<Utc>) {
+        let (Some(first), [oldest, .., last] | [oldest @ last]) = (&mut self.first, page) else {
             return;
         };
-        let far = first::how_far(lines, at, (self.from, now));
+        let since = first.since(oldest.at);
+        let far = first::how_far(lines, last.at, (since, now));
         self.held.note(|going| going.first_read = Some(far));
         first.log_tenth(far, self.days);
     }
@@ -473,7 +474,7 @@ fn log_kept_back((wait, rows): (Duration, u64)) {
 }
 
 fn log_of_none(rows: u64) {
-    tracing::info!(target: MODULE_NAME, rows, "files an agent keeps for itself, and notes of their capture, are of no session: they are in the counts of rows and in no conversation");
+    tracing::info!(target: MODULE_NAME, rows, "lines that give no facts, as the files an agent keeps for itself, are of no session: they are in the counts of rows and in no conversation");
 }
 
 fn log_unreadable(kind: &str) {

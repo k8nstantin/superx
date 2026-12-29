@@ -274,7 +274,7 @@ pub fn numbers(page: &Page<'_, '_>, lit: &[Lit], totals: &Totals) -> Vec<Number>
         .filter(|seen| seen.state == State::Running);
     let running = format!("{} running", count(crate::len64(running.count())));
     let sessions = count(crate::len64(work.sessions.len()));
-    let sessions = format!("{sessions} sessions in {} days", work.params.days);
+    let sessions = format!("{sessions} sessions in {} days", work.days().max(1));
     let capture = lit.iter().find(|lit| lit.name == "Capture");
     let (Num(active), Num(hours)) = (totals.active_hours, totals.hours);
     vec![

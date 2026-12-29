@@ -7,6 +7,8 @@ use crate::time::{last_days, Zone};
 
 /// The last 24 hours.
 pub const LAST_DAY: TimeDelta = TimeDelta::hours(24);
+/// The hours on the face of the clock.
+pub const HOURS: u32 = 24; // skill-allow: §9-const — a day has 24
 /// The last 7 days.
 pub const WEEK: TimeDelta = TimeDelta::days(7);
 /// The time the replies on a card of a session are of.
@@ -15,6 +17,8 @@ pub const CARD_SPAN: TimeDelta = TimeDelta::hours(2);
 pub const CARD_BAR: TimeDelta = TimeDelta::minutes(5);
 /// The part of an hour an agent's time is counted by.
 pub const SLOT: TimeDelta = TimeDelta::minutes(10);
+/// One bar of the clock.
+pub const CLOCK_SLOT: TimeDelta = TimeDelta::minutes(15);
 /// The least of the operator's time a day's ratio is made of.
 pub const LEAST_OF_YOURS: TimeDelta = TimeDelta::minutes(15);
 /// The days of a page's longest span, today among them.

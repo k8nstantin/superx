@@ -64,6 +64,7 @@ async fn a_row_that_lands_ten_seconds_late_behind_newer_ones_is_read_once() {
 #[tokio::test(start_paused = true)]
 async fn rows_from_the_first_moment_of_the_window_on_are_read_and_none_before() {
     let mut rig = Rig::new().await;
+    rig.set("days", json!(30)).await;
     let first = at(-30 * 86_400 - 12 * 3600);
     rig.store.message(
         1,
@@ -284,14 +285,27 @@ async fn a_parameter_set_while_it_runs_is_in_force_from_the_next_pass_on() {
     rig.set("poll_secs", json!("often")).await;
     reading.pass(at(4)).await.unwrap();
     let resolved = rig.held.params();
-    assert_eq!((resolved.params.days, resolved.refused.len()), (30, 2));
+    assert_eq!((resolved.params.days, resolved.refused.len()), (3650, 2));
     assert_eq!(resolved.params.paces.passes.every.as_secs(), 2);
     assert_eq!(replies(&rig), 2);
 }
 
 #[tokio::test(start_paused = true)]
+async fn everything_captured_is_read_while_no_days_are_set() {
+    let mut rig = Rig::new().await;
+    let old = -400 * 86_400;
+    rig.store.message(1, at(old), &reply("old", old, 1));
+    rig.store.message(1, at(-100), &reply("new", -100, 1));
+    let mut reading = rig.begin().await;
+    reading.pass(at(0)).await.unwrap();
+    reading.pass(at(86_400)).await.unwrap();
+    assert_eq!(replies(&rig), 2, "and nothing of it goes");
+}
+
+#[tokio::test(start_paused = true)]
 async fn facts_older_than_the_window_go_within_an_hour() {
     let mut rig = Rig::new().await;
+    rig.set("days", json!(30)).await;
     let old = -30 * 86_400;
     rig.store.message(1, at(old), &reply("old", old, 1));
     rig.store.message(1, at(-100), &reply("new", -100, 1));
