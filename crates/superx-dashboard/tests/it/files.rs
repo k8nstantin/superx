@@ -5,7 +5,7 @@
 use axum::http::StatusCode;
 use axum::Router;
 use serde_json::{json, Value as Json};
-use superx_jeffe::value::Uuid;
+use superx_jeffe::value::{Object, Uuid, Value};
 use superx_jeffe::{Call, Lines};
 
 use crate::gate::Act;
@@ -86,6 +86,56 @@ async fn an_export_holds_every_row_byte_for_byte_a_question_at_a_time() {
         .made()
         .iter()
         .all(|call| matches!(call, Call::Texts | Call::Connect)));
+}
+
+fn object(fields: &[(&str, Value)]) -> Object {
+    let mut object = Object::new();
+    for (name, value) in fields {
+        object.insert(*name, value.clone());
+    }
+    object
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_beside_the_conversation_and_a_note_are_in_every_export_and_are_found() {
+    let mut rig = Rig::new().await;
+    rig.store.message(1, at(-200), &line(1));
+    let text = |text: &str| Value::String(text.into());
+    let file = |path: &str, content: Value| {
+        let kept = object(&[("path", text(path)), ("content", content)]);
+        object(&[("kind", text("file")), ("line", Value::Object(kept))])
+    };
+    let of_a_file = ("transcript_event", Some("file"));
+    let long = "The whole OUTPUT.\n".repeat(1_000);
+    rig.store
+        .without_text(at(-150), of_a_file, file("a.txt", text(&long)));
+    let bytes = Value::Bytes(vec![0, 1, 255].into());
+    rig.store
+        .without_text(at(-140), of_a_file, file("b.png", bytes));
+    let note = object(&[("error", text("a cut line"))]);
+    rig.store
+        .without_text(at(-130), ("capture_error", None), note);
+    let mut reading = rig.begin().await;
+    while rig.held.going().first_read.is_some() {
+        reading.pass(at(0)).await.unwrap();
+    }
+    assert_eq!(rig.held.facts().aside.without_text, 0);
+    let router = pages(&rig, clock());
+    for form in ["txt", "md", "jsonl"] {
+        let whole = text_of(ask(&router, get(&export(form))).await).await;
+        assert_eq!(whole.matches("The whole OUTPUT.").count(), 1_000, "{form}");
+        for held in ["a.txt", "b.png", "AAH/", "a cut line"] {
+            assert!(whole.contains(held), "{form} {held}");
+        }
+        let last = whole.lines().last().unwrap();
+        assert!(
+            last.contains("4 rows") && !last.contains("left out"),
+            "{last}"
+        );
+    }
+    let find = "/api/find?q=whole+output&everything=true&session=claude_code/one";
+    let found = json_of(ask(&router, get(find)).await).await;
+    assert_eq!(found["hits"].as_array().unwrap().len(), 1, "{found}");
 }
 
 #[tokio::test(start_paused = true)]

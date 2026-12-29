@@ -62,6 +62,8 @@ pub(super) enum Piece {
     Other { label: String, json: Json },
     /// What a call was given or gave, as the program keeps it for itself.
     Tool { label: String, json: Json },
+    /// What a file beside the conversation held; bytes in base64.
+    File { text: String, is_text: bool },
     /// The other fields of a line, on one line at its end.
     Record(Json),
 }
@@ -442,6 +444,7 @@ pub(super) fn line(kind: &str, json: &Json, calls: &mut Calls) -> (String, Vec<P
         | Piece::Note(_)
         | Piece::Other { .. }
         | Piece::Tool { .. }
+        | Piece::File { .. }
         | Piece::Record(_)) => other,
     };
     let pieces = line.pieces.0.into_iter().map(as_it_is).collect();

@@ -40,6 +40,26 @@ fn a_line_that_is_not_of_its_form_is_shown_as_it_is_written() {
 fn a_row_without_a_text_is_said_and_another_kind_is_shown_whole() {
     let empty = shown(None, "claude_code", true, None);
     assert_eq!(empty.parts[0].name.as_deref(), Some(NO_TEXT));
+    let aside = |kind, line| {
+        let from = Source {
+            agent: "claude_code",
+            kind: Some(kind),
+            is_talk: false,
+        };
+        taken(Some(line), from, &[], None).parts.remove(0)
+    };
+    let line = r#"{"line":{"path":"p/a.txt","content":"one\ntwo"}}"#;
+    let file = aside("file", line);
+    let said = (file.name.as_deref(), file.said.as_deref());
+    assert_eq!(said, (Some(KEPT), Some("p/a.txt")));
+    assert_eq!(file.words.text, "one\ntwo");
+    let odd = aside("file", "{}");
+    assert_eq!(
+        (odd.name.as_deref(), &*odd.words.text),
+        (Some(PUT_IN), "{}")
+    );
+    let note = aside("capture_error", "{}");
+    assert_eq!(note.name.as_deref(), Some(NOTED));
     let line = "{\"type\":\"progress\",\"n\":1}";
     let other = shown(Some(line), "claude_code", false, Some(5));
     assert_eq!(other.parts[0].who, Who::Program);

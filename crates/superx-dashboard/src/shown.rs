@@ -10,14 +10,19 @@ use serde_json::Value as Json;
 use ts_rs::TS;
 
 use crate::facts::Text;
+use crate::instead::{is_note, Kept, FILE};
 use crate::params::Refusal;
 use crate::who::{Who, Whos};
 use crate::{shown_antigravity, shown_claude};
 
 /// What stands beside a line that is not of the form it should have.
 const NOT_READ: &str = "not read as a line";
-/// What stands beside a row that holds no text.
-const NO_TEXT: &str = "a row without a text";
+/// What stands beside a row that holds neither a text nor anything else.
+const NO_TEXT: &str = "a row that holds nothing";
+/// What stands beside a file, before its path.
+const KEPT: &str = "a file the agent keeps beside the conversation";
+/// What stands beside what the capture noted.
+const NOTED: &str = "a note of the capture";
 /// What stands beside a line the agent's program put in.
 pub(crate) const PUT_IN: &str = "put in by the agent's program";
 /// The field of a call that stands beside its tool, and so not again below.
@@ -282,8 +287,7 @@ pub(crate) fn taken(
         return alone(Form::put_in(NO_TEXT, from.kind, Words::none()), "", most);
     };
     if !from.is_talk {
-        let form = Form::put_in(PUT_IN, from.kind, Words::whole_line());
-        return alone(form, line, most);
+        return beside(from.kind, line, most);
     }
     let apart = |forms: Forms<'_>| Taken {
         reply: forms.reply,
@@ -307,6 +311,25 @@ pub(crate) fn taken(
         let form = Form::put_in(NOT_READ, from.kind, Words::whole_line());
         alone(form, line, most)
     })
+}
+
+/// A row that is not of the conversation: a file with what it held, else the
+/// whole line.
+fn beside(kind: Option<&str>, line: &str, most: Option<usize>) -> Taken {
+    let json = match kind {
+        Some(FILE) => serde_json::from_str::<Json>(line).ok(),
+        _ => None,
+    };
+    if let Some(file) = json.as_ref().and_then(Kept::of) {
+        let form = Form::put_in(KEPT, Some(file.path), Words::said(file.content));
+        return alone(form, line, most);
+    }
+    let label = if kind.is_some_and(is_note) {
+        NOTED
+    } else {
+        PUT_IN
+    };
+    alone(Form::put_in(label, kind, Words::whole_line()), line, most)
 }
 
 /// A line that is one part.

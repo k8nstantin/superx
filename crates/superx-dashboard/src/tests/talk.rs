@@ -21,11 +21,13 @@ fn texts(lines: &[(i64, serde_json::Value)]) -> HashMap<Uuid, LineText> {
         line["timestamp"] = json!(at(*n));
         let text = LineText {
             id: row(*n),
+            event: None,
             session: None,
             key: None,
             role: None,
             kind: None,
             text: Some(line.to_string()),
+            instead: None,
         };
         (row(*n), text)
     };

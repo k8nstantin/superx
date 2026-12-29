@@ -14,7 +14,7 @@
 //!   begins, [`batches`] which rows it asks for together, [`left`] those it
 //!   asks for again, [`first`] how far a start has read, [`names`] whose a
 //!   line is; [`held`] is what the loops
-//!   share; [`claude`] and [`antigravity`] turn a line into [`facts`], each
+//!   share; [`instead`] gives a row without a text one; [`claude`] and [`antigravity`] turn a line into [`facts`], each
 //!   the only file that knows its agent's fields, [`counts`] finds the tests a
 //!   text reports, [`did`] what a call changes, looks at and ships;
 //! - what is not in the lines: [`product`] which product and task a line is
@@ -68,6 +68,7 @@ pub mod held;
 pub mod http;
 pub mod hub;
 pub mod instance;
+pub mod instead;
 pub mod known;
 pub mod labels;
 pub mod landings;

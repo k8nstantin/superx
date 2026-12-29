@@ -13,6 +13,7 @@ use superx_jeffe::LineText;
 
 use super::antigravity;
 use super::forms::Writing;
+use super::kept::kept;
 use super::marks::{Asked, Beside, Mind, Place};
 use super::pieces::{line, Calls, Piece, Pieces};
 use super::record::beside;
@@ -28,9 +29,8 @@ use crate::say::{count, many, Clock};
 const END: &str = "end of export";
 /// The words the last line of any other begins with.
 const NOT_WHOLE: &str = "export not whole";
-/// What the rows are whose content the kernel's reader does not give.
-const WITHOUT_TEXT: &str =
-    "whose content this program cannot read (files saved beside the transcript, notes of the capture)";
+/// What the rows are that have neither a text nor anything else.
+const HOLD_NOTHING: &str = "that hold nothing";
 /// The line of Claude Code that begins a request.
 const REQUESTS: [&str; 3] = ["api-request-shape", "api-request-blob", "api-request"];
 
@@ -52,7 +52,7 @@ pub(super) struct About {
 /// What was left out, and why.
 #[derive(Debug, Clone, Copy, Default)]
 struct LeftOut {
-    without_text: u64,
+    empty: u64,
     not_given: u64,
     without_words: u64,
 }
@@ -162,7 +162,7 @@ impl File {
     fn facts(&self) -> Vec<(&'static str, String)> {
         let holds = match self.choices.include {
             Include::Conversation => "the conversation: every message, and every attachment, system line and pull request, each where it happened, the oldest first",
-            Include::Everything => "everything: every captured line of the session, each where it happened, the oldest first",
+            Include::Everything => "everything: every captured line of the session, every file the agent kept beside it and every note of its capture, each where it happened, the oldest first",
         };
         let tools = match self.choices.tools {
             Tools::Full => "tool calls and output in full".to_string(),
@@ -200,7 +200,7 @@ impl File {
     pub(super) fn row(&mut self, place: &places::Place, given: Option<&LineText>) {
         let Some(text) = given.and_then(|given| given.text.as_deref()) else {
             if place.chars == 0 {
-                self.left_out.without_text += 1;
+                self.left_out.empty += 1;
             } else {
                 self.left_out.not_given += 1;
             }
@@ -343,6 +343,9 @@ impl File {
         if REQUESTS.contains(&kind) {
             self.close();
         }
+        if let Some(beside) = kept(kind, json) {
+            return beside;
+        }
         if *self.about.session.agent == *"antigravity" {
             return (kind.to_string(), antigravity::line(json));
         }
@@ -393,11 +396,11 @@ impl File {
             format!(" ({})", roles.join(", "))
         };
         said.push(many(messages, "message", "messages") + &by);
-        said.push(many(self.lines, "transcript line", "transcript lines"));
+        said.push(many(self.lines, "other row", "other rows"));
         said.push(many(self.chars, "character", "characters"));
         let left = self.left_out;
         let why = [
-            (left.without_text, WITHOUT_TEXT),
+            (left.empty, HOLD_NOTHING),
             (left.not_given, "the database did not give"),
             (left.without_words, "without the words"),
             (self.about.other_kinds, "of kinds that were not asked for"),

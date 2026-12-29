@@ -3,8 +3,10 @@
 use superx_jeffe::value::Uuid;
 use superx_jeffe::{LineHead, Lines};
 
+use crate::instead::{kind_of_head, CAPTURE_ERROR};
+
 /// The event an adapter writes for a line that is not of a conversation.
-const TRANSCRIPT_EVENT: &str = "transcript_event";
+pub const TRANSCRIPT_EVENT: &str = "transcript_event";
 /// The kinds of such lines that give facts.
 const KINDS: [&str; 3] = ["attachment", "system", "pr-link"];
 
@@ -17,13 +19,25 @@ pub struct Wanted {
     pub chars: u64,
 }
 
-/// Whether a row holds a line of a session: a conversation has a place for it.
+/// Whether a row holds a line of a session, or a note of its capture: a
+/// conversation has a place for it.
 #[must_use]
 pub fn is_wanted(lines: Lines, head: &LineHead) -> bool {
     match lines {
         Lines::Message => true,
-        Lines::Event => head.event.as_deref() == Some(TRANSCRIPT_EVENT),
+        Lines::Event => {
+            let of_a_session = [TRANSCRIPT_EVENT, CAPTURE_ERROR];
+            head.event
+                .as_deref()
+                .is_some_and(|event| of_a_session.contains(&event))
+        }
     }
+}
+
+/// Whether the line of this row gives facts.
+#[must_use]
+pub fn gives_facts(lines: Lines, head: &LineHead) -> bool {
+    is_wanted(lines, head) && is_of_talk(kind_of_head(head))
 }
 
 /// Whether a line gives facts, and is of the conversation: every message, and
@@ -123,6 +137,10 @@ mod tests {
             Lines::Event,
             &head(Some("transcript_event"), None)
         ));
+        // A note of the capture is of the session, and gives no facts.
+        let note = head(Some("capture_error"), None);
+        assert!(is_wanted(Lines::Event, &note) && !gives_facts(Lines::Event, &note));
+        assert!(gives_facts(Lines::Message, &head(None, None)));
         for (event, kind) in [
             (Some("message_captured"), Some("system")),
             (None, Some("system")),

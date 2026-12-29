@@ -22,11 +22,13 @@ fn line(text: &str) -> (Place, LineText) {
     };
     let given = LineText {
         id: place.id,
+        event: None,
         session: None,
         key: None,
         role: None,
         kind: None,
         text: Some(line.to_string()),
+        instead: None,
     };
     (place, given)
 }

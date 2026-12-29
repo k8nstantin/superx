@@ -106,6 +106,10 @@ impl Writing<'_> {
             Piece::Tool { label, json } => {
                 format!("    {label}:\n{}", self.text_of(&pretty(json), label))
             }
+            Piece::File { text, is_text } => {
+                let label = content(*is_text);
+                format!("    {label}:\n{}", self.text_of(text, label))
+            }
             Piece::Record(json) => format!("    record: {json}\n"),
         }
     }
@@ -194,10 +198,15 @@ impl Writing<'_> {
                 let held = self.markdown_of(&pretty(json), "json", label);
                 format!("**{label}**\n\n{held}")
             }
+            Piece::File { text, is_text } => self.markdown_file(text, content(*is_text)),
             Piece::Record(json) => {
                 format!("**record**\n\n{}\n", fenced(&json.to_string(), "json"))
             }
         }
+    }
+
+    fn markdown_file(&self, text: &str, label: &str) -> String {
+        format!("**{label}**\n\n{}", self.markdown_of(text, "text", label))
     }
 
     fn markdown_of(&self, text: &str, info: &str, what: &str) -> String {
@@ -250,6 +259,15 @@ fn ended(is_error: bool) -> &'static str {
         "error"
     } else {
         "no error"
+    }
+}
+
+/// What is said of what a file held.
+fn content(is_text: bool) -> &'static str {
+    if is_text {
+        "content"
+    } else {
+        "content, bytes in base64"
     }
 }
 

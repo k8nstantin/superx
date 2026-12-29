@@ -9,6 +9,7 @@ use superx_jeffe::value::Uuid;
 use superx_jeffe::{LineText, Lines, Reader};
 use tokio::sync::Semaphore;
 
+use crate::instead::with_text;
 use crate::places::Place;
 use crate::{Error, Result};
 
@@ -34,6 +35,20 @@ impl Turn {
         let _mine = self.0.acquire().await.map_err(|_closed| Error::NoTurn)?;
         Ok(call.await)
     }
+}
+
+/// `lines` by their ids, each with a text: what a row holds instead can be a
+/// file of many megabytes, so it is written on a thread that may be kept busy.
+async fn with_texts(lines: Vec<LineText>) -> Result<HashMap<Uuid, LineText>> {
+    let by_id = move || {
+        let lines = lines.into_iter().map(with_text);
+        lines.map(|line| (line.id, line)).collect()
+    };
+    let done = tokio::task::spawn_blocking(by_id).await;
+    done.map_err(|source| Error::Broken {
+        what: "reading what rows without a text hold",
+        source,
+    })
 }
 
 /// Asks for the texts a page shows, over a connection of its own: made with
@@ -63,8 +78,9 @@ impl Desk {
         self.first.most_texts()
     }
 
-    /// The texts of these rows, by their ids: one call, by id, for each of the
-    /// two tables they are in. A row without a text is not asked for.
+    /// The texts of these rows, by their ids, or what they hold instead: one
+    /// call, by id, for each of the two tables they are in. A row that holds
+    /// nothing is not asked for.
     ///
     /// # Errors
     ///
@@ -82,7 +98,7 @@ impl Desk {
                 continue;
             }
             let given = self.turn.of(self.ask(lines, &ids)).await??;
-            texts.extend(given.into_iter().map(|text| (text.id, text)));
+            texts.extend(with_texts(given).await?);
         }
         Ok(texts)
     }

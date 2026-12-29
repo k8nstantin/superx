@@ -7,9 +7,7 @@ use superx_jeffe::{LineText, NamedSession};
 
 use crate::facts::SessionName;
 use crate::held::Owned;
-
-/// The kind of a row that is a file an agent keeps, whole.
-const FILE: &str = "file";
+use crate::instead::{kind_of, CAPTURE_ERROR, FILE};
 
 /// Whose a line is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,12 +27,12 @@ pub struct Sorted {
     pub owned: Vec<Owned>,
     /// How many are of sessions whose names say no agent.
     pub unnamed: u64,
-    /// How many are files an agent keeps for itself, as its memory: they are
-    /// of no session.
+    /// How many are files an agent keeps for itself, as its memory, and notes
+    /// of their capture: they are of no session.
     pub of_none: u64,
     /// The rows of all these.
     pub read: HashSet<Uuid>,
-    /// Files whose owner has no name so far: most likely they are of no
+    /// Files, and notes of their capture, whose owner has no name so far: most likely they are of no
     /// session.
     pub files: HashSet<Uuid>,
 }
@@ -83,13 +81,14 @@ impl Names {
 
 impl Names {
     /// Sorts the texts of a batch. A session has its name before its first row
-    /// is written: a file whose owner has none when it is asked for again,
+    /// is written: such a file whose owner has none when it is asked for again,
     /// which `is_again` says, is of no session.
     #[must_use]
     pub fn sort(&self, texts: Vec<LineText>, is_again: impl Fn(Uuid) -> bool) -> Sorted {
         let mut sorted = Sorted::default();
         for line in texts {
-            let is_file = line.kind.as_deref() == Some(FILE);
+            let kind = kind_of(line.event.as_deref(), line.kind.as_deref());
+            let is_file = matches!(kind, Some(FILE | CAPTURE_ERROR));
             let id = line.id;
             match self.whose(&line) {
                 Whose::Session(session) => sorted.owned.push(Owned { session, line }),

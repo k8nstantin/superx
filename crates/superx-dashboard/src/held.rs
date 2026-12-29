@@ -19,7 +19,7 @@ use crate::places::{Place, Places};
 use crate::shown::Stamp;
 use crate::signs::Signs;
 use crate::who::Who;
-use crate::{antigravity, claude, Error, Result};
+use crate::{antigravity, claude, instead, Error, Result};
 
 /// The kind of a line that says none.
 const MESSAGE: &str = "message";
@@ -45,6 +45,17 @@ pub struct Owned {
     pub session: SessionName,
     /// The line.
     pub line: LineText,
+}
+
+/// `lines`, each with a text: a row that has none, with what it holds instead.
+/// Computation, for a thread that may be kept busy.
+#[must_use]
+pub fn with_texts(lines: Vec<Owned>) -> Vec<Owned> {
+    let with_text = |Owned { session, line }| Owned {
+        session,
+        line: instead::with_text(line),
+    };
+    lines.into_iter().map(with_text).collect()
 }
 
 /// What is shared.

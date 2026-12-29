@@ -12,10 +12,10 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use superx_jeffe::value::{RecordId, Uuid};
 use superx_jeffe::{Kernel, LineHead, LineText, Lines, Reader};
 
-use crate::batches::{batches, is_of_talk, is_wanted, kind, Wanted};
+use crate::batches::{batches, gives_facts, is_wanted, kind, Wanted};
 use crate::cursor::Cursor;
 use crate::first::{self, Amount, First};
-use crate::held::Held;
+use crate::held::{with_texts, Held};
 use crate::left::{Left, Why};
 use crate::names::{Names, Whose};
 use crate::time::{window, Zone};
@@ -231,9 +231,7 @@ impl Reading {
         }
         // The lines of the conversation are counted by their own time, when
         // they are read; every other row here, by the time it was written.
-        let is_other =
-            |head: &&&LineHead| !(is_wanted(lines, head) && is_of_talk(head.kind.as_deref()));
-        let others = new.iter().filter(is_other);
+        let others = new.iter().filter(|head| !gives_facts(lines, head));
         self.held
             .count_rows(others.map(|head| (head.at, kind(head))));
         let rows = crate::len64(new.len());
@@ -350,7 +348,7 @@ impl Reading {
         self.count(turn, |amount| amount.add(batch));
         let (owned, unnamed) = (sorted.owned, sorted.unnamed);
         let unreadable = self
-            .aside(move |held| held.put(lines, &owned, unnamed))
+            .aside(move |held| held.put(lines, &with_texts(owned), unnamed))
             .await?;
         for kind in unreadable {
             self.warn_once_a_day(kind, turn.now);
@@ -475,7 +473,7 @@ fn log_kept_back((wait, rows): (Duration, u64)) {
 }
 
 fn log_of_none(rows: u64) {
-    tracing::info!(target: MODULE_NAME, rows, "files an agent keeps for itself are of no session: they are in the counts of rows and in no conversation");
+    tracing::info!(target: MODULE_NAME, rows, "files an agent keeps for itself, and notes of their capture, are of no session: they are in the counts of rows and in no conversation");
 }
 
 fn log_unreadable(kind: &str) {

@@ -48,11 +48,13 @@ fn given(
     };
     let line = LineText {
         id: place.id,
+        event: None,
         session: None,
         key: None,
         role: role.map(ToString::to_string),
         kind: kind.map(ToString::to_string),
         text: Some(text.to_string()),
+        instead: None,
     };
     (place, line)
 }
@@ -118,7 +120,7 @@ fn a_conversation_as_plain_text_line_for_line() {
     (no content captured)
     record: {\"type\":\"system\"}
 
-end of export · 5 rows · 4 messages (2 assistant, 2 user) · 1 transcript line · CHARS characters · rows left out: 3 of kinds that were not asked for
+end of export · 5 rows · 4 messages (2 assistant, 2 user) · 1 other row · CHARS characters · rows left out: 3 of kinds that were not asked for
 ";
     let rows = talk();
     let chars: usize = rows
@@ -255,9 +257,60 @@ fn every_row_that_is_not_written_is_counted_with_its_reason() {
     assert_eq!(file.rows(), 1);
     file.foot();
     let whole = file.take();
-    let why = "rows left out: 1 whose content this program cannot read (files saved beside the transcript, notes of the capture), 1 the database did not give, 1 without the words, 3 of kinds that were not asked for\n";
+    let why = "rows left out: 1 that hold nothing, 1 the database did not give, 1 without the words, 3 of kinds that were not asked for\n";
     assert!(whole.ends_with(why), "{whole}");
     assert!(whole.contains("a kite") && !whole.contains("a string"));
+}
+
+#[test]
+fn a_file_beside_the_conversation_is_in_every_form_and_obeys_the_choice_for_tools() {
+    let line = |content: Json| {
+        json!({ "kind": "file", "session": "s", "file": "/p/v1", "line": { "type": "file",
+            "path": "v2", "bytes": 90_001, "modified": "v3", "content": content } })
+    };
+    let texts = line(json!("one\n```\ntwo\n"));
+    let bytes = line(json!({ "base64": "AAEC" }));
+    let note = json!({ "source": "v4", "error": "v5" });
+    let rows = |agent_kind: &[(&str, &Json)]| -> Vec<_> {
+        let row = |(kind, json): &(&str, &Json)| given(1, None, Some(kind), &json.to_string());
+        agent_kind.iter().map(row).collect()
+    };
+    let rows = rows(&[("file", &texts), ("file", &bytes), ("capture_error", &note)]);
+    let plain = written(choices(Form::Text), &rows);
+    assert!(
+        plain.contains("[file · v2 · ")
+            && plain.contains("        one\n        ```\n        two\n"),
+        "{plain}"
+    );
+    let marked = written(choices(Form::Markdown), &rows);
+    assert!(
+        marked.contains("````text\none\n```\ntwo\n````\n"),
+        "{marked}"
+    );
+    for whole in [plain, marked] {
+        for value in [
+            "/p/v1",
+            "90001",
+            "v3",
+            "bytes in base64",
+            "AAEC",
+            "v4",
+            "v5",
+        ] {
+            assert!(whole.contains(value), "{value} is not in\n{whole}");
+        }
+        assert!(!whole.contains("rows left out: 1"), "{whole}");
+    }
+    let captured = written(choices(Form::Captured), &rows);
+    let lines: Vec<Json> = captured
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines[..3], [texts, bytes, note]);
+    let mut without = choices(Form::Text);
+    without.tools = Tools::Out;
+    let without = written(without, &rows);
+    assert!(without.contains("(content left out, 3 lines)"), "{without}");
 }
 
 #[test]
