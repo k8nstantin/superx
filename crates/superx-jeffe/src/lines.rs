@@ -29,18 +29,15 @@ use crate::types::SESSION_DESCRIPTOR;
 // A row without a text is measured by all it holds, written as text: that is
 // never shorter than what it holds, each character of a text being at least
 // one there and each byte two.
-const MESSAGE_HEADS: &str = concat!(
-    "SELECT id, valid_from AS at, ",
+const MESSAGE_HEADS: &str =
     // skill-allow: §14-cast — the cast's text is only measured, for the caller's budget; no value is read from it
-    "string::len(raw_text ?? <string> $this) AS chars ",
-    "FROM type::record('message', $after>..) LIMIT $limit",
-);
-const EVENT_HEADS: &str = concat!(
-    "SELECT id, valid_from AS at, lifecycle_event AS event, payload.kind AS kind, ",
+    "SELECT id, string::len(raw_text ?? <string> $this) AS chars, valid_from AS at \
+     FROM type::record('message', $after>..) LIMIT $limit";
+const EVENT_HEADS: &str =
     // skill-allow: §14-cast — as above: measured in the database, never sent
-    "string::len(payload.raw_text ?? <string> (payload ?? '')) AS chars ",
-    "FROM type::record('telemetry_stream', $after>..) LIMIT $limit",
-);
+    "SELECT id, string::len(payload.raw_text ?? <string> (payload ?? '')) AS chars, \
+     valid_from AS at, lifecycle_event AS event, payload.kind AS kind \
+     FROM type::record('telemetry_stream', $after>..) LIMIT $limit";
 const MESSAGE_TEXTS: &str = "SELECT id, session, role, raw_text AS text, \
      IF type::is_string(raw_text) THEN NONE ELSE \
      { content: content, raw: raw, seq: seq, emitted_at: emitted_at } END AS instead \
