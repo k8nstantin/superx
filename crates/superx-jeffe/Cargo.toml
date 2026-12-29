@@ -19,9 +19,6 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# The old kernel, for the one test that writes each kind of row with both
-# and compares them. It goes when the old crate goes.
-superx-kernel = { path = "../superx-kernel" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 

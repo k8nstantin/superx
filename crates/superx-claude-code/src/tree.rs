@@ -92,38 +92,6 @@ impl Place {
         })
     }
 
-    /// The file at `path`, its project not known: what [`Place::of`] says of
-    /// it, unless a folder above the project is itself named as a session or
-    /// as the subagents' folder is.
-    #[must_use]
-    pub fn by_path_alone(kind: Kind, path: &Path) -> Option<Self> {
-        let folder = path.parent()?;
-        let is_session = |above: &Path, next: Option<&OsStr>| match kind {
-            Kind::Transcript => next.is_some_and(|n| n == SUBAGENTS),
-            Kind::Side => above.file_name().is_some_and(is_uuid),
-        };
-        let mut found = None;
-        let mut below = None;
-        // Upwards, so that the last one found is the topmost.
-        for above in folder.ancestors() {
-            if is_session(above, below) {
-                found = above.file_name().zip(above.parent());
-            }
-            below = above.file_name();
-        }
-        let (owner, project) = match (found, kind) {
-            (Some((name, project)), _) => (session(name), project),
-            (None, Kind::Transcript) => (session(path.file_stem()?), folder),
-            (None, Kind::Side) => (Owner::Agent, folder),
-        };
-        Some(Self {
-            owner,
-            kind,
-            project: project.to_path_buf(),
-            path: path.to_path_buf(),
-        })
-    }
-
     /// The path as the database and the log hold it.
     #[must_use]
     pub fn key(&self) -> String {
@@ -539,15 +507,12 @@ mod tests {
     }
 
     #[test]
-    fn a_path_alone_says_the_same_owner_as_the_path_in_its_project() {
+    fn a_path_in_its_project_says_its_kind_and_its_owner() {
         for (at, kind, session) in cases() {
             let project = Path::new("/r/projects/-proj");
             let path = project.join(&at);
             let of = Place::of(project, &path).expect("in there");
             assert_eq!((of.kind, of.owner.session()), (kind, session), "{at}");
-            let alone = Place::by_path_alone(kind, &path).expect("a file");
-            assert_eq!(alone.owner, of.owner, "{at}");
-            assert_eq!(alone.locator(), of.locator(), "{at}");
         }
         assert!(Place::of(Path::new("/a"), Path::new("/b/c")).is_none());
     }

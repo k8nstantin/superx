@@ -2,18 +2,18 @@
 # Starts, stops and shows the programs of a SuperX instance: one of them, or
 # all of them in the order they need each other.
 #
-#   tools/superx.sh start             all: the database, the kernel, the modules
+#   tools/superx.sh start             all: the database, the adapters, the dashboard
 #   tools/superx.sh start dashboard   one of them
 #   tools/superx.sh stop              all, in the opposite order
-#   tools/superx.sh restart kernel
+#   tools/superx.sh restart claude-code
 #   tools/superx.sh status
 #
-# The names: database, kernel, claude-code, antigravity, dashboard.
+# The names: database, claude-code, antigravity, dashboard.
 # SUPERX_HOME is the instance (~/.superx when not set), SUPERX_BIN the folder
 # of the programs (~/.local/bin when not set).
 set -u
 
-ALL="database kernel claude-code antigravity dashboard"
+ALL="database claude-code antigravity dashboard"
 INSTANCE="${SUPERX_HOME:-$HOME/.superx}"
 BIN="${SUPERX_BIN:-$HOME/.local/bin}"
 WAIT_SECS=60
@@ -27,10 +27,7 @@ param() {
 }
 
 program() {
-  case "$1" in
-    kernel) echo "$BIN/superx" ;;
-    *) echo "$BIN/superx-$1" ;;
-  esac
+  echo "$BIN/superx-$1"
 }
 
 # The database's process: the one that serves this instance's datastore.
@@ -48,7 +45,7 @@ database_start() {
     return 0
   fi
   if [ ! -d "$STORE" ]; then
-    say database "there is no datastore at $STORE: run superx --initialize first"
+    say database "there is no datastore at $STORE: set the instance up first (README, 'A new instance')"
     return 1
   fi
   if [ -z "$(database_pid)" ]; then

@@ -7,7 +7,6 @@
 //! database or a file is doing.
 
 use std::future::Future;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -18,10 +17,9 @@ use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::watch;
 
 use crate::capture::Capture;
-use crate::carry;
 use crate::daemon::{stop_wait, PidFile};
 use crate::going::InFlight;
-use crate::instance::{carry_path, state_path, Instance};
+use crate::instance::{state_path, Instance};
 use crate::names::Names;
 use crate::params::{self, Params};
 use crate::report::{self, Cut, Outcome, Report};
@@ -117,11 +115,7 @@ async fn run_until(instance: &Instance, mut stop: watch::Receiver<bool>) -> Resu
     let kernel = reached.inspect_err(|why| log_not_started(instance, why))?;
     let pid = PidFile::at(instance.pid_path());
     let clock = move || started.elapsed();
-    let files = StartFiles {
-        pid: &pid,
-        carry: &carry_path(&instance.home),
-    };
-    let Some(mut capture) = start_up(&kernel, files, &mut stop, &clock)
+    let Some(mut capture) = start_up(&kernel, &pid, &mut stop, &clock)
         .await
         .inspect_err(|why| log_not_started(instance, why))?
     else {
@@ -148,31 +142,21 @@ async fn run_until(instance: &Instance, mut stop: watch::Receiver<bool>) -> Resu
     Ok(())
 }
 
-/// The files a start reads or writes.
-#[derive(Debug, Clone, Copy)]
-pub struct StartFiles<'a> {
-    /// The pid file.
-    pub pid: &'a PidFile,
-    /// The positions handed over, when there are any.
-    pub carry: &'a Path,
-}
-
-/// Registered and starting, the positions handed over taken, active, and its
-/// pid file written: none when a stop came first. However it ends without
-/// running, the registry is told when the adapter's entity is known.
+/// Registered and starting, active, and its pid file written: none when a stop
+/// came first. However it ends without running, the registry is told when the
+/// adapter's entity is known.
 ///
 /// # Errors
 ///
-/// A call of the start failed, the positions handed over could not be taken, or
-/// the pid file could not be written.
+/// A call of the start failed, or the pid file could not be written.
 pub async fn start_up(
     kernel: &Kernel,
-    files: StartFiles<'_>,
+    pid: &PidFile,
     stop: &mut watch::Receiver<bool>,
     clock: &(dyn Fn() -> Duration + Sync),
 ) -> Result<Option<Capture>> {
     let mut known = None;
-    let begun = unless_stopped(stop, begin(kernel, files, &mut known, clock)).await;
+    let begun = unless_stopped(stop, begin(kernel, pid, &mut known, clock)).await;
     let (ended, entity) = match (begun, known) {
         (Some(Ok(capture)), _) => return Ok(Some(capture)),
         (Some(Err(why)), entity) => (Some(why), entity),
@@ -196,19 +180,18 @@ pub async fn start_up(
 
 async fn begin(
     kernel: &Kernel,
-    files: StartFiles<'_>,
+    pid: &PidFile,
     known: &mut Option<RecordId>,
     clock: &(dyn Fn() -> Duration + Sync),
 ) -> Result<Capture> {
-    let mut names = Names::begin(kernel, known).await?;
+    let names = Names::begin(kernel, known).await?;
     let limit = params::fallback(None).params.call_limit();
-    carry::take(kernel, &mut names, files.carry, limit, clock).await?;
     let startup = clock();
     kernel
         .mark(&names.entity, ADAPTER_NAME, &Lifecycle::Active { startup })
         .await?;
     let capture = Capture::new(kernel.clone(), names);
-    within(limit, "writing the pid file", files.pid.write()).await?;
+    within(limit, "writing the pid file", pid.write()).await?;
     Ok(capture)
 }
 

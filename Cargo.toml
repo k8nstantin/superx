@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/superx-adapter-antigravity", "crates/superx-antigravity", "crates/superx-claude-code", "crates/superx-dashboard", "crates/superx-jeffe", "crates/superx-kernel", "crates/superx-mod-ui", "crates/superx-ops", "crates/superx"]
+members = [
+    "crates/superx-antigravity",
+    "crates/superx-claude-code",
+    "crates/superx-dashboard",
+    "crates/superx-jeffe",
+]
 
 [workspace.package]
 version = "1.1.0"
@@ -9,10 +14,6 @@ license = "Apache-2.0"
 rust-version = "1.83"
 
 [workspace.dependencies]
-superx-kernel = { path = "crates/superx-kernel" }
-superx-mod-ui = { path = "crates/superx-mod-ui" }
-superx-ops = { path = "crates/superx-ops" }
-
 # Substrate SDK — kv-mem for in-process tests; protocol-ws for the
 # wire protocol the operator-provisioned standalone server speaks.
 surrealdb = { version = "3", default-features = false, features = ["protocol-ws", "kv-mem"] }
@@ -20,10 +21,6 @@ surrealdb = { version = "3", default-features = false, features = ["protocol-ws"
 async-trait = "0.1"
 clap      = { version = "4", features = ["derive", "env"] }
 chrono    = { version = "0.4", default-features = false, features = ["serde", "std", "clock"] }
-# Compile-time inventory — modules/adapters register descriptors via
-# #[distributed_slice]; the kernel iterates, nothing enumerates.
-linkme    = "0.3"
-rpassword  = "7"
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror  = "2"
@@ -31,7 +28,7 @@ ts-rs      = { version = "11", features = ["chrono-impl"] }
 tokio     = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
 uuid      = { version = "1", features = ["v7", "serde"] }
 
-# The UI module's HTTP layer (SSE lives in axum core).
+# The dashboard's HTTP layer (SSE lives in axum core).
 axum = "0.8"
 
 # Kernel self-log — rolling file log independent of the substrate

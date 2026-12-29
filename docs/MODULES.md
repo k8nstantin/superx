@@ -1,125 +1,71 @@
 # Contributing a SuperX Module
 
-> **2026-12-24: the contract below is retired.** It describes a module
-> linked into the `superx` daemon. By the operator's order a module is
-> now **its own executable**, with its own process, using the kernel as
-> a library of database verbs; nothing new is linked into the daemon.
-> Copy [`crates/superx-adapter-antigravity`](../crates/superx-adapter-antigravity):
-> start, stop, status, run. This guide is written anew when
-> `superx-mod-ui` has moved out and the module system has left the
-> kernel (issue #616). The rule on the kernel below still holds.
-
 > ## ⛔ THE KERNEL IS OFF LIMITS
 >
-> **A module writes code in `crates/superx-mod-<name>/` and NOWHERE
-> ELSE.** The kernel — `crates/superx-kernel/` (engine, capture,
-> adapters, verbs, everything) and `schema/` — has **exactly one
-> author: the operator.** Not "ask first": module builders never
-> write kernel code, kernel diffs, or kernel reverts, period. If your
-> module seems to need a kernel change, **file an issue describing
-> the need and STOP** — the operator authors any kernel change
-> personally. CI fails any PR that touches `crates/superx-kernel/`
-> without an operator-written approval marker. Imagine every module
-> builder patching the kernel for their own convenience — that mess
-> is what this rule prevents.
+> **A module writes code in its own crate and NOWHERE ELSE.** The
+> kernel, `crates/superx-jeffe/`, and `schema/` have **exactly one
+> author: the operator.** Not "ask first": module builders never write
+> kernel code, kernel diffs, or kernel reverts, period. If your module
+> seems to need a kernel change, **file an issue describing the need
+> and STOP**: the operator authors any kernel change personally. CI
+> fails any PR that touches `crates/superx-jeffe/` without an
+> operator-written approval marker.
 
-A module is a **self-contained mini-app** on the SuperX kernel. It gets
-the full facility set, all keyed by its unique name: own schema + data
-objects (in its OWN database), own dir, own log, own CLI, own
-substrate parameters, a UUIDv7 identity, live enable/disable, and a
-first-class row in the kernel's module ledger. Modules depend on the
-kernel ONLY — never on each other; everything cross-module flows
-through the substrate and the telemetry firehose. **Modules consume
-the kernel; they never modify it** (see the banner above — it is the
-first and last rule of this contract).
+A module is **a program of its own**: one crate, one executable, one
+process. It links the kernel, `superx-jeffe`, as a library of database
+verbs. Nothing is linked into another program, no module depends on
+another, and stopping or breaking one leaves every other running.
 
-The one module still built this way is the UI module
-([`crates/superx-mod-ui`](../crates/superx-mod-ui)).
+An adapter is a module that captures one agent. What it writes is fixed
+by [`specs/adapters/contract.xml`](../specs/adapters/contract.xml).
+
+Copy one of these:
+
+| crate | copy it for |
+|---|---|
+| [`superx-antigravity`](../crates/superx-antigravity) | an adapter for another agent; the smallest one |
+| [`superx-dashboard`](../crates/superx-dashboard) | a program that reads what was captured and serves a page |
 
 ## The contract, step by step
 
-1. **Crate**: `crates/superx-mod-<name>/`, depending on `superx-kernel`
-   (and `superx-ops` if you render CLI-style output). Use the kernel's
-   re-exported `superx_kernel::types` — no direct surrealdb dependency.
-   **Every file you create or edit lives under this crate.** The
-   kernel is off limits (banner above): you call its verbs, you never
-   change them.
-2. **Register** (compiled-in v1 contract):
-
-   ```rust
-   pub struct MyModule;
-
-   #[async_trait::async_trait]
-   impl KernelModule for MyModule {
-       fn descriptor(&self) -> KernelModuleDescriptor { /* name, version, kind, deps */ }
-       async fn startup(&self, kernel: &Kernel) -> Result<()> { /* idempotent */ }
-       fn schema_ddl(&self) -> Option<&'static str> { Some(include_str!("../schema/my.surql")) }
-       fn needs_dir(&self) -> bool { true }
-       async fn cli(&self, kernel: &Kernel, args: &[String]) -> Result<String> { /* superx <name> … */ }
-   }
-
-   #[linkme::distributed_slice(KERNEL_MODULES)]
-   static REG: &'static (dyn KernelModule + Sync) = &MyModule;
-   ```
-
-   Then: add the crate to the workspace `members`, and a
-   `use superx_mod_<name> as _;` link reference in `crates/superx/src/lib.rs`
-   so the registration survives linking. Rebuild = installed.
-3. **Own schema** (optional): ship `schema/<name>.surql` defining your
-   own service account (`superx_mod_<name>`, password placeholder
-   `$SUPERX_MODULE_PASSWORD`) and your tables — append-only SCD-2
-   style, `PERMISSIONS FOR update/delete NONE` documented like the
-   kernel's. The operator applies it with
-   `superx modules provision <name>` (into database `superx/<name>`);
-   your code reaches it via `kernel.module_db("<name>")`. The KERNEL
-   schema is locked — you never touch it.
-4. **Own dir**: declare `needs_dir()`; use `kernel.module_dir("<name>")`
-   (`<home>/modules/<name>/`).
-5. **Own log**: log via `tracing` with `target: "<name>"` — events
-   route to `<home>/modules/<name>/logs/<name>.log.<date>` (and the
-   merged self-log).
-6. **Own CLI**: implement `cli()`; users call `superx <name> [args…]`.
-7. **Telemetry**: emit typed events for everything observable
-   (`kernel.log_telemetry*`); the firehose is the OS's audit trail and
-   every module may observe it.
-8. **Parameters, never hardcoded knobs**: runtime tunables are
-   substrate parameters on YOUR registry entity
-   (`kernel.get_parameter`); bootstrap fallbacks carry `skill-allow`
-   markers and must be overridable.
-9. **Tests + gates**: contract tests on the `mem://` engine; the
-   repo gates are `cargo test --workspace`,
-   `cargo clippy --workspace --all-targets --all-features -- -D warnings`,
-   `python3 tools/skill_audit.py` — all green before any PR.
-10. **Process**: GitHub issue → branch `feat/<issue>-…` → PR
-    `closes #<issue>`. One session = one lane = its own module, its
-    own branch, its own PR — nobody touches another lane's branch or
-    module. PRs touching `crates/*/schema/*.surql` need an
-    `Operator-approved:` marker in the body; PRs touching
-    `crates/superx-kernel/` fail CI without one — and per the rule
-    above, a module builder should never be authoring that PR in the
-    first place: **kernel changes are operator-authored, always.**
-
-## Same-kind modules coexist
-
-Two UIs (yours + a contributed one) run side by side: distinct names →
-distinct databases, dirs, logs, CLI namespaces (`superx ui …`,
-`superx ui-contrib …`), parameters (e.g. different ports), UUIDv7
-identities. Nothing in the framework assumes a singleton.
-
-## Runtime management
-
-```
-superx modules list                 # inventory × substrate: intent, lifecycle, PROV, uuid7
-superx modules enable|disable <n>   # live effect within one capture tick (uuid fragment works)
-superx modules provision <n>        # apply the module's own schema (operator path)
-superx <n> …                        # the module's own CLI
-superx logs --module <n>            # its own log (also under <home>/modules/<n>/logs/)
-```
-
-> Real-world example: `superx-mod-ui` (a module owning a server + port parameter).
+1. **Crate**: `crates/superx-<name>/`, added to the workspace `members`,
+   depending on `superx-jeffe` and on no other crate of the workspace.
+   Use the types it gives (`superx_jeffe::value`): there is no
+   dependency on `surrealdb` outside the tests. Every file you create or
+   edit lives in this crate.
+2. **Commands**: `superx-<name> start | stop | status [--json] | run |
+   param get NAME | param set NAME VALUE`, with `--home` naming the
+   instance. `run` is the foreground; `start` puts it in the background.
+   With these, `tools/superx.sh` can start it: add its name to `ALL`.
+3. **The instance**: read `<home>/params/superx.json` and the service
+   password, and never write there. What is the module's own (its pid
+   file, its lock, its logs) lives in `<home>/modules/<name>/`.
+4. **One at a time**: a second `run` on the same instance is refused
+   while the first holds the lock.
+5. **Registering**: at its start the module registers its descriptor and
+   marks what it is doing: starting, active, failed, stopped.
+6. **Parameters, never hardcoded values**: a tunable is a parameter on
+   the module's own entity, `attr_<name>_…`, read while it runs. Each has
+   one fallback, written in one place. A value of the wrong shape is
+   refused by its name.
+7. **Data**: rows are only ever added; nothing is changed or deleted.
+   The kernel's schema is locked. A module that needs tables of its own
+   has its own database, and its schema is approved by the operator
+   first.
+8. **Rules for the code**: [`specs/rules/code.xml`](../specs/rules/code.xml)
+   and [`code_skill.xml`](../specs/rules/code_skill.xml).
+9. **Tests and gates**: tests run on an engine in memory and on made-up
+   homes, never on a real instance. `cargo test --workspace`,
+   `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+   and `python3 tools/skill_audit.py` are all green before any PR.
+10. **Process**: GitHub issue → branch → PR with `Closes #<issue>`. One
+    PR touches one module's crate. PRs touching a schema or
+    `crates/superx-jeffe/` fail CI without an `Operator-approved:`
+    marker, and a module builder should never be authoring that PR:
+    **kernel changes are operator-authored, always.**
 
 ## The boundary, one more time
 
-Build the module. **Stay in the module.** The kernel is not yours —
-not to improve, not to fix, not to revert. Need something from it?
-File an issue and stop; the operator is the kernel's only author.
+Build the module. **Stay in the module.** The kernel is not yours: not
+to improve, not to fix, not to revert. Need something from it? File an
+issue and stop.

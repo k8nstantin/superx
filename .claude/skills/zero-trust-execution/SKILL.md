@@ -164,11 +164,10 @@ Putting logic in the wrong layer is a §3 violation.
   operator. Using root to get past an engine refusal is banned in all
   forms, including "just for this test" and "just for this migration."
 - One narrow carve-out (operator-directed, 2026-08-18, issue #120):
-  `superx --initialize` is the operator's provisioning tool. It
-  prompts the operator for the root password interactively, uses it
-  once in-process (`superx_kernel::provision`) to apply the locked
-  schema, and never stores it. No runtime path may call into the
-  provision module.
+  `scripts/deploy-schema.sh` is the operator's provisioning tool. It
+  takes the root password from the operator's environment, uses it
+  once to apply the locked schema, and never stores it. No program
+  calls it, and no model runs it.
 
 ### §14 No Data-Type Conversions — Types Flow End-to-End
 - A `record<table>` is a `Thing` everywhere. A `uuid` is a `Uuid`

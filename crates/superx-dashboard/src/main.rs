@@ -1,9 +1,10 @@
 //! `superx-dashboard`: the dashboard's own executable. It reads the command
 //! line and calls the library.
 //!
-//! - `superx-dashboard start | stop | status [--json] | run`
+//! - `superx-dashboard start | stop | status [--json] | run |
+//!   param get NAME | param set NAME VALUE`
 //!
-//! `start` and `stop` run outside any runtime; `run` and `status` build one.
+//! `start` and `stop` run outside any runtime; the others build one.
 //! Its output is the command's answer to the operator, printed here and
 //! nowhere else.
 
@@ -12,6 +13,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use superx_dashboard::instance::Instance;
+use superx_dashboard::settings::{self, Ask};
 use superx_dashboard::status::Form;
 use superx_dashboard::{daemon, serve, status, Error, EXE_NAME};
 
@@ -22,7 +24,7 @@ use superx_dashboard::{daemon, serve, status, Error, EXE_NAME};
     about = "Shows what the agents do, what they use, what came of it, and whether everything is captured"
 )]
 struct Cli {
-    /// The SuperX instance's home, as `superx --home` takes it.
+    /// The SuperX instance's home.
     // skill-allow: §9-default — the instance anchor itself
     #[arg(long, global = true, env = "SUPERX_HOME", default_value = ".")]
     home: PathBuf,
@@ -44,6 +46,11 @@ enum Command {
     },
     /// Run the dashboard in the foreground: what `start` runs.
     Run,
+    /// Show or set one of its parameters.
+    Param {
+        #[command(subcommand)]
+        ask: Ask,
+    },
 }
 
 fn main() -> ExitCode {
@@ -51,6 +58,7 @@ fn main() -> ExitCode {
     let result = match command.unwrap_or(Command::Status { json: false }) {
         Command::Start => start(&home),
         Command::Stop => daemon::stop(&home),
+        Command::Param { ask } => param(&home, &ask),
         Command::Run => run(&home).map(|()| String::new()),
         Command::Status { json: true } => return status(&home, Form::Json),
         Command::Status { json: false } => return status(&home, Form::Words),
@@ -100,6 +108,16 @@ fn status(home: &Path, form: Form) -> ExitCode {
         }
         Err(e) => fail(&e),
     }
+}
+
+/// `param`: one question to the database, or one value set.
+fn param(home: &Path, ask: &Ask) -> Result<String, Error> {
+    let instance = Instance::read(home)?;
+    let rt = runtime()?;
+    // skill-allow: block_on — main is synchronous: no runtime runs here yet
+    let said = rt.block_on(settings::run(&instance, ask));
+    rt.shutdown_timeout(serve::shutdown_bound());
+    said
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, Error> {

@@ -4,18 +4,15 @@
 //! conversation and captures every line, whole and once, as rows of the shape
 //! every adapter writes (`specs/adapters/contract.xml`).
 //!
-//! Forked on 2026-12-25 from `crates/superx-adapter-antigravity`, which runs on
-//! the old kernel and stays until the operator takes it away: the names in the
-//! database, the parameters and the saved positions are the same, so either
-//! goes on where the other stopped. No crate depends on this one, and it shares
-//! no code with another adapter.
+//! No crate depends on this one, and it shares no code with another adapter.
 //!
 //! - [`transcript`] finds transcripts and cuts complete lines; [`line`] says
 //!   what one line is; [`rows`] what is written for it;
 //! - [`capture`] is one pass, [`follow`] one try of one transcript, [`waits`]
 //!   what failed and is left alone for a while, [`report`] what a pass did;
 //! - [`names`] what the adapter is called in the database, and its start;
-//!   [`params`] its parameters; [`instance`] the instance;
+//!   [`params`] its parameters, one of them shown or set by [`settings`];
+//!   [`instance`] the instance;
 //! - [`serve`] the running process: its loop, its waits and its stop;
 //!   [`daemon`] starting and stopping it from outside;
 //! - [`state`] what the running adapter writes down for [`status`] to show.
@@ -34,6 +31,7 @@ pub mod params;
 pub mod report;
 pub mod rows;
 pub mod serve;
+pub mod settings;
 pub mod state;
 pub mod status;
 pub mod transcript;
@@ -49,9 +47,8 @@ pub const ADAPTER_NAME: &str = "adapter_antigravity";
 /// The executable's name, as the system reports a running one.
 pub const EXE_NAME: &str = "superx-antigravity";
 
-/// The lock file's name: the one `superx-adapter-antigravity` takes, so the
-/// system lets only one of the two run on an instance.
-pub const LOCK_FILE: &str = "superx-adapter-antigravity.lock";
+/// The lock file's name: the system lets only one run on an instance.
+pub const LOCK_FILE: &str = "superx-antigravity.lock";
 
 /// What went wrong. Each kind is a value; none is matched by its text.
 #[derive(Debug, thiserror::Error)]

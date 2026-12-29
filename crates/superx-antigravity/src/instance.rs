@@ -1,5 +1,4 @@
-//! The SuperX instance this executable belongs to, read as `superx` reads it:
-//! the connection from
+//! The SuperX instance this executable belongs to: the connection from
 //! `<home>/params/superx.json`, the service password from
 //! `SUPERX_KERNEL_PASSWORD` or the credentials file beside the datastore. It
 //! reads them and never writes there. What is its own (its pid file, its lock,
@@ -13,15 +12,14 @@ use superx_jeffe::{Kernel, Limits, Password, Place};
 
 use crate::{within, Error, Result, ADAPTER_NAME, EXE_NAME, LOCK_FILE};
 
-/// Where `superx` falls back to when its params file names nothing: the
-/// same values, read the same way.
-const FALLBACK_ENDPOINT: &str = "ws://127.0.0.1:8000"; // skill-allow: §9-default — superx's own fallback, persisted by `superx --initialize`
-const FALLBACK_NAMESPACE: &str = "superx"; // skill-allow: §9-default — superx's own fallback, persisted by `superx --initialize`
-const FALLBACK_DATABASE: &str = "kernel"; // skill-allow: §9-default — superx's own fallback, persisted by `superx --initialize`
-const FALLBACK_DATA_DIR: &str = "db/superx-v2.db"; // skill-allow: §9-default — superx's own fallback, persisted by `superx --initialize`
-const FALLBACK_LOG_FILTER: &str = "info"; // skill-allow: §9-default — superx's own fallback, persisted by `superx --initialize`
+/// What holds when the params file names nothing.
+const FALLBACK_ENDPOINT: &str = "ws://127.0.0.1:8000"; // skill-allow: §9-default — the instance's own fallback; its params file overrides it
+const FALLBACK_NAMESPACE: &str = "superx"; // skill-allow: §9-default — the instance's own fallback; its params file overrides it
+const FALLBACK_DATABASE: &str = "kernel"; // skill-allow: §9-default — the instance's own fallback; its params file overrides it
+const FALLBACK_DATA_DIR: &str = "db/superx-v2.db"; // skill-allow: §9-default — the instance's own fallback; its params file overrides it
+const FALLBACK_LOG_FILTER: &str = "info"; // skill-allow: §9-default — the instance's own fallback; its params file overrides it
 
-/// The service password's environment variable, as `superx` reads it.
+/// The service password's environment variable.
 pub const PASSWORD_ENV: &str = "SUPERX_KERNEL_PASSWORD";
 
 /// The fields of `params/superx.json` this executable reads.
@@ -72,20 +70,20 @@ pub struct Instance {
     pub database: String,
     /// The datastore's folder; the credentials file is beside it.
     pub data_dir: PathBuf,
-    /// What it logs, as `superx` logs: the instance's `log_filter`.
+    /// What it logs: the instance's `log_filter`.
     pub log_filter: String,
 }
 
 impl Instance {
-    /// Read the instance at `home`. A missing params file is the fallbacks,
-    /// as it is for `superx`; an unreadable one is an error.
+    /// Read the instance at `home`. A missing params file is the fallbacks, an
+    /// unreadable one is an error.
     ///
     /// # Errors
     ///
     /// The params file's path and what was wrong with it.
     pub fn read(home: &Path) -> Result<Self> {
         let path = home.join("params").join("superx.json");
-        // bounded-by: the instance's params file, a few hundred bytes `superx` writes.
+        // bounded-by: the instance's params file, a few hundred bytes.
         let params = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str::<Params>(&text)
                 .map_err(|source| Error::NotJson { path, source })?,
@@ -117,8 +115,7 @@ impl Instance {
     }
 
     /// The service password: the environment first, then the credentials
-    /// file `superx --initialize` wrote beside the datastore. A file that
-    /// cannot be read is no password, as it is for `superx`.
+    /// file beside the datastore. A file that cannot be read is no password.
     pub async fn password(&self) -> Option<String> {
         if let Ok(pw) = std::env::var(PASSWORD_ENV) {
             if !pw.is_empty() {
@@ -130,7 +127,7 @@ impl Instance {
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .join("superx-credentials");
-        // bounded-by: the credentials file, one password `superx` wrote.
+        // bounded-by: the credentials file, one password.
         let text = tokio::fs::read_to_string(path).await.ok()?;
         Some(text.trim_end_matches(['\r', '\n']).to_string()).filter(|s| !s.is_empty())
     }
@@ -145,7 +142,7 @@ impl Instance {
         let reading = async { Ok::<_, Error>(self.password().await) };
         let Some(password) = within(limit, "reading the service password", reading).await? else {
             return Err(Error::Command(format!(
-                "no credentials: export {PASSWORD_ENV} or run `superx --initialize` first"
+                "no credentials: export {PASSWORD_ENV}, or write the service password to the file superx-credentials beside the datastore"
             )));
         };
         let place = Place {

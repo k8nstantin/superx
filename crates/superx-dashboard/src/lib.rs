@@ -93,6 +93,7 @@ pub mod say;
 pub mod serve;
 pub mod session;
 pub mod sessions;
+pub mod settings;
 pub mod shown;
 pub(crate) mod shown_antigravity;
 pub(crate) mod shown_claude;

@@ -17,60 +17,41 @@ SuperX is an **agentic operating system** written in Rust.
   with one deliberately narrow bootstrap-scope exception (D12/D16):
   what must be known BEFORE the substrate is reachable lives in the
   `<home>/{params,logs,db}` instance layout (`params/superx.json`,
-  the credentials file, the pidfile, the logs).
-- **Telemetry capture is the kernel's core capability.** From the moment
-  the OS boots, it captures all telemetry emitted by every agent on the
-  system. This is not a module, not an option, not a plugin — it is
-  what the kernel *is*. An agentic OS that cannot see its agents is not
-  an OS.
-- **Everything else is a module.** Data fusion, graphify, and every
-  future capability arrive as modules loaded on top of the kernel. The
-  kernel has zero knowledge of any module's domain.
+  the credentials file, the logs).
+- **Capture is the core capability.** Every line every agent writes is
+  captured, whole and once. An agentic OS that cannot see its agents is
+  not an OS.
+- **Every capability is a program of its own.** An adapter for each
+  agent, the dashboard, and whatever comes next: each its own
+  executable and process, on the kernel as a library. None depends on
+  another, and one that stops or breaks reaches no other.
 
-## 2. What the kernel does (and nothing else)
+## 2. The parts
 
-1. **Substrate access** — typed verbs over SurrealDB. Append-only:
-   SELECT + CREATE only, no verb ever issues UPDATE / DELETE / DDL.
-   "Current state" is computed, never mutated (SCD-2).
-2. **Boot** — `superx boot` connects to the substrate, registers
-   modules, brings them up with failure isolation, and starts the
-   telemetry engine. Boot always completes; a failed module never
-   takes the OS down.
-3. **Agent telemetry capture** — the engine that discovers agents on
-   the machine, tails whatever they emit, writes typed telemetry rows
-   **and first-class conversation rows** (`message` table — every
-   session with every agent, very detailed, raw event preserved), and
-   checkpoints with cursors so restarts are lossless. Runs from boot
-   until shutdown; captures everything by default (operator decision
-   2026-08-07 — no per-agent grant gate; OS-level file prompts are the
-   permission surface).
-4. **CLI** — the operator interface: `--initialize` (one-command
-   provisioning + background boot, idempotent per instance; the
-   terminal returns), `start` / `stop` / `restart` / `status` (background-OS
-   lifecycle, pidfile-backed), `agents`, `actions [--agent] [--live]` (the
-   telemetry stream), `sessions` (list conversations), `read
-   <session-fragment> [--live]` (render a conversation, historical
-   then follow), `logs [--follow] [--daemon]` (the OS's own log).
-   `boot` remains as the foreground debug mode. All bootstrap config
-   resolves flag > env > `params/superx.json` > fallback. The CLI is
-   part of the kernel deliverable, not an app bolted on later.
-5. **Module system** — modules register with the kernel, declare
-   dependencies, and get lifecycle management (starting / active /
-   failed / skipped). The registry lives in the substrate like
-   everything else.
+1. **The kernel, `superx-jeffe`**: a library of database verbs, and
+   nothing that runs by itself. Append-only: SELECT + CREATE only, no
+   verb ever issues UPDATE / DELETE / DDL. "Current state" is computed,
+   never mutated (SCD-2). Every call is under a time limit, and a write
+   lands whole and once.
+2. **The adapters, `superx-claude-code` and `superx-antigravity`**: one
+   program for each agent. Each follows the files its agent writes,
+   writes every line with its raw text, and saves its position in the
+   same write, so a restart loses nothing and repeats nothing. What they
+   write is fixed by `specs/adapters/contract.xml`; they share no code.
+   Everything is captured by default (operator decision 2026-08-07: no
+   per-agent grant gate; OS file prompts are the permission surface).
+3. **The dashboard, `superx-dashboard`**: reads what was captured and
+   shows it, on port 6001.
+4. **Starting and stopping, `tools/superx.sh`**: the database first,
+   then each program; one of them or all. Each program itself takes
+   `start`, `stop`, `status`, `run`, and `param get` and `param set` for
+   its parameters.
+5. **Setting an instance up**: `scripts/deploy-schema.sh`, run once by
+   the operator under root (README, "A new instance").
 
-**Self-log.** The kernel keeps its own rolling log file in a local
-`logs/` directory (override: `SUPERX_LOG_DIR`), independent of the
-substrate — boot diagnostics and signin failures must be observable
-when the database is down. Substrate telemetry remains the audit log
-of record; the self-log is the layer below it. (Operator directive,
-2026-08-07.)
-
-**Agent adapters.** The capture *engine* is kernel-core. Knowing how a
-*specific* agent emits telemetry (Claude Code writes JSONL transcripts;
-another agent may expose OTLP, logs, or an API) is adapter knowledge.
-Adapters are the one plugin interface the kernel itself defines — small,
-per-agent, and hot-swappable without touching the engine.
+**Logs.** Each program keeps its own rolling log under
+`<home>/modules/<name>/logs/`, independent of the substrate: a failure to
+start or to sign in must be observable when the database is down.
 
 ## 3. What carries forward from v1 (proven mechanics, not code)
 
@@ -92,22 +73,14 @@ these v1 mechanics were verified live and are carried forward as
 ## 4. What is retired
 
 - The 6-crate L0–L3 layering (kernel / kernel-modules / drivers / apps).
-  v2 started as **one workspace, two crates**: `superx-kernel` (lib) and
-  `superx` (bin, the CLI). Crates are extracted only when a module
-  graduates and proves the seam — the graduates are
-  `superx-mod-hello`, the reference module (epic #141), `superx-ops` (P3): the shared runners/renderers both the CLI and
-  modules consume — kernel-only dependencies, so modules never depend
-  on the bin — and `superx-mod-ui` (P4+): the UI module itself, an
-  axum server inside the daemon on `attr_ui_port`: the template
-  contributors copy, exercising every facility of the module contract
-  (own schema/db, own dir, own log, own CLI).
+- The first v2 system, removed whole on 2026-12-29: see G20.
 - The F-phase roadmap, the 2026-06 quality backlog, and all 20 open
   pre-reset GitHub issues (they reference retired concepts).
 - `ARCHITECTURE.md` (v42.15, 88 KB) — the historical vision document.
   This blueprint replaces it as the living canon. Bloat was a named
   failure mode; this document stays under 300 lines or it gets split.
 
-## 5. The new FVP
+## 5. The first FVP (reached 2026-08-18; its commands went with G20)
 
 > The operator runs `superx boot`. Every coding agent on the machine
 > is discovered and stored in the substrate. Detailed telemetry AND
@@ -138,6 +111,7 @@ gates.
 | **R2** | **v1.1.0 released** (2026-08-19): the module-framework era — framework + facilities (epic #141), entities graph (epic #166), runner (epic #189), unified session-grouped live dashboard with token telemetry + validated palette (#172–#208), upgrade path (#158), module ledger (v2.2), module contract cemented with the kernel-immutability CI gate (#210) | Tagged from `main`; live OS restarted onto the release build |
 | ~~G9~~ | ~~**Runner module** (2026-08-19, epic #189)~~ — **removed 2026-08-28 (#353)**: it reached into the entities module's internals, which D17/D24 forbid, and was deleted rather than patched around. A scheduler that reads the substrate is separate work | crate deleted; rebuild not started |
 | **G10** | **`superx-mod-specs`** (2026-10-13, #446): tells a bad build from a bad spec. For every build — a session whose kickoff line names a task file — it records the spec files the build read (once per content) and their clauses, and checks what the build did against them; level 1 is the read order the root requires. The fault ledger (`superx specs ledger`) sets every spec version a session committed — by which model, and why — beside every build of it and what its git did to the build's branch. It reads the captured sessions only (SELECT): no repository, no git, no process; own database `superx/specs`, every row derived. Next: ownership and gate checks, then a read-only repository crawler | Replayed against the real ENG-8071/8072 builds; schema read back from the engine and diffed against the file. **The module's code was removed on 2026-12-24, its schema file and its database kept: see G15** |
+| **G20** | **The first v2 system is removed** (operator, 2026-12-29): the daemon and command line `superx`, its kernel `superx-kernel`, its dashboard `superx-mod-ui`, `superx-ops`, the first Antigravity adapter `superx-adapter-antigravity`, the handing-over of positions from the old capture, and the schema files of the entities, hello, recon and specs modules, whose code had gone before. **The data stays**: every captured row, `schema/kernel.surql`, and the databases of those modules are untouched. What the command line alone could still do, set a parameter, each program now does itself with `param set`. The rows that name these crates say how they came and went | the workspace holds four crates, `superx-jeffe`, `superx-claude-code`, `superx-antigravity` and `superx-dashboard`, and no code of the old |
 | **G19** | **The Claude Code adapter on the new kernel, `superx-claude-code`** (operator, 2026-12-25, issue #627; the kernel plan, #616): a program and a process of its own, forked from `superx-antigravity` and sharing no code with it. It captures every line of every Claude Code transcript, and every file beside them, whole and once, on `superx-jeffe`; a session's position names each of its files and is written with its lines, and an idle pass makes one call. It keeps version 2 of the data contract every adapter keeps, `specs/adapters/contract.xml`. `examples/handover.rs` hands the positions over from the capture inside `superx`, and back, so that no line is written twice or left out | built from `specs/adapters/627_claude_code_on_jeffe.xml` |
 | **G18** | **The Antigravity adapter on the new kernel, `superx-antigravity`** (operator, 2026-12-25, issue #628; the kernel plan, #616): the first program on `superx-jeffe`, forked from `superx-adapter-antigravity`, which stays unchanged until the operator takes it away. It goes on from the old one's positions, writes the lines of a transcript and its position in one write, and makes one call in an idle pass. **Every adapter keeps one data contract, `specs/adapters/contract.xml`**, and shares no code with another; the Claude Code adapter is forked from this one next | built from `specs/adapters/628_antigravity_on_jeffe.xml` |
 | **G17** | **The new kernel, `superx-jeffe`** (operator, 2026-12-24, issue #624; the kernel plan, #616): a library of database verbs beside the old kernel, and nothing that runs by itself. Every call is one method of one trait and under a time limit; a write lands whole and once, however often it is sent; ids and times only rise. It writes the rows of `schema/kernel.surql` as the old kernel does, and changes neither the schema nor the old crate. No program uses it yet: the new Claude Code adapter is the first, then each other program moves, and the old crate goes last | built from `specs/kernel/624_superx_jeffe.xml` |
@@ -182,6 +156,7 @@ gates.
 | D26 | Executor v1 (2026-08-19, epic #189) | One contract: spawn `attr_runner_agent_cmd` (NO default — unset refuses loudly) with the assembled prompt (task name · instructs · product describes · 1-hop linked context); stdout writes back as `task —produced→ text`; recurrence `every:<n><s\|m\|h\|d>` |
 | D27 | In-flight steering (2026-08-19, epic #189) | The subgraph re-reads at every frontier re-evaluation — mid-run graph/instruction edits apply to everything not yet dispatched; every run row pins the instruct version it dispatched; cancel halts future dispatch, in-flight finishes and records |
 | D28 | The dashboard is its own program (2026-12-26, issue #631) | `superx-dashboard`, its own executable and port (6001), linked into nothing: Today, Long view, Sessions and System, computed in memory from the captured lines of the last 30 days. It reads through `superx-jeffe`, by the shape of `specs/adapters/contract.xml`, and writes only its own registration and state; when it stops or hangs, capture goes on. Build spec: `specs/dashboard/631_dashboard.xml` |
+| D29 | One system (2026-12-29) | Nothing of the first v2 system stays beside the new one: see G20. This ends D11 (`superx --initialize`), D15 (the background OS), D17 and D18 (modules linked into it) and D24 (modules calling each other through its command line) |
 
 ## 8. Binding rules (unchanged from v1, restated)
 

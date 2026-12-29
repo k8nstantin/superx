@@ -75,13 +75,6 @@ fn is_blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
-/// Whether the line `bytes` is counted as captured: every one that is not
-/// blank. Text that is not UTF-8 is not.
-#[must_use]
-pub fn is_counted(bytes: &[u8]) -> bool {
-    std::str::from_utf8(bytes).map_or(true, |text| !is_blank(text))
-}
-
 /// What `bytes`, one line without its newline, is written as.
 #[must_use]
 pub fn read(bytes: &[u8]) -> Written {

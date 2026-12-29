@@ -285,6 +285,9 @@ fn every_row_of_the_window_is_in_its_day_and_in_its_hour_of_the_week() {
 #[test]
 fn a_program_is_up_down_or_not_known_and_the_lamp_says_the_worst() {
     let mut made = at_work();
+    let at_a_port = serde_json::json!({ "name": "Another", "does": "Listens", "port": 5150, "known_by": "port" });
+    let at_a_port = serde_json::from_value(at_a_port).unwrap();
+    made.params.programs.push(at_a_port);
     let runs = |of: &Stats| -> Vec<Option<bool>> {
         of.systems.programs.iter().map(|one| one.runs).collect()
     };

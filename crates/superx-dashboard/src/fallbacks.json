@@ -83,7 +83,7 @@
     "ATATT[A-Za-z0-9_=-]{30}"
   ],
   "attr_dashboard_bands": { "churn_ok": 25, "churn_bad": 50, "directed_bad": 40, "directed_ok": 70, "pass_ok": 85, "pass_bad": 60, "tool_fail_warn": 5, "tool_fail_bad": 15, "context_warn": 70, "context_bad": 90, "lag_warn": 300, "lag_bad": 1800, "self_churn_bad": 50, "revisited_bad": 2 },
-  "attr_dashboard_bright_line": [{ "holds": "/crates/superx-kernel/" }, { "ends": ".surql" }],
+  "attr_dashboard_bright_line": [{ "holds": "/crates/superx-jeffe/" }, { "ends": ".surql" }],
   "attr_dashboard_branch_score": { "steering": 30, "kept": 25, "tests": 20, "tools": 15 },
   "attr_dashboard_lists": { "long": 12, "short": 8, "line_chars": 160, "weeks": 4, "minutes": 60 },
   "attr_dashboard_compare": { "standing_files": 4000, "blames_at_once": 8, "least_turns": 20, "least_lines": 100, "busy_hours": 72, "after_switch_secs": 3600 },
@@ -96,8 +96,7 @@
     { "name": "Database", "does": "Holds everything captured", "port": 8000, "known_by": "passes" },
     { "name": "Claude Code adapter", "does": "Copies every line of Claude Code", "known_by": { "adapter": "claude_code" } },
     { "name": "Antigravity adapter", "does": "Copies every line of Antigravity", "known_by": { "adapter": "antigravity" } },
-    { "name": "This dashboard", "does": "Shows it; changes nothing", "port": 6001, "known_by": "itself" },
-    { "name": "Old SuperX program", "does": "Serves the dashboard of today", "port": 5150, "known_by": "port" }
+    { "name": "This dashboard", "does": "Shows it; changes nothing", "port": 6001, "known_by": "itself" }
   ],
   "attr_dashboard_talk": { "lines": 200, "fold_chars": 4000, "strip_bars": 1000, "tool_lines": 20 },
   "attr_dashboard_find": { "hits": 50, "secs": 20, "around_chars": 90 }

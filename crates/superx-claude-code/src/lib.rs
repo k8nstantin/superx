@@ -18,8 +18,8 @@
 //!   [`turn`] one owner's turn, [`follow`] one try of one file, [`owner`] what
 //!   is held of one, [`going`] what becomes of what fails, [`waits`] until
 //!   when that is left alone, [`report`] what the pass did;
-//! - [`params`] its parameters; [`instance`] the instance; [`carry`] the
-//!   positions the capture before it handed over;
+//! - [`params`] its parameters; [`instance`] the instance;
+//!   [`settings`] shows and sets one of them;
 //! - [`serve`] the running process: its loop, its waits and its stop;
 //!   [`daemon`] starting and stopping it from outside;
 //! - [`progress`] how far everything is, which [`state`] writes down for
@@ -30,7 +30,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub mod capture;
-pub mod carry;
 pub mod daemon;
 pub mod disk;
 pub mod first;
@@ -47,6 +46,7 @@ pub mod read;
 pub mod report;
 pub mod rows;
 pub mod serve;
+pub mod settings;
 pub mod side;
 pub mod state;
 pub mod status;

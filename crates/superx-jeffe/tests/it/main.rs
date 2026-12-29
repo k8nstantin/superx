@@ -15,8 +15,6 @@ mod quiet;
 #[cfg(test)]
 mod reads;
 #[cfg(test)]
-mod same_rows;
-#[cfg(test)]
 mod seam;
 #[cfg(test)]
 mod seeding;

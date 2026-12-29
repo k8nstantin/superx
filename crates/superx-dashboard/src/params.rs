@@ -1,5 +1,5 @@
 //! What the program is tuned by. Every tunable is a parameter on its entity,
-//! set with `superx param set dashboard NAME JSON`, and runs on its fallback
+//! set with `superx-dashboard param set NAME JSON`, and runs on its fallback
 //! until it is set. The fallbacks are in one file, `fallbacks.json`, and
 //! nowhere else.
 //!
@@ -268,6 +268,16 @@ pub struct Resolved {
 pub fn names() -> serde_json::Result<Vec<&'static str>> {
     let all: BTreeMap<&'static str, Json> = serde_json::from_str(FALLBACKS)?;
     Ok(all.into_keys().collect())
+}
+
+/// The fallback of the parameter `name`, null when there is none of the name.
+///
+/// # Errors
+///
+/// As [`resolve`].
+pub fn fallback(name: &str) -> serde_json::Result<Json> {
+    let mut all: BTreeMap<String, Json> = serde_json::from_str(FALLBACKS)?;
+    Ok(all.remove(name).unwrap_or(Json::Null))
 }
 
 /// The parameters from the values set.
