@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Activity, useCallback, useEffect, useState } from 'react'
 import type { SessionHead } from '../generated/SessionHead'
 import type { TalkWho } from '../generated/TalkWho'
 import { SizeHolder, useSize } from '../size'
@@ -103,16 +103,19 @@ function Conversation({ session }: { session: string }) {
             close={() => setTyped('')}
           />
         )}
-        {words === '' && held.stretch && (
-          <Lines
-            held={held}
-            stretch={held.stretch}
-            colour={head?.colour ?? NO_MODEL}
-            isLive={isLive}
-            only={only}
-            mark={mark}
-            seen={seen}
-          />
+        {held.stretch && (
+          // Behind a search the conversation stays as it was left: its place, and what was opened in it.
+          <Activity mode={words === '' ? 'visible' : 'hidden'}>
+            <Lines
+              held={held}
+              stretch={held.stretch}
+              colour={head?.colour ?? NO_MODEL}
+              isLive={isLive}
+              only={only}
+              mark={mark}
+              seen={seen}
+            />
+          </Activity>
         )}
         {head && isExporting && <ExportDialog of={head} close={() => setExporting(false)} />}
       </main>

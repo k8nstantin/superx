@@ -36,7 +36,13 @@ export type Held = {
   toRow: (row: string) => void
 }
 
+/** Which lines are asked for, and where they join those held. */
+type Question = { where: Record<string, string>; join: Side | 'afresh' }
+
 type Paces = { secs: number; mostSecs: number; isFollowing: boolean }
+
+/** The newest lines. */
+const END: Question = { where: { end: '1' }, join: 'afresh' }
 
 function asked(wish: Wish): URLSearchParams {
   const query = new URLSearchParams()
@@ -70,8 +76,8 @@ export function hasEnd(of: Stretch): boolean {
 
 /**
  * The conversation of `session`: opened at its newest lines, older and newer ones as they are asked
- * for, and what comes in while it is followed. One question at a time; after a failure it waits
- * twice as long, to at most `mostSecs`.
+ * for, and what comes in while it is followed. One question at a time; one that failed is asked again
+ * until one is answered, each time after twice as long, at most `mostSecs`.
  */
 export function useTalk(session: string, wish: Wish, paces: Paces): Held {
   const [stretch, setStretch] = useState<Stretch | null>(null)
@@ -79,12 +85,14 @@ export function useTalk(session: string, wish: Wish, paces: Paces): Held {
   const [failures, setFailures] = useState(0)
   const now = useRef<Stretch | null>(null)
   const turn = useRef<AbortController | null>(null)
+  /** The question that failed last; none once one was answered. */
+  const missed = useRef<Question | null>(null)
   const { isEverything } = wish
   const only = wish.only.join(',')
 
   /** One question; a jump ends the one under way, any other waits for it. */
   const ask = useCallback(
-    async (where: Record<string, string>, join: Side | 'afresh') => {
+    async ({ where, join }: Question) => {
       if (join === 'afresh') turn.current?.abort()
       else if (turn.current) return
       const mine = new AbortController()
@@ -99,6 +107,7 @@ export function useTalk(session: string, wish: Wish, paces: Paces): Held {
         const opens = where.at === undefined && where.id === undefined ? 'end' : 'first'
         now.current = isAfresh ? { ...said, jump: (before?.jump ?? 0) + 1, opens } : joined(before, said, join)
         setStretch(now.current)
+        missed.current = null
         setFailed(null)
         setFailures(0)
       } catch (why) {
@@ -106,6 +115,7 @@ export function useTalk(session: string, wish: Wish, paces: Paces): Held {
         const isSilent = why instanceof TypeError || (why as Error).name === 'TimeoutError'
         setFailed(isSilent ? 'The program does not answer.' : (why as Error).message)
         setFailures((n) => n + 1)
+        missed.current = { where, join }
       } finally {
         if (turn.current === mine) turn.current = null
       }
@@ -114,7 +124,7 @@ export function useTalk(session: string, wish: Wish, paces: Paces): Held {
   )
 
   useEffect(() => {
-    void ask({ end: '1' }, 'afresh')
+    void ask(END)
     return () => {
       turn.current?.abort()
       turn.current = null
@@ -124,17 +134,18 @@ export function useTalk(session: string, wish: Wish, paces: Paces): Held {
   const newer = useCallback(() => {
     const held = now.current
     const last: TalkLine | undefined = held?.lines.at(-1)
-    if (last) void ask({ after: last.row, n: String(last.n) }, 'after')
-    else void ask({ end: '1' }, 'afresh')
+    if (last) void ask({ where: { after: last.row, n: String(last.n) }, join: 'after' })
+    else void ask(END)
   }, [ask])
   const older = useCallback(() => {
     const first = now.current?.first ?? 0
-    if (first > 0) void ask({ before: String(first) }, 'before')
+    if (first > 0) void ask({ where: { before: String(first) }, join: 'before' })
   }, [ask])
 
   const { secs, mostSecs, isFollowing } = paces
   useEffect(() => {
-    if (!isFollowing) return
+    // What failed is asked again, also when nothing new is waited for.
+    if (!isFollowing && failures === 0) return
     // While more is there than an answer holds, the next is asked for at once.
     const isBehind = stretch !== null && !hasEnd(stretch)
     const wait = failures > 0 ? Math.min(secs * 2 ** failures, mostSecs) : isBehind ? 0 : secs
@@ -142,7 +153,9 @@ export function useTalk(session: string, wish: Wish, paces: Paces): Held {
     const next = () => {
       window.clearTimeout(timer)
       timer = window.setTimeout(next, Math.max(wait, secs) * 1000)
-      if (!document.hidden) newer()
+      if (document.hidden || turn.current) return
+      if (missed.current) void ask(missed.current)
+      else newer()
     }
     timer = window.setTimeout(next, wait * 1000)
     document.addEventListener('visibilitychange', next)
@@ -150,15 +163,15 @@ export function useTalk(session: string, wish: Wish, paces: Paces): Held {
       window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', next)
     }
-  }, [isFollowing, secs, mostSecs, failures, stretch, newer])
+  }, [isFollowing, secs, mostSecs, failures, stretch, ask, newer])
 
   return {
     stretch,
     failed,
     older,
     newer,
-    toEnd: useCallback(() => void ask({ end: '1' }, 'afresh'), [ask]),
-    toRow: useCallback((row: string) => void ask({ id: row }, 'afresh'), [ask]),
-    toMoment: useCallback((at: number) => void ask({ at: String(at) }, 'afresh'), [ask]),
+    toEnd: useCallback(() => void ask(END), [ask]),
+    toRow: useCallback((row: string) => void ask({ where: { id: row }, join: 'afresh' }), [ask]),
+    toMoment: useCallback((at: number) => void ask({ where: { at: String(at) }, join: 'afresh' }), [ask]),
   }
 }
