@@ -184,12 +184,11 @@ async fn every_message_is_read_once_whole_and_in_order_over_many_pages() {
     let heads = every_head(&reader, Lines::Message).await;
     assert_eq!(store.counted(), ["heads"; 4]);
     assert!(heads.windows(2).all(|two| two[0].id < two[1].id));
-    let chars: Vec<u64> = heads.iter().map(|head| head.chars).collect();
-    let expected: Vec<u64> = written
-        .iter()
-        .map(|text| text.as_ref().map_or(0, |text| text.chars().count() as u64))
-        .collect();
-    assert_eq!(chars, expected, "characters, not bytes");
+    let with_text = heads.iter().zip(&written);
+    let with_text = with_text.filter_map(|(head, text)| Some((head.chars, text.as_ref()?)));
+    for (chars, text) in with_text {
+        assert_eq!(chars, text.chars().count() as u64, "characters, not bytes");
+    }
     assert!(heads
         .iter()
         .all(|head| head.event.is_none() && head.kind.is_none()));
@@ -205,7 +204,20 @@ async fn every_message_is_read_once_whole_and_in_order_over_many_pages() {
         .iter()
         .all(|line| line.session == Some(on.session.clone())
             && line.role.as_deref() == Some("user")
+            && line.event.is_none()
             && line.key.is_none()));
+    // What the one without a text holds instead.
+    assert!(texts
+        .iter()
+        .all(|line| line.instead.is_some() == line.text.is_none()));
+    let Some(Value::Object(instead)) = &texts[5].instead else {
+        panic!("a message without a text gives nothing")
+    };
+    let message = on.message(6);
+    assert_eq!(instead.get("content"), Some(&text(&message.content)));
+    assert_eq!(instead.get("raw"), message.raw.map(Value::Object).as_ref());
+    assert_eq!(instead.get("seq"), Some(&Value::Number(6.into())));
+    assert!(heads[5].chars >= message.content.len() as u64);
 }
 
 #[tokio::test]
@@ -239,12 +251,73 @@ async fn an_event_says_what_kind_it_is_and_whose() {
     assert_eq!(heads.len(), 2);
     assert_eq!(heads[0].kind.as_deref(), Some("system"));
     assert_eq!(heads[0].chars, LINE_TEXT.len() as u64);
-    assert_eq!((heads[1].kind.as_deref(), heads[1].chars), (None, 0));
+    assert!(heads[1].kind.is_none() && heads[1].chars > 0);
     let texts = every_text(&reader, Lines::Event, &heads).await;
     assert_eq!(texts[0].text.as_deref(), Some(LINE_TEXT));
     assert_eq!(texts[0].key.as_deref(), Some("s1"));
     assert_eq!(texts[0].session, Some(on.session));
+    assert!(texts[0].instead.is_none());
+    assert!(texts
+        .iter()
+        .all(|line| line.event.as_deref() == Some("transcript_event")));
     assert!(texts[1].text.is_none() && texts[1].key.is_none() && texts[1].kind.is_none());
+    let instead = Value::Object(object(&[("other", text("x"))]));
+    assert_eq!(texts[1].instead, Some(instead));
+}
+
+/// A file kept beside a transcript, as the contract of the adapters has it.
+fn side_file(content: Value) -> Object {
+    let modified = Value::Datetime(DateTime::<Utc>::UNIX_EPOCH.into());
+    let line = object(&[
+        ("type", text("file")),
+        ("path", text("tool-results/a.txt")),
+        ("bytes", Value::Number(4.into())),
+        ("modified", modified),
+        ("content", content),
+    ]);
+    object(&[
+        ("kind", text("file")),
+        ("session", text("s1")),
+        ("file", text("/p/tool-results/a.txt")),
+        ("line", Value::Object(line)),
+    ])
+}
+
+#[tokio::test]
+async fn a_row_without_a_text_gives_all_it_holds_and_its_size_bounds_it() {
+    let db = database().await;
+    let kernel = kernel_on(&db, Limits::default()).await;
+    let on = transcript(&kernel).await;
+    let every_byte: Vec<u8> = (0..=u8::MAX).cycle().take(5_000).collect();
+    // Each with the characters it has, a byte counted as one.
+    let contents = [
+        (text(""), 0),
+        (text("'\"\\\n\r\0\u{7f}\u{2028} é😀"), 11),
+        (text(&"é😀\n".repeat(20_000)), 60_000),
+        (Value::Bytes(every_byte.into()), 5_000),
+        (Value::Null, 0),
+    ];
+    let payloads: Vec<Object> = contents
+        .iter()
+        .map(|(content, _)| side_file(content.clone()))
+        .collect();
+    let lines = payloads.iter().map(|payload| event(&on, payload.clone()));
+    write(&kernel, &on, lines.collect()).await;
+    let reader = Reader::over(&kernel, Arc::new(LineDatabase::from_db(db)))
+        .await
+        .unwrap();
+    let mut heads = every_head(&reader, Lines::Event).await;
+    heads.retain(|head| head.kind.as_deref() == Some("file"));
+    assert_eq!(heads.len(), contents.len());
+    for (head, (_, least)) in heads.iter().zip(&contents) {
+        assert!(head.chars >= *least, "{} for {least}", head.chars);
+    }
+    let texts = every_text(&reader, Lines::Event, &heads).await;
+    for (line, payload) in texts.iter().zip(payloads) {
+        assert!(line.text.is_none());
+        assert_eq!(line.key.as_deref(), Some("s1"));
+        assert!(line.instead == Some(Value::Object(payload)), "whole");
+    }
 }
 
 #[test]
