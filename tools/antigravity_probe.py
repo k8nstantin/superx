@@ -334,7 +334,7 @@ def main():
     ap.add_argument("--watch", type=float, metavar="SECONDS", help="watch the transcripts grow while a turn runs")
     ap.add_argument("--with-wal", action="store_true", help="also open read-only: sees the write-ahead log, and leaves -shm/-wal files beside each database")
     ap.add_argument("--proof", metavar="HOME", help="compare every transcript with what the adapter of the SuperX instance at HOME captured")
-    ap.add_argument("--adapter", default="superx-adapter-antigravity", help="the adapter's executable, for --proof")
+    ap.add_argument("--adapter", default="superx-antigravity", help="the adapter's executable, for --proof")
     args = ap.parse_args()
     root = Path(args.root)
     if args.proof:

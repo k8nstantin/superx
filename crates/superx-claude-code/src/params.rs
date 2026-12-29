@@ -1,5 +1,5 @@
 //! What the adapter is tuned by. Every tunable is a parameter
-//! on its registry entity, set with `superx param set adapter_claude_code
+//! on its registry entity, set with `superx-claude-code param set
 //! <name> <json>`, and runs on the fallback below until it is set (§9). The
 //! fallbacks are written here and nowhere else.
 //!
@@ -180,7 +180,7 @@ pub async fn resolve(kernel: &Kernel, entity: &RecordId) -> Result<(Resolved, bo
 }
 
 /// Whether the switch is on: it is when nobody ever set it.
-fn switched_on(switch: Option<&Value>) -> Result<bool> {
+pub(crate) fn switched_on(switch: Option<&Value>) -> Result<bool> {
     match switch.map(text) {
         None | Some(Some("enabled")) => Ok(true),
         Some(Some("disabled")) => Ok(false),

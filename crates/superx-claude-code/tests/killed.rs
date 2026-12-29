@@ -125,7 +125,7 @@ fn run(home: &Path) -> Running {
     let program = Command::new(env!("CARGO_BIN_EXE_superx-claude-code"))
         .arg("--home")
         .arg(home)
-        .args(["run", "--fresh"])
+        .args(["run"])
         .env(PASSWORD_ENV, PASSWORD)
         .stdout(Stdio::null())
         .spawn();

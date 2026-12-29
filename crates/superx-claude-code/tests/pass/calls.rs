@@ -6,7 +6,7 @@ use super::common::gate::Act;
 use super::common::rig::{pass_at, Rig};
 use super::common::*;
 use superx_claude_code::daemon::PidFile;
-use superx_claude_code::serve::{start_up, StartFiles};
+use superx_claude_code::serve::start_up;
 use superx_jeffe::{Call, Table};
 use tokio::sync::watch;
 
@@ -25,11 +25,7 @@ async fn a_start_makes_the_calls_named_and_no_other() {
     for _ in 0..2 {
         let kernel = rig.connected().await;
         let (_never, mut stop) = watch::channel(false);
-        let files = StartFiles {
-            pid: &pid,
-            carry: &rig.root.0.join("run/carry.json"),
-        };
-        let started = start_up(&kernel, files, &mut stop, &|| Duration::ZERO).await;
+        let started = start_up(&kernel, &pid, &mut stop, &|| Duration::ZERO).await;
         assert!(started.expect("started").is_some());
         starts.push(rig.gate.made());
     }

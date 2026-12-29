@@ -1,7 +1,6 @@
 //! What the adapter is called in the database, and its start: the names it
 //! registers under, its agent, its two cursor types and the types of its
-//! parameters. The adapter, the agent, the sessions and two of the parameters
-//! are those the capture inside `superx` made, so they are found and gone on
+//! parameters. What an earlier capture wrote under them is found and gone on
 //! with.
 
 use superx_jeffe::value::RecordId;

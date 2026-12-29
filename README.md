@@ -2,15 +2,9 @@
 
 **The agentic OS.** Rust, on SurrealDB. Apache-2.0. [k8nstantin.github.io/superx](https://k8nstantin.github.io/superx/)
 
-Your coding agents already run all day. SuperX captures every one of them — full conversations, tool calls, token usage, live and historical — then puts them to work: model the work as a graph, schedule it, dispatch agents against it in dependency order, and write the results back where the next agent will find them.
-
-```
-capture everything → model work as a graph → schedule the graph → agents execute → results land in the graph ↺
-```
+Your coding agents already run all day. SuperX captures every line they write, live and historical: full conversations, tool calls and token usage. Then it shows you what they did, what they are doing now, and what came of it.
 
 Every fact is an insert. Nothing is overwritten, so the history is evidence rather than a story.
-
-![The SuperX dashboard](superx-mod-website/img/dashboard.png)
 
 ---
 
@@ -18,28 +12,31 @@ Every fact is an insert. Nothing is overwritten, so the history is evidence rath
 
 ### 1. Captures every agent, with no agent-side setup
 
-Per-agent adapters read the transcript files the agents already write. Nothing is installed into their settings, no hooks, no wrapper binary. An adapter is its own executable beside the OS: the Antigravity adapter, `superx-adapter-antigravity`, is the one in the repository today. The adapters for Claude Code, Claude Desktop and Gemini CLI that the kernel held were removed on 2026-12-24 (#612); what they captured stays in the substrate.
+Per-agent adapters read the transcript files the agents already write. Nothing is installed into their settings, no hooks, no wrapper binary. An adapter is a program of its own: `superx-claude-code` captures Claude Code, `superx-antigravity` captures Antigravity.
 
-- **Backfill then tail.** Full history on first contact, then live from per-file byte-offset cursors, so a restart resumes exactly where it stopped.
-- **Tolerant parsing.** Recognized lines become typed `message` rows with the raw JSON kept alongside; anything unrecognized still lands as telemetry rather than being dropped. An agent changing its format degrades capture, it does not stop it.
-- **Sessions are `agent/uuid7`**, resolvable by any unique fragment, with token usage and context pressure read from the transcript rather than estimated.
+- **Backfill then tail.** Full history on first contact, then live from per-file byte-offset positions, so a restart resumes exactly where it stopped.
+- **Whole and once.** Every line is kept with its raw JSON, and a line and the position after it are written in one write. An agent changing its format degrades what is parsed, never what is captured.
+- **Sessions are `agent/uuid`**, with token usage read from the transcript rather than estimated.
+
+### 2. Every program stands alone
+
+There is no central daemon. Each program links the kernel, `superx-jeffe`, as a library of database verbs, and has its own process, log, lock and parameters. Stopping or breaking one leaves the others running.
+
+| program | what it does |
+|---|---|
+| `superx-claude-code` | captures Claude Code: every transcript line and every file beside it |
+| `superx-antigravity` | captures Antigravity's transcripts |
+| `superx-dashboard` | the dashboard, on port 6001: Status, the conversations live, Sessions and exports. It reads what was captured and changes none of it |
+
+Each takes the same commands:
 
 ```bash
-superx agents                  # discovered agents, sessions, sources
-superx sessions                # captured conversations, newest activity first
-superx read <fragment> --live  # one conversation: history, then live
-superx actions --live          # the action stream as it happens
+superx-claude-code start | stop | status | run      # run: in the foreground
+superx-claude-code param get attr_claude_code_poll_secs
+superx-claude-code param set attr_claude_code_poll_secs 5
 ```
 
-### 2. Everything above capture is a module
-
-The kernel owns boot, capture, the telemetry stream, the substrate verbs and the module registry. Every other capability is a module that gets, by contract: its own database (`superx/<name>`) and service account, its own directory, log target, CLI namespace, substrate parameters, UUIDv7 identity, and optionally its own HTTP UI discovered from the substrate. Modules depend on the kernel and never on each other; several of a kind can coexist; they can be enabled and disabled on a running OS, and one failing to register does not stop the rest from booting.
-
-| module | owns | CLI |
-|---|---|---|
-| `kernel` | substrate, boot, module registry | `superx status · logs` |
-| `capture` | the capture loop over every discovered agent | `superx agents · sessions · read` |
-| `ui` | the core dashboard — status, live feed, sessions, console | `superx ui url` |
+`param set` refuses a value of the wrong shape and writes nothing. Without a name that exists it lists the names there are.
 
 ---
 
@@ -53,101 +50,88 @@ SurrealDB, insert-only, and the shape is the point:
 - **UUIDv7 everywhere**, so ids are time-ordered and the substrate is its own historical log.
 - **Nine kernel tables:** `type_definition`, `cursor_type`, `entity`, `relation`, `state_ledger`, `cursor`, `telemetry_stream`, `message`, `module`. The kernel schema is locked and CI-gated; modules bring their own.
 
-Upgrades are `git pull`, `cargo build`, `superx restart` — the schema self-upgrades on version mismatch.
-
 ## The code
 
 | crate | lines | what it is |
 |---|---:|---|
-| `superx-kernel` | 7.5k | substrate verbs, boot, capture engine, telemetry, module registry |
-| `superx-mod-ui` | 3.1k | the core dashboard: typed API, SSE, four pages |
-| `superx` | 1.6k | the CLI and the initialize/lifecycle flow |
-| `superx-ops` | 0.7k | shared runners and renderers |
+| `superx-jeffe` | 4.1k | the kernel: a library of database verbs, nothing that runs by itself |
+| `superx-claude-code` | 7.3k | the Claude Code adapter |
+| `superx-antigravity` | 5.5k | the Antigravity adapter |
+| `superx-dashboard` | 32k + 10k | the dashboard's program and its page |
 
-176 tests, all on an in-memory engine, no fixtures to maintain.
+The tests run on an in-memory engine and on made-up homes; none touches a real instance.
 
 ## Contributing
 
-The most useful thing to add is **an agent adapter** — its own executable that follows one agent's transcripts and writes every line through the kernel's public verbs. Cursor, Codex, Copilot and Windsurf are unclaimed, and each one widens what the OS can see; `crates/superx-adapter-antigravity` is the reference.
+The most useful thing to add is **an agent adapter**: a program of its own that follows one agent's transcripts and writes every line through the kernel's public verbs, as [`specs/adapters/contract.xml`](specs/adapters/contract.xml) says. Cursor, Codex, Copilot and Windsurf are unclaimed, and each one widens what SuperX can see; `crates/superx-antigravity` is the reference.
 
-After that, **a module**: its own executable beside the OS, with its own process, that reads and writes through the kernel's public verbs. `crates/superx-adapter-antigravity` shows the shape: start, stop, status and run. If you have wanted a capability on top of captured agent history — search, cost analysis, a different dashboard, an export — it is a crate of its own, not a fork.
+After that, **a module**: a program of its own that reads what was captured. If you have wanted a capability on top of captured agent history, such as search, cost analysis or a different dashboard, it is a crate of its own, not a fork. [`docs/MODULES.md`](docs/MODULES.md) says how.
 
 Workflow: an issue defines the work, one short-lived branch per issue, a PR whose body opens with `Closes #N`, and three green gates. Questions that are not bug reports belong in [Discussions](../../discussions).
 
 ## Instance layout
 
 ```
-<home>/                     # --home flag / SUPERX_HOME env, default "."
-  params/superx.json        # THE parameter file — all bootstrap config
-  logs/superx.log.<date>    # kernel self-log     (superx logs)
-  logs/superx-daemon.log    # background OS output (superx logs --daemon)
-  logs/surreal-server.log   # database server output
-  db/superx-v2.db/          # datastore (rocksdb)
-  db/superx-credentials     # service password, 0600
-  db/superx.pid             # background OS pid
+<home>/                       # --home flag / SUPERX_HOME env, default "."
+  params/superx.json          # where the database is
+  db/superx-v2.db/            # the datastore (rocksdb)
+  db/superx-credentials       # the service password, 0600
+  logs/surreal.log            # the database's own log
+  modules/<name>/             # one folder for each program:
+    logs/                     #   its log
+    <program>.pid, .lock      #   its process
 ```
 
-## Quick start / QA protocol
+## A new instance
 
 ```bash
-# ONE command: prompts for a password, provisions everything, boots
-# the OS in the background, and RETURNS YOUR TERMINAL.
-superx --initialize
+export SUPERX_HOME=~/.superx
+mkdir -p "$SUPERX_HOME"/{params,db,logs}
 
-# Confirm data is being gathered (no exports needed — credentials are
-# read from the instance):
-superx status                  # OS: running (pid N) + module lifecycle
-superx agents                  # discovered agents + agent_ids + counts
-superx sessions | head         # captured conversations
-superx actions --live          # watch agents act, as it happens
-superx read <fragment> --live  # read a conversation, history then live
-superx logs -n 40              # the OS's own log (--follow to tail)
+# 1. Where the database is.
+cat > "$SUPERX_HOME/params/superx.json" <<'JSON'
+{
+  "endpoint": "ws://127.0.0.1:8000",
+  "namespace": "superx",
+  "database": "kernel",
+  "data_dir": "db/superx-v2.db"
+}
+JSON
 
-# Lifecycle:
-superx stop                    # graceful shutdown (lands in seconds,
-                               # even mid-backfill)
-superx start                   # boot back (already-initialized instance)
-superx restart                 # stop + start — one command to pick up
-                               # a freshly built binary
+# 2. Two passwords: root is used once, below; the programs sign in with the other.
+export SUPERX_ROOT_PASSWORD='<root password>'
+export SUPERX_KERNEL_PASSWORD='<service password>'
+(umask 077; printf '%s\n' "$SUPERX_KERNEL_PASSWORD" > "$SUPERX_HOME/db/superx-credentials")
+
+# 3. The database, on a fresh path, and the kernel's schema, applied once.
+surreal start --bind 127.0.0.1:8000 --user root --pass "$SUPERX_ROOT_PASSWORD" \
+  "rocksdb:$SUPERX_HOME/db/superx-v2.db" >> "$SUPERX_HOME/logs/surreal.log" 2>&1 &
+./scripts/deploy-schema.sh
+
+# 4. The programs. The page is built first: the dashboard holds it.
+(cd crates/superx-dashboard/ui && npm ci && npm run build)
+cargo build --release
+mkdir -p ~/.local/bin
+cp target/release/superx-{claude-code,antigravity,dashboard} ~/.local/bin/
+
+# 5. Start.
+tools/superx.sh start
 ```
+
+Then open <http://127.0.0.1:6001>. The schema is locked from its first apply, and every program signs in as the service account `superx_kernel`, never as root.
+
+## Starting and stopping
 
 `tools/superx.sh` starts and stops the programs of an instance, each by
 its name or all of them in the order they need each other, the database
 first. After a restart of the machine it is the one command to run:
 
 ```bash
-tools/superx.sh start              # database, kernel, claude-code,
-                                   # antigravity, dashboard
+tools/superx.sh start              # database, claude-code, antigravity, dashboard
 tools/superx.sh stop               # all, in the opposite order
-tools/superx.sh restart dashboard  # one of them
+tools/superx.sh restart dashboard  # one of them, after a new build of it
 tools/superx.sh status
 ```
-
-After upgrading the binary, `superx restart` moves the background OS
-to the new build. Live viewers (`actions --live`, `read --live`)
-render client-side — re-run them after an upgrade to pick up renderer
-changes.
-
-The OS itself captures nothing: an adapter does, as its own
-executable, started beside it. `superx boot` (foreground) remains for
-debugging and refuses while the background OS runs.
-
-## Manual provisioning (alternative to `--initialize`)
-
-```bash
-# 1. Start a SurrealDB server on a FRESH v2 path
-export SUPERX_ROOT_PASSWORD='<root password>'
-surreal start --user root --pass "$SUPERX_ROOT_PASSWORD" rocksdb:./db/superx-v2.db &
-
-# 2. Apply the kernel schema once, under root
-export SUPERX_KERNEL_PASSWORD='<kernel service-account password>'
-./scripts/deploy-schema.sh
-```
-
-Either way the schema is locked from first apply (skill §7) and all
-kernel runtime code signs in as the `superx_kernel` service account —
-never root (`--initialize` uses the root password once, in-process,
-and never stores it).
 
 ## Development gates (binding)
 

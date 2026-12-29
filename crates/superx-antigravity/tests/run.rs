@@ -7,9 +7,12 @@ mod common;
 
 use std::process::{Command, Output};
 
+use common::rig::Rig;
 use common::*;
 use superx_antigravity::daemon::{self, PidFile};
 use superx_antigravity::instance::{Instance, PASSWORD_ENV};
+use superx_antigravity::params::{self, POLL_SECS_PARAM, ROOT_PARAM, SWITCH};
+use superx_antigravity::settings::{self, Ask};
 
 /// A home whose instance is at a port of this machine nothing listens on.
 fn home() -> Root {
@@ -21,12 +24,12 @@ fn home() -> Root {
     home
 }
 
-/// The built program's `command` on `home`, with a password of its own.
-fn superx_antigravity(home: &Root, command: &str) -> Output {
+/// The built program on `home`, with a password of its own.
+fn superx_antigravity(home: &Root, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_superx-antigravity"))
         .arg("--home")
         .arg(&home.0)
-        .arg(command)
+        .args(arguments)
         .env(PASSWORD_ENV, common::rig::PASSWORD)
         .output()
         .expect("it ran")
@@ -59,18 +62,18 @@ async fn the_pid_file_is_written_and_removed_and_another_process_is_not_the_adap
         .expect("one that is not there is removed: a stop can come before it is written");
 }
 
-/// While the old adapter holds its lock on the instance, `run` exits 1 and
+/// While another adapter holds the lock of the instance, `run` exits 1 and
 /// says another is running; the lock let go, it gets as far as the database.
 #[test]
-fn run_is_refused_while_the_old_adapter_holds_its_lock() {
+fn run_is_refused_while_another_holds_the_lock() {
     let home = home();
     let lock = home
         .0
-        .join("modules/adapter_antigravity/superx-adapter-antigravity.lock");
+        .join("modules/adapter_antigravity/superx-antigravity.lock");
     put(&lock, b"");
     let held = std::fs::File::create(&lock).expect("the lock file");
-    held.lock().expect("held as the old one holds it");
-    let refused = superx_antigravity(&home, "run");
+    held.lock().expect("held as a running one holds it");
+    let refused = superx_antigravity(&home, &["run"]);
     assert_eq!(refused.status.code(), Some(1));
     assert!(
         said(&refused).contains("another Antigravity adapter"),
@@ -78,7 +81,7 @@ fn run_is_refused_while_the_old_adapter_holds_its_lock() {
         said(&refused)
     );
     drop(held);
-    let ran = superx_antigravity(&home, "run");
+    let ran = superx_antigravity(&home, &["run"]);
     assert_eq!(ran.status.code(), Some(1));
     assert!(said(&ran).contains("connect"), "{}", said(&ran));
 }
@@ -88,14 +91,105 @@ fn run_is_refused_while_the_old_adapter_holds_its_lock() {
 #[test]
 fn start_without_a_database_says_so_and_status_needs_none() {
     let home = home();
-    let started = superx_antigravity(&home, "start");
+    let started = superx_antigravity(&home, &["start"]);
     assert_eq!(started.status.code(), Some(1), "{}", said(&started));
     assert_eq!(daemon::live_pid(&home.0), None);
-    let status = superx_antigravity(&home, "status");
+    let status = superx_antigravity(&home, &["status"]);
     assert_eq!(status.status.code(), Some(1));
     let shown = String::from_utf8_lossy(&status.stdout).into_owned();
     assert!(
         shown.contains("the adapter has not run on this instance"),
         "{shown}"
     );
+}
+
+/// A parameter is its fallback until it is set, and what was set after; the
+/// switch is one of them. A new start of the
+/// adapter reads what was set.
+#[tokio::test]
+async fn a_parameter_is_shown_then_set_then_shown_as_set() {
+    let rig = Rig::in_memory().await;
+    let kernel = rig.connected().await;
+    let get = |name: &str| Ask::Get {
+        name: name.to_string(),
+    };
+    let shown = settings::answer(&kernel, &get(POLL_SECS_PARAM), None).await;
+    assert_eq!(
+        shown.expect("shown"),
+        format!("{POLL_SECS_PARAM} = 5 (not set: its fallback)\n")
+    );
+    for (name, value) in [
+        (POLL_SECS_PARAM, "60"),
+        (ROOT_PARAM, "\"/a/root\""),
+        (SWITCH, "\"disabled\""),
+    ] {
+        let set = set(name, value);
+        let given = settings::given(&set).expect("of its shape");
+        let said = settings::answer(&kernel, &set, given).await.expect("set");
+        assert_eq!(said, format!("{name} = {value}\n"));
+        let said = settings::answer(&kernel, &get(name), None).await;
+        assert_eq!(said.expect("shown"), format!("{name} = {value}\n"));
+    }
+    let capture = rig.begin_as_it_is().await;
+    let (resolved, on) = params::resolve(&kernel, capture.entity())
+        .await
+        .expect("read");
+    assert_eq!(resolved.params.poll_secs, 60);
+    assert!(!on, "the switch is off");
+}
+
+/// Registering writes the switch as `enabled`: that is what is shown.
+#[tokio::test]
+async fn the_switch_is_enabled_until_it_is_turned_off() {
+    let rig = Rig::in_memory().await;
+    let kernel = rig.connected().await;
+    let ask = Ask::Get {
+        name: SWITCH.to_string(),
+    };
+    let shown = settings::answer(&kernel, &ask, None).await.expect("shown");
+    assert_eq!(shown, format!("{SWITCH} = \"enabled\"\n"));
+}
+
+/// A name there is none of, a value that is not JSON and one of the wrong
+/// shape are each refused before a call is made, and say what is wanted.
+#[test]
+fn what_cannot_be_set_is_refused_by_name() {
+    for (name, value, says) in [
+        ("attr_nobody", "1", "no parameter is named attr_nobody"),
+        (POLL_SECS_PARAM, "sixty", "is not JSON"),
+        (POLL_SECS_PARAM, "\"60\"", "nothing was set"),
+        (POLL_SECS_PARAM, "-1", "nothing was set"),
+        (ROOT_PARAM, "7", "nothing was set"),
+        (SWITCH, "\"off\"", "the adapter's switch"),
+    ] {
+        let refused = settings::given(&set(name, value)).expect_err("refused");
+        assert!(
+            refused.to_string().contains(says),
+            "{name} {value}: {refused}"
+        );
+    }
+    let unknown = Ask::Get {
+        name: "attr_nobody".to_string(),
+    };
+    assert!(settings::given(&unknown).is_err());
+}
+
+fn set(name: &str, value: &str) -> Ask {
+    Ask::Set {
+        name: name.to_string(),
+        value: value.to_string(),
+    }
+}
+
+/// The built program's `param` refuses a wrong value before it looks for the
+/// database, and says so when a right one cannot reach it.
+#[test]
+fn param_exits_1_on_a_wrong_value_and_without_a_database() {
+    let home = home();
+    let wrong = superx_antigravity(&home, &["param", "set", POLL_SECS_PARAM, "sixty"]);
+    assert_eq!(wrong.status.code(), Some(1));
+    assert!(said(&wrong).contains("is not JSON"), "{}", said(&wrong));
+    let unreached = superx_antigravity(&home, &["param", "get", POLL_SECS_PARAM]);
+    assert_eq!(unreached.status.code(), Some(1));
+    assert!(said(&unreached).contains("connect"), "{}", said(&unreached));
 }

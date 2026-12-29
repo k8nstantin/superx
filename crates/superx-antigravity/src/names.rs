@@ -1,7 +1,7 @@
 //! What the adapter is called in the database, and its start: the names it
 //! registers under, its agent, its cursor type and the types of its
-//! parameters. They are those of `superx-adapter-antigravity`, so its
-//! entities, its sessions and its positions are found and gone on from.
+//! parameters. What an earlier version of the adapter wrote under them is
+//! found and gone on from.
 
 use superx_jeffe::value::RecordId;
 use superx_jeffe::{

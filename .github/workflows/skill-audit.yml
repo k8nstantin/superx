@@ -84,7 +84,7 @@ jobs:
   # --------------------------------------------------------------------
   # Kernel-immutability gate (operator directive 2026-08-19, issue
   # #210). THE KERNEL HAS ONE AUTHOR — THE OPERATOR. Module lanes never
-  # write kernel code; any PR whose diff touches crates/superx-kernel/
+  # write kernel code; any PR whose diff touches crates/superx-jeffe/
   # fails unless the PR body carries an `Operator-approved: …` marker,
   # which only the operator legitimately writes. Same pattern as the
   # §7 schema gate.
@@ -104,7 +104,7 @@ jobs:
           base="${{ github.event.pull_request.base.sha }}"
           head="${{ github.event.pull_request.head.sha }}"
           if git diff --name-only "$base..$head" \
-              | grep -qE '^crates/(superx-kernel|superx-jeffe)/'; then
+              | grep -qE '^crates/superx-jeffe/'; then
             echo "kernel_touched=true" >> "$GITHUB_OUTPUT"
           else
             echo "kernel_touched=false" >> "$GITHUB_OUTPUT"
@@ -116,7 +116,7 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           if [ -z "${PR_BODY:-}" ] || ! grep -q 'Operator-approved:' <<<"$PR_BODY"; then
-            echo "❌ KERNEL: this PR touches crates/superx-kernel/ or crates/superx-jeffe/ but the PR body"
+            echo "❌ KERNEL: this PR touches crates/superx-jeffe/ but the PR body"
             echo "    does not include an 'Operator-approved: …' marker."
             echo "    The kernel has ONE author — the operator. Module lanes never"
             echo "    write kernel code (docs/MODULES.md, top banner). If a module"

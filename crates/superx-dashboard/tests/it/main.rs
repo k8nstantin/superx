@@ -10,6 +10,7 @@ mod programs;
 mod reading;
 mod repositories;
 mod rig;
+mod settings;
 mod standing;
 mod stopping;
 mod store;

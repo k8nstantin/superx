@@ -23,7 +23,7 @@ use superx_claude_code::daemon::PidFile;
 use superx_claude_code::going::InFlight;
 use superx_claude_code::params::{CALL_SECS_PARAM, PASS_BYTES_PARAM};
 use superx_claude_code::rows::CAPTURE_ERROR;
-use superx_claude_code::serve::{serve, start_up, Bounds, Ending, StartFiles};
+use superx_claude_code::serve::{serve, start_up, Bounds, Ending};
 use superx_claude_code::state::Keeper;
 use superx_claude_code::Error;
 use superx_jeffe::{Call, Kernel};
@@ -157,11 +157,7 @@ async fn each_call_of_the_start_that_fails_or_never_answers_is_an_error_of_the_s
 async fn started(rig: &Rig, kernel: &Kernel) -> Result<(), Error> {
     let pid = PidFile::at(rig.root.0.join("adapter.pid"));
     let (_never, mut stop) = watch::channel(false);
-    let files = StartFiles {
-        pid: &pid,
-        carry: &rig.root.0.join("carry.json"),
-    };
-    let begun = start_up(kernel, files, &mut stop, &no_time).await?;
+    let begun = start_up(kernel, &pid, &mut stop, &no_time).await?;
     assert!(begun.is_some(), "no stop came");
     Ok(())
 }
@@ -175,11 +171,7 @@ async fn a_stop_while_it_starts_ends_it_there() {
     let pid = PidFile::at(rig.root.0.join("adapter.pid"));
     let (stop, mut stopped) = watch::channel(false);
     rig.gate.next(Call::CursorType, [Act::Stop(stop)]);
-    let files = StartFiles {
-        pid: &pid,
-        carry: &rig.root.0.join("carry.json"),
-    };
-    let begun = start_up(&kernel, files, &mut stopped, &no_time).await;
+    let begun = start_up(&kernel, &pid, &mut stopped, &no_time).await;
     assert!(begun.expect("no failure").is_none());
     assert_eq!(rig.states().await, ["enabled", "starting", "disabled"]);
     assert!(!rig.root.0.join("adapter.pid").exists());
