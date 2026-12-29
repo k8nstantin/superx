@@ -11,10 +11,11 @@ use chrono::{DateTime, Utc};
 use serde_json::Value as Json;
 use superx_jeffe::LineText;
 
+use super::antigravity;
 use super::forms::Writing;
 use super::marks::{Asked, Beside, Mind, Place};
 use super::pieces::{line, Calls, Piece, Pieces};
-use super::unwritten::Unwritten;
+use super::record::beside;
 use super::words::code;
 use super::{Choices, Form, Include, Tools};
 use crate::facts::SessionName;
@@ -27,8 +28,9 @@ use crate::say::{count, many, Clock};
 const END: &str = "end of export";
 /// The words the last line of any other begins with.
 const NOT_WHOLE: &str = "export not whole";
-/// The words the fields that are not written are named after.
-const UNWRITTEN: &str = "fields of messages not written";
+/// What the rows are whose content the kernel's reader does not give.
+const WITHOUT_TEXT: &str =
+    "whose content this program cannot read (files saved beside the transcript, notes of the capture)";
 /// The line of Claude Code that begins a request.
 const REQUESTS: [&str; 3] = ["api-request-shape", "api-request-blob", "api-request"];
 
@@ -73,7 +75,6 @@ pub(super) struct File {
     lines: u64,
     chars: u64,
     left_out: LeftOut,
-    unwritten: Unwritten,
 }
 
 impl File {
@@ -98,7 +99,6 @@ impl File {
             lines: 0,
             chars: 0,
             left_out: LeftOut::default(),
-            unwritten: Unwritten::default(),
         }
     }
 
@@ -192,7 +192,7 @@ impl File {
         let words = self.choices.only_said.clone();
         facts.extend(words.map(|words| ("only rows with", format!("“{words}”"))));
         facts.push(("each request", "closes with its id, model, effort and token counts; each thinking block says how long it took, and each tool result how its call was allowed, where the line records it".to_string()));
-        facts.push(("not written", "the links between the lines (ids, version, entry point, and the marks of a helper's and a program's line), the agent's own second copy of a tool's result, thinking signatures, the bytes of images: each image is named with its type and size; and every other field a message records beside its content: the end of the file names each, with how many messages have it. The form “as captured” holds them all".to_string()));
+        facts.push(("each line", "ends with its record: every field it was captured with that does not stand above it, its links, signatures and settings among them. A picture is written with its bytes".to_string()));
         facts
     }
 
@@ -288,11 +288,13 @@ impl File {
             tool_lines: self.tool_lines,
             beside,
         };
-        let pieces = match pieces {
-            [] if is_markdown => "*(no content captured)*\n\n".to_string(),
-            [] => "    (no content captured)\n".to_string(),
-            some => some.iter().map(|piece| writing.piece(piece)).collect(),
+        let none = match pieces {
+            [] | [Piece::Record(_)] if is_markdown => "*(no content captured)*\n\n",
+            [] | [Piece::Record(_)] => "    (no content captured)\n",
+            _ => "",
         };
+        let pieces: String = pieces.iter().map(|piece| writing.piece(piece)).collect();
+        let pieces = none.to_string() + &pieces;
         let written = if is_markdown {
             let note = note.map(|note| format!("*{note}*\n\n"));
             format!("### {heading}\n\n{}{pieces}", note.as_deref().unwrap_or(""))
@@ -314,13 +316,13 @@ impl File {
             self.close();
         }
         if *self.about.session.agent == *"antigravity" {
-            return (role.to_string(), Pieces::antigravity(json).0);
+            return (role.to_string(), antigravity::line(json));
         }
         let mut pieces = Pieces::default();
         match json.pointer("/message/content") {
             Some(content) => {
-                self.unwritten.add(json);
                 pieces.content(content, &mut self.calls);
+                pieces.0.extend(beside(json));
             }
             None => pieces.0.push(Piece::Other {
                 label: "captured line".to_string(),
@@ -342,7 +344,7 @@ impl File {
             self.close();
         }
         if *self.about.session.agent == *"antigravity" {
-            return (kind.to_string(), Pieces::antigravity(json).0);
+            return (kind.to_string(), antigravity::line(json));
         }
         line(kind, json, &mut self.calls)
     }
@@ -376,24 +378,9 @@ impl File {
         format!("working in {}{branch}", self.code(folder))
     }
 
-    /// The fields of its messages that it does not hold, above the last line,
-    /// which the page reads and which stays short.
-    fn name_unwritten(&mut self) {
-        let Some(said) = self.unwritten.said(|name| self.code(name)) else {
-            return;
-        };
-        let written = match self.choices.form {
-            Form::Markdown => format!("---\n\n**{UNWRITTEN}** · {said}\n\n"),
-            Form::Text => format!("{UNWRITTEN} · {said}\n\n"),
-            Form::Captured => return,
-        };
-        self.out.push_str(&written);
-    }
-
     /// The last line: what the file holds, and what it does not and why.
     pub(super) fn foot(&mut self) {
         self.close();
-        self.name_unwritten();
         let messages: u64 = self.messages.values().sum();
         let roles = self.messages.iter();
         let roles: Vec<_> = roles
@@ -410,7 +397,7 @@ impl File {
         said.push(many(self.chars, "character", "characters"));
         let left = self.left_out;
         let why = [
-            (left.without_text, "that hold no text"),
+            (left.without_text, WITHOUT_TEXT),
             (left.not_given, "the database did not give"),
             (left.without_words, "without the words"),
             (self.about.other_kinds, "of kinds that were not asked for"),

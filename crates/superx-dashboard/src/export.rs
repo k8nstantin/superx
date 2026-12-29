@@ -13,13 +13,13 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use superx_jeffe::value::Uuid;
 use superx_jeffe::LineText;
-use tokio::sync::OwnedSemaphorePermit;
 
+mod antigravity;
 mod file;
 mod forms;
 mod marks;
 mod pieces;
-mod unwritten;
+mod record;
 mod words;
 
 use crate::desk::Desk;
@@ -31,7 +31,7 @@ use crate::say::Clock;
 use crate::talk::begins;
 use crate::who::Whos;
 use crate::work::Work;
-use crate::{Error, Result, MODULE_NAME};
+use crate::{Result, MODULE_NAME};
 
 use file::{broken, About, File};
 
@@ -146,8 +146,6 @@ pub struct Export {
     pause: Duration,
     limit: Duration,
     log: Log,
-    /// One export runs at a time.
-    _turn: OwnedSemaphorePermit,
 }
 
 impl Export {
@@ -159,7 +157,6 @@ impl Export {
         desk: Arc<Desk>,
         clock: Clock,
         (session, choices): (&SessionName, Choices),
-        turn: OwnedSemaphorePermit,
     ) -> Option<Self> {
         let resolved = held.params();
         let params = &resolved.params;
@@ -205,7 +202,6 @@ impl Export {
             pause: params.paces.passes.with_more,
             limit: params.command,
             log: Log::begun(session),
-            _turn: turn,
         })
     }
 
@@ -232,7 +228,7 @@ impl Export {
                 let row = self.places.get(stood);
                 let row = row.map(|place| format!(", at row {}", place.id));
                 let row = row.as_deref().unwrap_or("");
-                self.log.ended = Some(e.said());
+                self.log.ended = Ended::Failed(e.said());
                 let said = format!("it stopped after {n} of {of} rows{row}: {e}");
                 broken(self.form, &said)
             }
@@ -268,7 +264,7 @@ impl Export {
         self.log.chars = file.chars();
         let written = file.take();
         if is_last {
-            self.log.ended = Some("whole".to_string());
+            self.log.ended = Ended::Whole;
             return Ok((written, None));
         }
         Ok((written, Some(file)))
@@ -288,8 +284,17 @@ struct Log {
     rows: u64,
     chars: u64,
     bytes: u64,
-    /// How it ended; none while it goes on.
-    ended: Option<String>,
+    ended: Ended,
+}
+
+/// How an export ended.
+enum Ended {
+    /// With its last line.
+    Whole,
+    /// By a failure, and what it was.
+    Failed(String),
+    /// Before its last line, by the page or the program: also while it goes on.
+    CutOff,
 }
 
 impl Log {
@@ -300,25 +305,28 @@ impl Log {
             rows: 0,
             chars: 0,
             bytes: 0,
-            ended: None,
+            ended: Ended::CutOff,
         }
+    }
+}
+
+impl Log {
+    fn failed(&self, error: &str) {
+        tracing::warn!(target: MODULE_NAME, session = %self.session, rows = self.rows, chars = self.chars, bytes = self.bytes, elapsed_ms = self.began.elapsed().as_millis(), error, next = "the page keeps no file; the operator asks again", "an export failed");
+    }
+
+    fn ended(&self, ended: &str) {
+        tracing::info!(target: MODULE_NAME, session = %self.session, rows = self.rows, chars = self.chars, bytes = self.bytes, elapsed_ms = self.began.elapsed().as_millis(), ended, "an export ended");
     }
 }
 
 impl Drop for Log {
     fn drop(&mut self) {
-        let ended = self.ended.as_deref();
-        let ended = ended.unwrap_or("cut off: the page or the program ended it");
-        tracing::info!(target: MODULE_NAME, session = %self.session, rows = self.rows, chars = self.chars, bytes = self.bytes, elapsed_ms = self.began.elapsed().as_millis(), ended, "an export ended");
-    }
-}
-
-/// The error of an export that found another one under way for too long.
-#[must_use]
-pub fn is_busy(limit: Duration) -> Error {
-    Error::TimedOut {
-        what: "waiting for the export before this one",
-        limit_ms: limit.as_millis(),
+        match &self.ended {
+            Ended::Whole => self.ended("whole"),
+            Ended::CutOff => self.ended("cut off: the page or the program ended it"),
+            Ended::Failed(error) => self.failed(error),
+        }
     }
 }
 

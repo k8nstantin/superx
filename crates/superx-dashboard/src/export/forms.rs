@@ -89,7 +89,9 @@ impl Writing<'_> {
                 let mut head = "    tool result".to_string();
                 push(&mut head, name.as_ref(), |name| format!(" {name}"));
                 push(&mut head, id.as_ref(), |id| format!(" (for {id})"));
-                push(&mut head, is_error.then_some(&()), |()| ", error".into());
+                push(&mut head, is_error.as_ref(), |is| {
+                    format!(", {}", ended(*is))
+                });
                 push(&mut head, more.as_ref(), |more| format!(" {more}"));
                 let permission = self.beside.permission.as_ref();
                 push(&mut head, permission, |said| {
@@ -101,6 +103,10 @@ impl Writing<'_> {
             Piece::Other { label, json } => {
                 format!("    {label}:\n{}", indented(&pretty(json), 8))
             }
+            Piece::Tool { label, json } => {
+                format!("    {label}:\n{}", self.text_of(&pretty(json), label))
+            }
+            Piece::Record(json) => format!("    record: {json}\n"),
         }
     }
 
@@ -169,7 +175,9 @@ impl Writing<'_> {
                 let mut said: Vec<String> = name.iter().map(|name| code(name)).collect();
                 said.extend(id.iter().map(|id| format!("for {}", code(id))));
                 let mut head = format!("**tool result** {}", said.join(" · "));
-                push(&mut head, is_error.then_some(&()), |()| " · error".into());
+                push(&mut head, is_error.as_ref(), |is| {
+                    format!(" · {}", ended(*is))
+                });
                 push(&mut head, more.as_ref(), in_code);
                 let permission = self.beside.permission.as_ref();
                 push(&mut head, permission, |said| {
@@ -181,6 +189,13 @@ impl Writing<'_> {
             Piece::Verbatim(text) => fenced(text, "text") + "\n",
             Piece::Other { label, json } => {
                 format!("**{label}**\n\n{}\n", fenced(&pretty(json), "json"))
+            }
+            Piece::Tool { label, json } => {
+                let held = self.markdown_of(&pretty(json), "json", label);
+                format!("**{label}**\n\n{held}")
+            }
+            Piece::Record(json) => {
+                format!("**record**\n\n{}\n", fenced(&json.to_string(), "json"))
             }
         }
     }
@@ -227,6 +242,15 @@ impl Writing<'_> {
 /// Adds what `say` makes of `held`, when it is there.
 fn push<T: ?Sized>(said: &mut String, held: Option<&T>, say: impl Fn(&T) -> String) {
     said.extend(held.map(say));
+}
+
+/// How a call ended, where its line says it.
+fn ended(is_error: bool) -> &'static str {
+    if is_error {
+        "error"
+    } else {
+        "no error"
+    }
 }
 
 fn in_code(json: &Json) -> String {

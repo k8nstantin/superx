@@ -5,16 +5,16 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use superx_jeffe::value::Uuid;
 use tokio::time::Instant;
 
 use super::session::{named, not_there, wrong, NO_ROW, NO_SESSION};
-use super::{failed, not_computed, Pages};
+use super::{not_computed, Pages};
 use crate::apart;
-use crate::export::{is_busy, Export, Named};
+use crate::export::{Export, Named};
 use crate::find::{Found, Look, Search, Words};
 use crate::places::{Most, Place, Wish};
 use crate::who::Whos;
@@ -50,8 +50,14 @@ pub(super) async fn find_answer(
         is_everything: asked.everything.is_some(),
         only: Whos::default(),
     };
-    let Some(places) = pages.held.places().of(&session, wish) else {
-        return not_there(NO_SESSION);
+    let held = Arc::clone(&pages.held);
+    let limit = held.params().params.command;
+    let of = session.clone();
+    let listing = move || held.places().of(&of, wish);
+    let places = match apart(limit, "the lines of a search", listing).await {
+        Ok(Some(places)) => places,
+        Ok(None) => return not_there(NO_SESSION),
+        Err(e) => return not_computed(&e),
     };
     let from = match asked.before {
         None => Some(places.len()),
@@ -109,8 +115,8 @@ async fn searched(
     })
 }
 
-/// A session as a file that streams. One at a time: a second one waits for the
-/// first, at most as long as an answer may take.
+/// A session as a file that streams. One that nobody takes any more holds back
+/// no other: the calls of all take turns at the desk.
 pub(super) async fn export_answer(
     State(pages): State<Pages>,
     Path((agent, key)): Path<(String, String)>,
@@ -124,15 +130,11 @@ pub(super) async fn export_answer(
         Err(said) => return wrong(said),
     };
     let limit = pages.held.params().params.command;
-    let turn = Arc::clone(&pages.exporting).acquire_owned();
-    let Ok(Ok(turn)) = tokio::time::timeout(limit, turn).await else {
-        return failed(StatusCode::SERVICE_UNAVAILABLE, is_busy(limit).to_string());
-    };
     let media = choices.form.media();
     let desk = Arc::clone(&pages.desk);
     let begun = move || {
         let clock = pages.now();
-        Export::of(&pages.held, desk, clock, (&session, choices), turn)
+        Export::of(&pages.held, desk, clock, (&session, choices))
     };
     match apart(limit, "the head of an export", begun).await {
         Ok(Some(export)) => {

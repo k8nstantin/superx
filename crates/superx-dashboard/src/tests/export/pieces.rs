@@ -12,6 +12,10 @@ fn other(label: &str, json: Json) -> Piece {
     Piece::Other { label, json }
 }
 
+fn record(json: Json) -> Piece {
+    Piece::Record(json)
+}
+
 fn note(said: &str) -> Piece {
     Piece::Note(said.to_string())
 }
@@ -27,6 +31,7 @@ fn a_message_is_its_blocks_in_their_order_and_a_result_names_its_call() {
     let named = Some("Bash".to_string());
     let expected = [
         Piece::Thinking("Hm.".into()),
+        other("thinking details", json!({ "signature": "opaque" })),
         Piece::Text("I look.".into()),
         other("text details", json!({ "citations": [1] })),
         Piece::Call {
@@ -38,20 +43,23 @@ fn a_message_is_its_blocks_in_their_order_and_a_result_names_its_call() {
         Piece::Result {
             name: named,
             id: Some("c1".into()),
-            is_error: true,
+            is_error: Some(true),
             more: None,
             parts: vec![Given::Text("no".into())],
         },
     ];
     assert_eq!(pieces, expected);
     assert_eq!(content(&json!("Go.")), [Piece::Text("Go.".into())]);
-    assert!(content(&json!("")).is_empty());
+    for empty in [json!(""), json!(null), json!([])] {
+        assert_eq!(content(&empty), [other("content", empty)]);
+    }
 }
 
 #[test]
 fn what_has_no_name_or_lacks_its_text_is_kept_whole() {
     for odd in [
         json!({ "type": "text" }),
+        json!({ "type": "text", "text": "" }),
         json!({ "type": "thinking", "thinking": 5 }),
         json!({ "type": "novel", "x": { "y": null } }),
         json!({ "type": "fallback", "from": 1 }),
@@ -67,15 +75,21 @@ fn what_has_no_name_or_lacks_its_text_is_kept_whole() {
 }
 
 #[test]
-fn a_picture_is_named_by_its_type_and_size() {
+fn a_picture_is_named_by_its_type_and_size_and_written_with_its_bytes() {
     let data =
         json!({ "type": "image", "source": { "media_type": "image/png", "data": "AAAAAA==" } });
     let named = note("image · image/png · 4 bytes");
-    assert_eq!(content(&json!([data])), [named]);
+    let whole = other("image", data.clone());
+    assert_eq!(content(&json!([data])), [named, whole]);
     let linked = json!({ "type": "image", "source": { "url": "x:y" } });
-    assert_eq!(given(&json!([linked])), [Given::Note("image · x:y".into())]);
+    let named = Given::Note("image · x:y".into());
+    assert_eq!(given(&json!([linked])), [named, Given::Json(linked)]);
     let changed = json!([{ "type": "fallback", "from": { "model": "a" }, "to": { "model": "b" } }]);
     assert_eq!(content(&changed), [note("model fallback · a → b")]);
+    let more =
+        json!([{ "type": "fallback", "from": { "model": "a", "n": 1 }, "to": { "model": "b" } }]);
+    let rest = other("fallback from", json!({ "n": 1 }));
+    assert_eq!(content(&more), [note("model fallback · a → b"), rest]);
 }
 
 #[test]
@@ -92,7 +106,8 @@ fn a_line_that_is_no_message_is_headed_by_its_kind_and_loses_no_field() {
         note("the turn took 1.5 s"),
         note("2 messages"),
         Piece::Verbatim("# Done".into()),
-        other("fields", json!({ "odd": 1 })),
+        other("fields", json!({ "durationMs": 1500, "odd": 1 })),
+        record(json!({ "type": "system", "uuid": "u" })),
     ];
     assert_eq!(pieces, expected);
     let (heading, pieces) = line(
@@ -103,7 +118,8 @@ fn a_line_that_is_no_message_is_headed_by_its_kind_and_loses_no_field() {
     );
     assert_eq!(heading, "attachment · model · sent as system");
     let recorded = other("as recorded", json!({ "id": 4 }));
-    assert_eq!(pieces, [Piece::Verbatim("<x>".into()), recorded]);
+    let end = record(json!({ "type": "attachment" }));
+    assert_eq!(pieces, [Piece::Verbatim("<x>".into()), recorded, end]);
 }
 
 #[test]
@@ -134,34 +150,4 @@ fn what_a_request_was_sent_with_is_said_whole() {
     assert_eq!(heading, "request sent · main · m-1");
     let fields = other("fields", json!({ "params": { "model": "m-1" } }));
     assert_eq!(pieces, [fields]);
-}
-
-#[test]
-fn a_line_of_antigravity_has_its_words_its_calls_and_its_other_fields() {
-    let reply = json!({ "type": "PLANNER_RESPONSE", "step_index": 3, "thinking": "Hm.",
-        "content": "I look.", "tool_calls": [{ "name": "run", "args": { "c": "ls" }, "z": 1 }] });
-    let expected = [
-        Piece::Thinking("Hm.".into()),
-        Piece::Text("I look.".into()),
-        Piece::Call {
-            name: "run".into(),
-            id: None,
-            more: Some(json!({ "z": 1 })),
-            input: json!({ "c": "ls" }),
-        },
-        other("fields", json!({ "step_index": 3 })),
-    ];
-    assert_eq!(Pieces::antigravity(&reply).0, expected);
-    let given = json!({ "type": "GENERIC", "status": "ERROR", "content": "no" });
-    let pieces = Pieces::antigravity(&given).0;
-    let [Piece::Result {
-        is_error: true,
-        parts,
-        ..
-    }, rest] = pieces.as_slice()
-    else {
-        panic!("{pieces:?}")
-    };
-    assert_eq!(parts.as_slice(), [Given::Text("no".into())]);
-    assert_eq!(rest, &other("fields", json!({ "status": "ERROR" })));
 }

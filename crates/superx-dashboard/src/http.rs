@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use tokio::net::TcpListener;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::watch;
 
 use crate::answers::{Answers, Moment};
 use crate::desk::Desk;
@@ -51,8 +51,6 @@ pub struct Pages {
     held: Arc<Held>,
     desk: Arc<Desk>,
     answers: Arc<Answers>,
-    /// The turn of the exports: one at a time.
-    exporting: Arc<Semaphore>,
     zone: Zone,
     clock: Clock,
 }
@@ -66,7 +64,6 @@ impl Pages {
             held,
             desk,
             answers: Arc::default(),
-            exporting: Arc::new(Semaphore::new(1)),
             zone,
             clock,
         }

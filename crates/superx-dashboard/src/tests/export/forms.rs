@@ -19,7 +19,7 @@ fn result(text: &str) -> Piece {
     Piece::Result {
         name: Some("Bash".into()),
         id: Some("c1".into()),
-        is_error: true,
+        is_error: Some(true),
         more: None,
         parts: vec![Given::Text(text.into())],
     }
@@ -102,4 +102,28 @@ fn a_text_of_the_program_cannot_end_the_fence_around_it() {
     let own = Piece::Text("**b**".into());
     assert_eq!(said(Form::Markdown, Tools::Full, &own), "**b**\n\n");
     assert_eq!(said(Form::Text, Tools::Full, &own), "    **b**\n");
+}
+
+#[test]
+fn what_the_program_keeps_of_a_tool_obeys_the_choice_and_a_record_is_one_line() {
+    let kept = Piece::Tool {
+        label: "toolUseResult".into(),
+        json: json!({ "a": 1, "b": 2 }),
+    };
+    let text = |tools| said(Form::Text, tools, &kept);
+    let whole =
+        "    toolUseResult:\n        {\n          \"a\": 1,\n          \"b\": 2\n        }\n";
+    assert_eq!(text(Tools::Full), whole);
+    assert!(text(Tools::First).ends_with("\"a\": 1,\n        … 2 more lines\n"));
+    let out = "    toolUseResult:\n        (toolUseResult left out, 4 lines)\n";
+    assert_eq!(text(Tools::Out), out);
+    let markdown = said(Form::Markdown, Tools::Full, &kept);
+    assert!(markdown.starts_with("**toolUseResult**\n\n```json\n{\n  \"a\": 1,"));
+    let record = Piece::Record(json!({ "uuid": "u" }));
+    let said = |form| said(form, Tools::Out, &record);
+    assert_eq!(said(Form::Text), "    record: {\"uuid\":\"u\"}\n");
+    assert_eq!(
+        said(Form::Markdown),
+        "**record**\n\n```json\n{\"uuid\":\"u\"}\n```\n\n"
+    );
 }

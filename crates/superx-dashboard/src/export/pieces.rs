@@ -10,12 +10,9 @@ use serde_json::{Map, Value as Json};
 
 use super::words::{grouped, took};
 
-/// The fields that are opaque tokens for the provider, written nowhere and
-/// named at the top of the file.
-const OPAQUE: [&str; 2] = ["signature", "thoughtSignature"];
 /// The fields that link and stamp a line and say nothing of what happened:
-/// named at the top of the file, not written.
-pub(super) const LINKS: [&str; 16] = [
+/// they stand together at its end.
+const LINKS: [&str; 16] = [
     "type",
     "uuid",
     "parentUuid",
@@ -32,15 +29,6 @@ pub(super) const LINKS: [&str; 16] = [
     "cwd",
     "gitBranch",
     "leafUuid",
-];
-/// The fields of a line of Antigravity that its pieces and its heading show.
-const SHOWN: [&str; 6] = [
-    "type",
-    "created_at",
-    "content",
-    "thinking",
-    "tool_calls",
-    "model",
 ];
 
 /// One piece of a line.
@@ -61,7 +49,8 @@ pub(super) enum Piece {
     Result {
         name: Option<String>,
         id: Option<String>,
-        is_error: bool,
+        /// None when the line does not say.
+        is_error: Option<bool>,
         more: Option<Json>,
         parts: Vec<Given>,
     },
@@ -71,6 +60,10 @@ pub(super) enum Piece {
     Verbatim(String),
     /// What has no name here, whole.
     Other { label: String, json: Json },
+    /// What a call was given or gave, as the program keeps it for itself.
+    Tool { label: String, json: Json },
+    /// The other fields of a line, on one line at its end.
+    Record(Json),
 }
 
 /// One part of what a call gave.
@@ -84,7 +77,7 @@ pub(super) enum Given {
 /// The names of the calls so far, by their ids: a result names its call.
 pub(super) type Calls = HashMap<String, String>;
 
-fn text_at(json: &Json, key: &str) -> Option<String> {
+pub(super) fn text_at(json: &Json, key: &str) -> Option<String> {
     Some(json.get(key)?.as_str()?.to_string())
 }
 
@@ -93,13 +86,23 @@ pub(super) fn beyond(json: &Json, known: &[&str]) -> Option<Json> {
     let Some(fields) = json.as_object() else {
         return Some(json.clone());
     };
-    let is_other = |key: &str| !known.contains(&key) && !OPAQUE.contains(&key);
-    let rest = fields.iter().filter(|(key, _)| is_other(key));
+    let rest = fields
+        .iter()
+        .filter(|(key, _)| !known.contains(&key.as_str()));
     let rest: Map<String, Json> = rest.map(|(k, v)| (k.clone(), v.clone())).collect();
     (!rest.is_empty()).then_some(Json::Object(rest))
 }
 
-/// A picture by its type and size, never its bytes.
+/// Those of the fields of `json` that `names` has.
+pub(super) fn among(json: &Json, names: &[&str]) -> Option<Piece> {
+    let held = names
+        .iter()
+        .filter_map(|name| Some(((*name).to_string(), json.get(*name)?.clone())));
+    let held: Map<String, Json> = held.collect();
+    (!held.is_empty()).then_some(Piece::Record(Json::Object(held)))
+}
+
+/// A picture by its type and size; its bytes are written after it.
 fn picture(block: &Json) -> String {
     let source = block.get("source");
     let named = source.and_then(|source| text_at(source, "media_type"));
@@ -120,21 +123,19 @@ fn picture(block: &Json) -> String {
 pub(super) struct Pieces(pub(super) Vec<Piece>);
 
 impl Pieces {
-    fn other(&mut self, label: impl Into<String>, json: Option<Json>) {
+    pub(super) fn other(&mut self, label: impl Into<String>, json: Option<Json>) {
         let label = label.into();
         self.0.extend(json.map(|json| Piece::Other { label, json }));
     }
 
     /// The content of a message of Claude Code: a text, or blocks.
     pub(super) fn content(&mut self, content: &Json, calls: &mut Calls) {
-        if let Some(text) = content.as_str() {
-            if !text.is_empty() {
-                self.0.push(Piece::Text(text.to_string()));
+        match (content.as_str(), content.as_array()) {
+            (Some(text), _) if !text.is_empty() => self.0.push(Piece::Text(text.to_string())),
+            (_, Some(blocks)) if !blocks.is_empty() => {
+                blocks.iter().for_each(|block| self.block(block, calls));
             }
-        } else if let Some(blocks) = content.as_array() {
-            blocks.iter().for_each(|block| self.block(block, calls));
-        } else if !content.is_null() {
-            self.other("content", Some(content.clone()));
+            _ => self.other("content", Some(content.clone())),
         }
     }
 
@@ -145,7 +146,10 @@ impl Pieces {
             "thinking" => self.said(block, "thinking", Piece::Thinking),
             "tool_use" => self.call(block, calls),
             "tool_result" => self.result(block, calls),
-            "image" => self.0.push(Piece::Note(picture(block))),
+            "image" => {
+                self.0.push(Piece::Note(picture(block)));
+                self.other(kind, Some(block.clone()));
+            }
             "fallback" => self.fallback(block),
             _ => self.other(kind, Some(block.clone())),
         }
@@ -153,7 +157,9 @@ impl Pieces {
 
     /// The text of a block that is little else; a block without it, whole.
     fn said(&mut self, block: &Json, key: &str, as_piece: impl Fn(String) -> Piece) {
-        let Some(text) = text_at(block, key) else {
+        let text = text_at(block, key);
+        // An empty text would leave no trace; that of a thought is said.
+        let Some(text) = text.filter(|text| !text.is_empty() || key == "thinking") else {
             return self.other(key, Some(block.clone()));
         };
         self.0.push(as_piece(text));
@@ -161,26 +167,33 @@ impl Pieces {
     }
 
     fn call(&mut self, block: &Json, calls: &mut Calls) {
-        let name = text_at(block, "name").unwrap_or_else(|| "tool".to_string());
+        let name = text_at(block, "name");
         let id = text_at(block, "id");
+        let mut known = vec!["type", "input"];
+        known.extend(name.is_some().then_some("name"));
+        known.extend(id.is_some().then_some("id"));
+        let name = name.unwrap_or_else(|| "tool".to_string());
         if let Some(id) = &id {
             calls.insert(id.clone(), name.clone());
         }
         self.0.push(Piece::Call {
             name,
             id,
-            more: beyond(block, &["type", "name", "id", "input"]),
+            more: beyond(block, &known),
             input: block.get("input").cloned().unwrap_or(Json::Null),
         });
     }
 
     fn result(&mut self, block: &Json, calls: &Calls) {
         let id = text_at(block, "tool_use_id");
-        let known = ["type", "tool_use_id", "content", "is_error"];
+        let is_error = block.get("is_error").and_then(Json::as_bool);
+        let mut known = vec!["type", "content"];
+        known.extend(id.is_some().then_some("tool_use_id"));
+        known.extend(is_error.is_some().then_some("is_error"));
         self.0.push(Piece::Result {
             name: id.as_ref().and_then(|id| calls.get(id).cloned()),
             id,
-            is_error: block.get("is_error").and_then(Json::as_bool) == Some(true),
+            is_error,
             more: beyond(block, &known),
             parts: block.get("content").map_or_else(Vec::new, given),
         });
@@ -195,40 +208,10 @@ impl Pieces {
         let note = format!("model fallback · {from} → {to}");
         self.0.push(Piece::Note(note));
         self.other("fallback details", beyond(block, &["type", "from", "to"]));
-    }
-
-    /// A line of Antigravity.
-    pub(super) fn antigravity(line: &Json) -> Self {
-        let mut pieces = Self::default();
-        let content = text_at(line, "content").filter(|text| !text.is_empty());
-        if text_at(line, "type").as_deref() == Some("GENERIC") {
-            pieces.0.push(Piece::Result {
-                name: None,
-                id: None,
-                is_error: text_at(line, "status").as_deref() == Some("ERROR"),
-                more: None,
-                parts: content.into_iter().map(Given::Text).collect(),
-            });
-        } else {
-            let thinking = line.get("thinking").filter(|held| !held.is_null());
-            let thinking = thinking.map(|held| match held.as_str() {
-                Some(text) => Piece::Thinking(text.to_string()),
-                None => Piece::Thinking(held.to_string()),
-            });
-            pieces.0.extend(thinking);
-            pieces.0.extend(content.map(Piece::Text));
+        for key in ["from", "to"] {
+            let more = block.get(key).and_then(|held| beyond(held, &["model"]));
+            self.other(format!("fallback {key}"), more);
         }
-        let calls = line.get("tool_calls").and_then(Json::as_array);
-        for call in calls.into_iter().flatten() {
-            pieces.0.push(Piece::Call {
-                name: text_at(call, "name").unwrap_or_else(|| "tool".to_string()),
-                id: text_at(call, "id"),
-                more: beyond(call, &["name", "id", "args"]),
-                input: call.get("args").cloned().unwrap_or(Json::Null),
-            });
-        }
-        pieces.other("fields", beyond(line, &SHOWN));
-        pieces
     }
 }
 
@@ -243,21 +226,23 @@ fn given(content: &Json) -> Vec<Given> {
     let Some(items) = content.as_array() else {
         return vec![Given::Json(content.clone())];
     };
-    items.iter().map(given_item).collect()
+    items.iter().flat_map(given_item).collect()
 }
 
 /// One of them; what is more than its text, or has none, whole.
-fn given_item(item: &Json) -> Given {
+fn given_item(item: &Json) -> Vec<Given> {
     let only = |key| text_at(item, key).filter(|_| beyond(item, &["type", key]).is_none());
     let known = match text_at(item, "type").as_deref() {
         Some("text") => only("text").map(Given::Text),
-        Some("image") => Some(Given::Note(picture(item))),
+        Some("image") => {
+            return vec![Given::Note(picture(item)), Given::Json(item.clone())];
+        }
         Some("tool_reference") => {
             only("tool_name").map(|name| Given::Note(format!("tool reference · {name}")))
         }
         _ => None,
     };
-    known.unwrap_or_else(|| Given::Json(item.clone()))
+    vec![known.unwrap_or_else(|| Given::Json(item.clone()))]
 }
 
 /// A line of Claude Code that is no message, as it is taken apart: what its
@@ -328,7 +313,8 @@ impl<'j> Line<'j> {
         if let Some(subtype) = self.take_text("subtype") {
             self.head(subtype);
         }
-        if let Some(ms) = self.take_number("durationMs") {
+        // Said in words, which round it: the field itself is written too.
+        if let Some(ms) = self.json.get("durationMs").and_then(Json::as_u64) {
             let note = format!("the turn took {}", took(ms));
             self.pieces.0.push(Piece::Note(note));
         }
@@ -363,10 +349,11 @@ impl<'j> Line<'j> {
         let (system, tools) = (list("system"), list("tools"));
         for block in system.into_iter().flatten() {
             let text = text_at(block, "text");
-            let known: &[&str] = if text.is_some() {
-                &["type", "text"]
-            } else {
-                &[]
+            let is_text = block.get("type").and_then(Json::as_str) == Some("text");
+            let known: &[&str] = match (&text, is_text) {
+                (Some(_), true) => &["type", "text"],
+                (Some(_), false) => &["text"],
+                (None, _) => &[],
             };
             self.pieces.0.extend(text.map(Piece::Text));
             self.pieces
@@ -445,6 +432,7 @@ pub(super) fn line(kind: &str, json: &Json, calls: &mut Calls) -> (String, Vec<P
     }
     let rest = beyond(json, &line.known);
     line.pieces.other("fields", rest);
+    line.pieces.0.extend(among(json, &LINKS));
     // The program's own headings and tags stay its own.
     let as_it_is = |piece| match piece {
         Piece::Text(text) | Piece::Verbatim(text) => Piece::Verbatim(text),
@@ -452,7 +440,9 @@ pub(super) fn line(kind: &str, json: &Json, calls: &mut Calls) -> (String, Vec<P
         | Piece::Call { .. }
         | Piece::Result { .. }
         | Piece::Note(_)
-        | Piece::Other { .. }) => other,
+        | Piece::Other { .. }
+        | Piece::Tool { .. }
+        | Piece::Record(_)) => other,
     };
     let pieces = line.pieces.0.into_iter().map(as_it_is).collect();
     (line.heading, pieces)

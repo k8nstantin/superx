@@ -134,16 +134,18 @@ async fn an_export_a_question_of_which_fails_or_hangs_says_that_it_is_not_whole(
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_second_export_waits_for_the_first_and_not_for_ever() {
+async fn an_export_nobody_takes_holds_back_no_other() {
     let (_rig, router, _) = read().await;
     let first = ask(&router, get(&export("txt"))).await;
-    // Nobody takes the first: the second is told so when its time is over.
     let second = ask(&router, get(&export("txt"))).await;
-    assert_eq!(second.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let said = json_of(second).await["error"].to_string();
-    assert!(said.contains("the export before this one"), "{said}");
-    drop(first);
-    assert_eq!(status(&router, &export("txt")).await, StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    let second = text_of(second).await;
+    assert!(second.contains("\nend of export · "), "{second}");
+    assert_eq!(
+        text_of(first).await,
+        second,
+        "the first goes on when it is taken"
+    );
 }
 
 #[tokio::test(start_paused = true)]

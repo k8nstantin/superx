@@ -97,21 +97,26 @@ fn a_conversation_as_plain_text_line_for_line() {
     let expected = "\
 [user · 2026-12-26 12:00:01]
     Go.
+    record: {\"type\":\"user\"}
 
 [assistant · 2026-12-26 12:00:02 · m-1 · high]
     working in /w/kite · branch 7-tail
     I look.
+    record: {\"cwd\":\"/w/kite\",\"effort\":\"high\",\"gitBranch\":\"7-tail\",\"message\":{\"model\":\"m-1\",\"usage\":{\"output_tokens\":4}},\"requestId\":\"q1\",\"type\":\"assistant\"}
 
 [assistant · 2026-12-26 12:00:03]
     Done.
+    record: {\"cwd\":\"/w/kite\",\"effort\":\"high\",\"gitBranch\":\"7-tail\",\"message\":{\"model\":\"m-1\",\"usage\":{\"output_tokens\":9}},\"requestId\":\"q1\",\"type\":\"assistant\"}
 
     [request q1 · m-1 · effort high · tokens: 9 out]
 
 [user · 2026-12-26 12:00:04]
     Good.
+    record: {\"type\":\"user\"}
 
 [system · s · 2026-12-26 12:00:05]
     (no content captured)
+    record: {\"type\":\"system\"}
 
 end of export · 5 rows · 4 messages (2 assistant, 2 user) · 1 transcript line · CHARS characters · rows left out: 3 of kinds that were not asked for
 ";
@@ -132,15 +137,33 @@ fn a_conversation_as_markdown_line_for_line() {
 
 Go.
 
+**record**
+
+```json
+{\"type\":\"user\"}
+```
+
 ### assistant · 2026-12-26 12:00:02 · `m-1` · `high`
 
 *working in `/w/kite` · branch `7-tail`*
 
 I look.
 
+**record**
+
+```json
+{\"cwd\":\"/w/kite\",\"effort\":\"high\",\"gitBranch\":\"7-tail\",\"message\":{\"model\":\"m-1\",\"usage\":{\"output_tokens\":4}},\"requestId\":\"q1\",\"type\":\"assistant\"}
+```
+
 ### assistant · 2026-12-26 12:00:03
 
 Done.
+
+**record**
+
+```json
+{\"cwd\":\"/w/kite\",\"effort\":\"high\",\"gitBranch\":\"7-tail\",\"message\":{\"model\":\"m-1\",\"usage\":{\"output_tokens\":9}},\"requestId\":\"q1\",\"type\":\"assistant\"}
+```
 
 *request `q1` · `m-1` · effort high · tokens: 9 out*
 
@@ -148,9 +171,21 @@ Done.
 
 Good.
 
+**record**
+
+```json
+{\"type\":\"user\"}
+```
+
 ### system · s · 2026-12-26 12:00:05
 
 *(no content captured)*
+
+**record**
+
+```json
+{\"type\":\"system\"}
+```
 
 ---
 
@@ -220,7 +255,7 @@ fn every_row_that_is_not_written_is_counted_with_its_reason() {
     assert_eq!(file.rows(), 1);
     file.foot();
     let whole = file.take();
-    let why = "rows left out: 1 that hold no text, 1 the database did not give, 1 without the words, 3 of kinds that were not asked for\n";
+    let why = "rows left out: 1 whose content this program cannot read (files saved beside the transcript, notes of the capture), 1 the database did not give, 1 without the words, 3 of kinds that were not asked for\n";
     assert!(whole.ends_with(why), "{whole}");
     assert!(whole.contains("a kite") && !whole.contains("a string"));
 }
@@ -246,25 +281,85 @@ fn a_file_that_is_not_whole_never_says_that_it_is() {
     }
 }
 
+/// The types of blocks the file says in words of its own: `tool call`, and so
+/// on.
+const SAID: [&str; 6] = [
+    "text",
+    "thinking",
+    "tool_use",
+    "tool_result",
+    "image",
+    "fallback",
+];
+
+/// Every text and number in `json`, wherever it stands.
+fn leaves(json: &Json) -> Vec<String> {
+    let mut left = vec![json];
+    let mut found = Vec::new();
+    while let Some(held) = left.pop() {
+        match held {
+            Json::Array(items) => left.extend(items),
+            Json::Object(fields) => left.extend(fields.values()),
+            Json::String(text) => found.push(text.clone()),
+            Json::Number(number) => found.push(number.to_string()),
+            Json::Null | Json::Bool(_) => {}
+        }
+    }
+    found
+}
+
 #[test]
-fn the_end_names_each_field_of_a_message_that_is_not_written() {
-    let refused = r#"{"type":"user","toolRefusal":{"why":"x"},"message":{"content":"Go.","stop_reason":null}}"#;
-    let rows = [given(1, Some("user"), None, refused)];
-    let named = "fields of messages not written · 1 message.stop_reason, 1 toolRefusal\n\nend of export · 1 row · ";
-    let text = written(choices(Form::Text), &rows);
-    assert!(text.contains(named), "{text}");
-    let markdown = written(choices(Form::Markdown), &rows);
-    let named = "---\n\n**fields of messages not written** · 1 `message.stop_reason`, 1 `toolRefusal`\n\n---\n\n**end of export** · 1 row · ";
-    assert!(markdown.contains(named), "{markdown}");
-    let captured = written(choices(Form::Captured), &rows);
-    assert!(
-        captured.starts_with(&format!("{refused}\n{{\"end of export\"")),
-        "{captured}"
-    );
-    let bare = r#"{"type":"user","error":"e"}"#;
-    let whole = written(choices(Form::Text), &[given(1, Some("user"), None, bare)]);
-    assert!(
-        whole.contains("\"error\": \"e\"") && !whole.contains("not written"),
-        "{whole}"
-    );
+fn every_value_and_every_unknown_field_of_every_kind_of_line_is_in_the_file() {
+    let message = |role: &str| {
+        json!({ "type": role, "uuid": "v01", "sessionId": "v02", "version": "v03",
+            "requestId": "v04", "novel": { "deep": ["v05", 90_061] }, "error": "v07",
+            "toolRefusal": { "why": "v08" }, "userFeedback": "v09", "isSidechain": false,
+            "toolUseResult": { "stdout": "v10" }, "mcpMeta": { "a": "v11" },
+            "thinkingDurationMs": 90_012,
+            "message": { "id": "v13", "model": "v14", "stop_reason": "v15",
+                "usage": { "output_tokens": 90_016, "novel": "v17" }, "content": [
+                { "type": "thinking", "thinking": "v18", "signature": "v19" },
+                { "type": "text", "text": "v20", "citations": ["v21"] },
+                { "type": "tool_use", "id": "v22", "name": "v23", "input": { "c": "v24" }, "novel": "v25" },
+                { "type": "tool_result", "tool_use_id": "v26", "is_error": false, "content": [
+                    { "type": "text", "text": "v27" },
+                    { "type": "image", "source": { "media_type": "v28", "data": "v29" } } ] },
+                { "type": "image", "source": { "media_type": "v30", "data": "v31" } },
+                { "type": "fallback", "from": { "model": "v32", "x": "v33" }, "to": { "model": "v34" } },
+                { "type": "novel", "x": "v35" } ] } })
+    };
+    let others = [
+        json!({ "type": "system", "uuid": "v40", "subtype": "v41", "durationMs": 90_042,
+            "messageCount": 7, "content": "v43", "novel": "v44" }),
+        json!({ "type": "attachment", "uuid": "v45", "renderedRole": "v46",
+            "attachment": { "type": "v47", "x": "v48" }, "rendered": [{ "content": "v49", "y": "v50" }] }),
+        json!({ "type": "api-request-shape", "shapeHash": "v51", "shape": { "novel": "v52",
+            "system": [{ "type": "v53", "text": "v54" }],
+            "tools": [{ "name": "v55", "description": "v56", "schema": "v57" }] } }),
+        json!({ "type": "api-request-blob", "hash": "v58",
+            "message": { "role": "v59", "content": "v60", "x": "v61" } }),
+        json!({ "type": "api-request", "querySource": "v62", "params": { "model": "v63" } }),
+        json!({ "type": "novel", "content": { "x": "v64" } }),
+    ];
+    let mut rows = Vec::new();
+    for role in ["user", "assistant"] {
+        let line = message(role);
+        rows.push((given(1, Some(role), None, &line.to_string()), line));
+    }
+    for line in others {
+        let kind = line["type"].as_str().unwrap().to_string();
+        rows.push((given(2, None, Some(&kind), &line.to_string()), line));
+    }
+    for form in [Form::Text, Form::Markdown] {
+        for (row, line) in &rows {
+            let whole = written(choices(form), std::slice::from_ref(row));
+            let values = leaves(line).into_iter();
+            for value in values.filter(|value| !SAID.contains(&value.as_str())) {
+                assert!(
+                    whole.contains(&value),
+                    "{value} of {line} is not in\n{whole}"
+                );
+            }
+        }
+    }
 }
