@@ -78,7 +78,7 @@ function Above({ page }: { page: Page }) {
 function Reading({ far }: { far: number }) {
   return (
     <div className="card reading" role="status">
-      <h2>Reading the last 30 days</h2>
+      <h2>Reading what was captured</h2>
       <progress max={1} value={far} />
     </div>
   )

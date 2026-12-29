@@ -21,12 +21,13 @@ const NEAR = 0.02
 type Props = { clock: DayClock; size: Size }
 
 /**
- * The last 24 hours around a clock of 24 hours: tokens written in each quarter
- * hour by model, the usual day, the operator's turns and stops, and now.
+ * A range around a clock of 24 hours: tokens written in each quarter hour by
+ * model, the usual day, the operator's turns and stops, and now. Of a longer
+ * range the days lie one on the other, and the usual day as often.
  */
 export function ClockChart({ clock, size }: Props) {
-  const top = largest([...clock.slots.map((slot) => slot.parts.reduce((sum, part) => sum + part.n, 0)), ...clock.usual.map((hour) => hour.n)])
-  const usual = clock.usual.map((written, hour) => point(INNER + (written.n / top) * LONG, turn((hour + 0.5) / clock.usual.length)))
+  const top = largest([...clock.slots.map((slot) => slot.parts.reduce((sum, part) => sum + part.n, 0)), ...clock.usual.map((hour) => hour.n * clock.days)])
+  const usual = clock.usual.map((written, hour) => point(INNER + ((written.n * clock.days) / top) * LONG, turn((hour + 0.5) / clock.usual.length)))
   const [now, hand] = [turn(clock.now), OUTER + 6]
   const [x, y] = point(hand, now)
   const marks = [
@@ -37,7 +38,7 @@ export function ClockChart({ clock, size }: Props) {
   ]
   return (
     <Chart
-      label={`The last 24 hours as a clock: ${clock.written.short} tokens written, ${clock.times.counted}, ${clock.turns.said}, ${clock.stops.said}`}
+      label={`The ${clock.said} as a clock: ${clock.written.short} tokens written, ${clock.times.counted}${clock.days > 1 ? ' on average' : ''}, ${clock.turns.said}, ${clock.stops.said}`}
       width={SIDE}
       height={SIDE}
       marks={marks}
@@ -45,14 +46,14 @@ export function ClockChart({ clock, size }: Props) {
     >
       <path d={`M${usual.map((at) => at.join(' ')).join('L')}Z`} className="clock-usual" />
       <circle cx={MIDDLE} cy={MIDDLE} r={INNER} fill="none" stroke="#5B7BE0" />
-      <path d={lines(clock.turns, TURN)} className="clock-turns" />
-      <path d={lines(clock.stops, STOP)} className="clock-stops" />
+      <Lines of={clock.turns} reach={TURN} name="clock-turns" />
+      <Lines of={clock.stops} reach={STOP} name="clock-stops" />
       <path d={`M${point(INNER - 24, now).join(' ')}L${x} ${y}`} className="clock-hand" />
       <circle className="pulse" cx={x} cy={y} r="6" fill="#3DDC84" />
       <circle cx={x} cy={y} r="5" fill="#3DDC84" stroke="#fff" strokeWidth="2" />
       <g textAnchor="middle">
         <text x={MIDDLE} y={MIDDLE - 34} className="clock-name">
-          TOKENS WRITTEN · 24 H
+          TOKENS WRITTEN · {clock.range}
         </text>
         <text x={MIDDLE} y={MIDDLE + 16} className="clock-written">
           {figure(size, clock.written).short}
@@ -60,6 +61,11 @@ export function ClockChart({ clock, size }: Props) {
         <text x={MIDDLE} y={MIDDLE + 42} className="clock-times">
           {size === 'one' && clock.times.one !== null ? clock.times.one : clock.times.counted}
         </text>
+        {clock.days > 1 && (
+          <text x={MIDDLE} y={MIDDLE + 60} className="clock-average">
+            on average
+          </text>
+        )}
       </g>
     </Chart>
   )
@@ -107,12 +113,19 @@ function ticks(of: ClockTicks, reach: [number, number]): Mark[] {
   return of.ticks.map((tick): Mark => {
     const at = turn(tick.at)
     const [x, y] = point(reach[1], at)
-    return { d: '', hit: piece(reach, [at - NEAR, at + NEAR]), fill: '#fff', hover: `${tick.when}: ${of.each}`, x, y }
+    return { d: '', hit: piece(reach, [at - NEAR, at + NEAR]), fill: '#fff', hover: `${tick.when}: ${tick.said}`, x, y }
   })
 }
 
-function lines(of: ClockTicks, reach: [number, number]): string {
-  return of.ticks.map((tick) => line(reach, turn(tick.at))).join('')
+/** The ticks: the more of its kind one stands for, the brighter. */
+function Lines({ of, reach, name }: { of: ClockTicks; reach: [number, number]; name: string }) {
+  return (
+    <g className={name}>
+      {of.ticks.map((tick, place) => (
+        <path key={place} d={line(reach, turn(tick.at))} opacity={0.25 + 0.75 * tick.part} />
+      ))}
+    </g>
+  )
 }
 
 /** The angle of a share of the day; midnight is at the top. */

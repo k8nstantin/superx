@@ -11,10 +11,8 @@ import { Joined, Lean, Ranked } from './Marks'
 import { measured, ranked, type Measured } from './measures'
 import { Part } from './Part'
 
-const DAYS = '30 days'
-
 /** Model against model: what each wrote, and what of it is still there. */
-export function Comparison({ of, tokens }: { of: Of; tokens: Token[] }) {
+export function Comparison({ of, tokens, held }: { of: Of; tokens: Token[]; held: string }) {
   const { size } = useSize()
   const all = of.models.filter((model) => model.is_enough).map((model) => measured(model, size))
   return (
@@ -24,27 +22,27 @@ export function Comparison({ of, tokens }: { of: Of; tokens: Token[] }) {
           Still reading what stands of {of.not_judged.join(', ')}: not counted here yet.
         </p>
       )}
-      {all.length > 0 && <Pictures of={of} all={all} />}
-      <Bricks of={tokens} />
+      {all.length > 0 && <Pictures of={of} all={all} held={held} />}
+      <Bricks of={tokens} held={held} />
     </Part>
   )
 }
 
-function Pictures({ of, all }: { of: Of; all: Measured[] }) {
+function Pictures({ of, all, held }: { of: Of; all: Measured[]; held: string }) {
   const names = of.models.filter((model) => !model.is_enough).map((model) => model.name)
   return (
     <div className="s-grid">
-      <Card title="Which model to reach for" span={12} of={DAYS}>
+      <Card title="Which model to reach for" span={12} of={held}>
         <Reach all={all} />
       </Card>
-      <Card title="Everything it wrote, and where it ended up" span={7} of={DAYS}>
+      <Card title="Everything it wrote, and where it ended up" span={7} of={held}>
         <Fates all={all} />
       </Card>
-      <Card title="Lean against good" span={5} of={DAYS}>
+      <Card title="Lean against good" span={5} of={held}>
         <Lean of={all} />
       </Card>
-      <Rankings all={all} />
-      <Card title="Tokens for a line, before and after rework" span={6} of={DAYS}>
+      <Rankings all={all} held={held} />
+      <Card title="Tokens for a line, before and after rework" span={6} of={held}>
         <Joined
           names={['as written', 'after rework']}
           of={all.map((one) => ({
@@ -55,7 +53,7 @@ function Pictures({ of, all }: { of: Of; all: Measured[] }) {
           }))}
         />
       </Card>
-      <Card title="Of what it landed · of its tokens · of your time" span={6} of={DAYS}>
+      <Card title="Of what it landed · of its tokens · of your time" span={6} of={held}>
         <Grid
           head={['Model', 'Still there', 'Tokens in kept work', 'Your turns in kept work']}
           lines={all.map((one) => ({
@@ -69,7 +67,7 @@ function Pictures({ of, all }: { of: Of; all: Measured[] }) {
           }))}
         />
       </Card>
-      <Card title="Context it carried" span={6} of={DAYS}>
+      <Card title="Context it carried" span={6} of={held}>
         <Joined
           names={['a typical turn', 'the largest']}
           of={all.map((one) => {
@@ -78,15 +76,15 @@ function Pictures({ of, all }: { of: Of; all: Measured[] }) {
           })}
         />
       </Card>
-      <Card title="Repository by repository" span={6} of={`${DAYS}: lines still there`}>
+      <Card title="Repository by repository" span={6} of={`${held}: lines still there`}>
         <ByProduct of={of} all={all} />
       </Card>
-      <Card title="The comparison, in full" span={12} of={DAYS}>
+      <Card title="The comparison, in full" span={12} of={held}>
         <InFull all={all} />
         {names.length > 0 && <span className="s-cap">Too little to compare: {names.join(', ')}</span>}
         {of.left_out > 0 && <span className="s-cap">Not counted: {of.left_out} files that could not be read</span>}
       </Card>
-      <Card title="Right after the model is switched" span={6} of={DAYS}>
+      <Card title="Right after the model is switched" span={6} of={held}>
         <Grid
           left={[1]}
           head={['From', 'To', 'Times', `Lines removed in the ${of.after_switch}`]}
@@ -141,19 +139,19 @@ function Fates({ all }: { all: Measured[] }) {
   )
 }
 
-function Rankings({ all }: { all: Measured[] }) {
+function Rankings({ all, held }: { all: Measured[]; held: string }) {
   return (
     <>
-      <Card title="Lasting lines for 1M tokens" span={3} of={DAYS}>
+      <Card title="Lasting lines for 1M tokens" span={3} of={held}>
         <Ranked of={all} by={(one) => one.lasting} isMoreBetter said={short} />
       </Card>
-      <Card title="Still in the code" span={3} of={DAYS}>
+      <Card title="Still in the code" span={3} of={held}>
         <Ranked of={all} by={(one) => one.still} isMoreBetter said={percent} />
       </Card>
-      <Card title="You put it back on course" span={3} of={DAYS}>
+      <Card title="You put it back on course" span={3} of={held}>
         <Ranked of={all} by={(one) => one.stopped} isMoreBetter={false} said={(n) => `${fixed(n)} of 100`} />
       </Card>
-      <Card title="Tokens for a kept line" span={3} of={DAYS}>
+      <Card title="Tokens for a kept line" span={3} of={held}>
         <Ranked of={all} by={(one) => one.for_a_line} isMoreBetter={false} said={(n) => fixed(n, 0)} />
       </Card>
     </>

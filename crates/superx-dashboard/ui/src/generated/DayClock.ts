@@ -18,12 +18,24 @@ now: number,
  */
 now_said: string, 
 /**
- * Tokens written in the last 24 hours.
+ * The range, short: `24H`.
+ */
+range: string, 
+/**
+ * The range in words: `last 24 hours`.
+ */
+said: string, 
+/**
+ * How many days lie one on the other; 1 for a range of a day or less.
+ */
+days: number, 
+/**
+ * Tokens written in the range.
  */
 written: Amount, 
 /**
- * The same as so many usual days, that there is none yet, or that it is
- * not known in one size.
+ * The same, or of a longer range a day of it, as so many usual days; that
+ * there is none yet, or that it is not known in one size.
  */
 times: Twice, 
 /**

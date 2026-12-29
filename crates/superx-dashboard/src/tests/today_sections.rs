@@ -484,3 +484,29 @@ fn what_was_used_is_told_by_its_time_and_tokens() {
     assert_eq!(row.written_parts[1].hover, "Thinking: 12k");
     assert_eq!(row.stored_parts[0].hover, "Stored: 200k");
 }
+
+#[test]
+fn what_is_of_thirty_days_leaves_out_what_is_older() {
+    let world = |with_old: bool| {
+        let mut made = Made::new();
+        made.params.days = 3_650;
+        made.products(&["kite"]);
+        made.reply("one", ("r1", -60), on("kite", "7-tail"));
+        let mut commits = vec![commit(("c2", "t2"), -100, "x", 500)];
+        if with_old {
+            made.reply("one", ("r0", -90 * DAY), |piece| {
+                on("kite", "7-tail")(piece);
+                piece.model = Some("claude-opus-5".into());
+                piece.tokens.written = 5_000;
+            });
+            let mut other = commit(("c1", "t1"), -90 * DAY, "x", 7);
+            other.author = "Bo".into();
+            commits.push(other);
+        }
+        made.main_line("kite", MainLine::made(commits));
+        let page = page(&made);
+        let legend = serde_json::to_value(&page.table.legend).unwrap();
+        (page.operator.notes, legend)
+    };
+    assert_eq!(world(true), world(false));
+}

@@ -274,7 +274,7 @@ fn every_row_of_the_window_is_in_its_day_and_in_its_hour_of_the_week() {
     }
     let of = day(&made).history;
     let days: Vec<u64> = of.days.iter().rev().map(|day| day.rows.0).collect();
-    assert_eq!(days[..3], [2, 1, 0], "today, yesterday, the day before");
+    assert_eq!(days, [2, 1], "today, and the first day there is");
     assert_eq!((of.week.len(), of.week[0].len()), (7, 24));
     let (saturday, friday) = (&of.week[6], &of.week[5]);
     assert_eq!((saturday[11].0, friday[12].0), (2, 1));

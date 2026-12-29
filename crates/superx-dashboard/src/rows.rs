@@ -95,6 +95,12 @@ impl Rows {
         self.messages.retain(|(hour, ..), _| *hour >= first);
     }
 
+    /// When the first hour that has a row began; none without a row.
+    #[must_use]
+    pub fn first(&self) -> Option<DateTime<Utc>> {
+        self.kinds.keys().next().map(|(hour, _)| start(*hour))
+    }
+
     /// The rows of each hour and kind: when the hour began, the kind, how many.
     pub fn kinds(&self) -> impl Iterator<Item = (DateTime<Utc>, &Text, u64)> {
         self.kinds

@@ -19,6 +19,7 @@ use crate::today::boxes::boxes;
 use crate::today::Page;
 use crate::work::{Seen, Work};
 
+pub mod clock;
 pub mod code;
 pub mod comparison;
 pub mod credit;
@@ -49,6 +50,8 @@ pub struct Num(pub u64);
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[ts(export, export_to = "../ui/src/generated/")]
 pub struct Stats {
+    /// All that is held, in words, for what counts all of it: `all 30 days`.
+    pub held: String,
     /// Where the measures turn from right to wrong.
     pub bands: Bands,
     /// The lamps of the section Warnings.
@@ -63,6 +66,8 @@ pub struct Stats {
     pub totals: totals::Totals,
     /// The range hour by hour, or day by day.
     pub slots: Vec<slots::Slot>,
+    /// The range as a clock, in the section Models.
+    pub clock: clock::DayClock,
     /// The section Code.
     pub code: code::Code,
     /// The section Quality.
@@ -100,11 +105,13 @@ pub fn stats(page: &Page<'_, '_>, rows: &Rows, range: Range) -> Stats {
         systems: &systems,
     };
     Stats {
+        held: crate::range::all(work),
         bands: work.params.bands,
         lamps: lamps::lamps(page, &lit, of),
         numbers: lamps::numbers(page, &lit, &totals),
         worth: worth::weeks(work, page.grounds),
         tokens: tokens::tokens(work),
+        clock: clock::clock(page, &span, range),
         code: code::code(&span, landed),
         quality: quality::quality(&span),
         fleet: fleet::fleet(&span),

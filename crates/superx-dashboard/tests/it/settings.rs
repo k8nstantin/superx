@@ -21,7 +21,7 @@ fn set(name: &str, value: &str) -> Ask {
 async fn a_parameter_is_shown_then_set_then_shown_as_set() {
     let rig = Rig::new().await;
     let shown = settings::answer(&rig.kernel, &get(DAYS), None).await;
-    let fallback = format!("{DAYS} = 30 (not set: its fallback)\n");
+    let fallback = format!("{DAYS} = 3650 (not set: its fallback)\n");
     assert_eq!(shown.unwrap(), fallback);
     let ask = set(DAYS, "45");
     let given = settings::given(&ask).unwrap();
@@ -51,7 +51,7 @@ fn what_cannot_be_set_is_refused_by_name() {
     for (name, value, says) in [
         ("attr_nobody", "1", "no parameter is named attr_nobody"),
         (DAYS, "many", "is not JSON"),
-        (DAYS, "\"45\"", "nothing was set; its fallback is 30"),
+        (DAYS, "\"45\"", "nothing was set; its fallback is 3650"),
         (DAYS, "0", "nothing was set"),
     ] {
         let refused = settings::given(&set(name, value)).unwrap_err();

@@ -1,38 +1,22 @@
 import type { ClockTicks } from '../generated/ClockTicks'
 import type { DayClock } from '../generated/DayClock'
-import type { Today } from '../generated/Today'
 import { ClockChart } from '../charts/ClockChart'
 import { AsTable } from '../parts/AsTable'
 import { Square } from '../parts/Legend'
 import { Num } from '../parts/Num'
+import { Section } from '../parts/Section'
 import { useSize } from '../size'
-import { Tile } from '../today/Tile'
 
-/** The last 24 hours as a clock, and beside it a tile for each session that runs or is paused. */
-export function LastDay({ today }: { today: Today | null }) {
+/** Which model wrote, and when: the range on the face of a clock. */
+export function ClockSection({ clock }: { clock: DayClock }) {
   const { size } = useSize()
   return (
-    <section className="card dark last-day" id="day" aria-label="The last 24 hours">
-      {today ? (
-        <>
-          <ClockChart clock={today.clock} size={size} />
-          <div className="last-day-beside">
-            <Marks clock={today.clock} />
-            <div className="last-day-tiles">
-              {today.running.cards.map((card) => (
-                <Tile key={card.session} card={card} />
-              ))}
-              {today.running.none !== null && <p className="session none">{today.running.none}</p>}
-            </div>
-          </div>
-          <AsTable head={['When', 'What', 'Tokens written']} rows={rows(today.clock)} />
-        </>
-      ) : (
-        <p className="last-day-coming" role="status">
-          The last 24 hours are being counted
-        </p>
-      )}
-    </section>
+    <Section title={`Which model, when · ${clock.said}`} right={<Marks clock={clock} />} isDark>
+      <div className="clock">
+        <ClockChart clock={clock} size={size} />
+      </div>
+      <AsTable head={['When', 'What', 'Tokens written']} rows={rows(clock)} />
+    </Section>
   )
 }
 
@@ -42,14 +26,14 @@ function rows(clock: DayClock): string[][] {
   return [
     ...clock.slots.flatMap((slot) => slot.parts.map((part) => [slot.when, part.model, part.said])),
     ...clock.usual.map((written, at) => [`${hour(at)} to ${hour((at + 1) % 24)}`, 'a quarter hour of your usual day', written.short]),
-    ...[clock.turns, clock.stops].flatMap((of) => of.ticks.map((tick) => [tick.when, of.each, ''])),
+    ...[clock.turns, clock.stops].flatMap((of) => of.ticks.map((tick) => [tick.when, tick.said, ''])),
   ]
 }
 
 /** What the clock's colours and lines stand for, each with its number. */
 function Marks({ clock }: { clock: DayClock }) {
   return (
-    <div className="clock-marks">
+    <div className="legends clock-marks">
       <div className="legend">
         {clock.models.map((model) => (
           <span key={model.name}>

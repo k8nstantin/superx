@@ -221,14 +221,8 @@ tbody:last-child tr:last-child > * { border-bottom: 0; }
 .amount { font-size: 22px; font-weight: 600; line-height: 1.15; }
 q { color: var(--text); white-space: pre-line; }
 
-/* The last 24 hours as a clock, and the sessions that go on beside it. */
-.card.last-day { display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 1fr); align-items: center; gap: 24px; min-height: 588px; scroll-margin-top: var(--under-bar); }
-.last-day > .as-table { grid-column: 1 / -1; width: 100%; }
-.last-day-beside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.last-day-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; }
-.last-day-coming { grid-column: 1 / -1; margin: 0; text-align: center; color: var(--muted); }
-.clock-marks { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.clock-marks .legend { justify-content: flex-end; gap: 6px 18px; }
+/* A range as a clock. */
+.clock { width: min(540px, 100%); margin: 0 auto; }
 .clock-marks b { color: var(--text); font-weight: 600; }
 .clock-tick { display: inline-block; width: 2px; height: 13px; background: #fff; opacity: 0.8; }
 .clock-tick.stop { width: 3px; height: 17px; background: var(--ended); opacity: 1; }
@@ -240,6 +234,7 @@ q { color: var(--text); white-space: pre-line; }
 .chart .clock-hour { font-size: 13px; }
 .chart .clock-name { font-size: 10px; letter-spacing: 1.4px; }
 .chart .clock-written { fill: #fff; font: 700 52px var(--head); }
+.chart .clock-average { font-size: 11px; }
 .chart .clock-times { fill: var(--plain); font-size: 14px; font-weight: 600; }
 
 /* Under 1,200 pixels the cards stand under each other. */
@@ -247,7 +242,4 @@ q { color: var(--text); white-space: pre-line; }
   .now { grid-template-columns: minmax(0, 1fr) !important; }
   .lights { grid-column: auto !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
   .two { grid-template-columns: minmax(0, 1fr); }
-  .card.last-day { grid-template-columns: minmax(0, 1fr); justify-items: center; }
-  .last-day > .chart { width: min(540px, 100%); }
-  .last-day-beside { width: 100%; }
 }

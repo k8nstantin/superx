@@ -219,3 +219,27 @@ fn a_name_of_another_form_is_no_session() {
     }
     assert_eq!(SessionName::parse("a/b/c").unwrap().to_string(), "a/b/c");
 }
+
+#[test]
+fn what_is_held_begins_on_the_day_of_the_first_line_or_row() {
+    let zone = crate::made::zone();
+    let midnight = |secs: i64| zone.start_of(zone.day(at(secs)));
+    let from = |facts: &Facts, days| facts.from(zone, at(0), days);
+    let day = 86_400;
+    let mut facts = Facts::default();
+    let window = crate::time::window(zone, at(0), 30);
+    assert_eq!(from(&facts, 30), window, "nothing is read yet");
+    facts.put(&session("a"), line(1, -5 * day, Vec::new()));
+    facts.put(&session("a"), line(2, -4 * day, Vec::new()));
+    assert_eq!(from(&facts, 30), midnight(-5 * day));
+    facts.rows.add(at(-9 * day), "message");
+    assert_eq!(from(&facts, 30), midnight(-9 * day), "a row counts too");
+    let two = crate::time::window(zone, at(0), 2);
+    assert_eq!(from(&facts, 2), two, "never more days than asked for");
+    facts.forget(two);
+    assert_eq!(
+        from(&facts, 30),
+        midnight(-2 * day),
+        "what is let go is gone"
+    );
+}

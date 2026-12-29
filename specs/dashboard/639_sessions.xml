@@ -25,7 +25,7 @@
   <page address="/sessions" answer="/api/sessions?range=" files="sessions.rs; front/now.rs, which makes a row for both pages; ui/src/sessions/; ui/src/status/SessionTable.tsx, the table of both pages">
     <part name="menu">An entry Sessions under Status, with how many sessions run, when any does. It is the open one here and on the page of a conversation.</part>
     <part name="head">Sessions; the range in words and "as of" with the time; the two sizes of a token.</part>
-    <part name="the choices">The range: 24 hours, 7 days, 30 days; 7 days at first. Which: all, running, paused, ended. The order: latest first, most tokens, longest. A search. Each is kept in the page's address, so that the way back from a conversation finds the list as it was left.</part>
+    <part name="the choices">The range: 24 hours, 7 days, 30 days, and from 2026-12-29 on all time; 7 days at first. Which: all, running, paused, ended. The order: latest first, most tokens, longest. A search. Each is kept in the page's address, so that the way back from a conversation finds the list as it was left.</part>
     <part name="the table">That of Running now, column for column (637, columns), its numbers of the range. The hover of a session has its agent and its whole key as well.</part>
     <which>A session that runs or is paused, at every range. One that ended, when its last line is of the range, to the range's first second. None is folded away or left out: how many of each state there are stands beside the title.</which>
     <order>Those that run, then those that are paused, then those that ended; in each the one with the newest line first. Most tokens and Longest order inside each state, by the tokens written, in the size chosen, and by the working time.</order>
@@ -42,7 +42,7 @@
   </changes>
 
   <http>
-    <route path="/api/sessions" query="range">24h, 7d or 30d; without one, 7d. As /api/status: computed once for each state of the facts and each range, 304 for one already held, 503 with how far while the first read goes on, 400 for any other range, 500 with what failed.</route>
+    <route path="/api/sessions" query="range">24h, 7d, 30d or all; without one, 7d. As /api/status: computed once for each state of the facts and each range, 304 for one already held, 503 with how far while the first read goes on, 400 for any other range, 500 with what failed.</route>
     <route path="/sessions">The page.</route>
   </http>
 
@@ -56,7 +56,7 @@
   </failures>
 
   <differs from="the page Sessions of the dashboard of today">
-    <d>That list has every session ever captured; this one what the program holds, attr_dashboard_days days.</d>
+    <d>That list has every session ever captured; this one what the program holds: from 2026-12-29 on, everything captured, back to attr_dashboard_days days.</d>
     <d>That list has every agent ever captured; this one those the program reads, Claude Code and Antigravity.</d>
     <d>Its Session and its Source id are here one key, the agent's own, short in the row and whole in the hover. The kernel's id is not shown.</d>
     <d>Its Actions counted rows; Msgs counts messages, a reply once.</d>

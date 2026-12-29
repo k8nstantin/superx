@@ -9,6 +9,14 @@ export type ClockTick = {
  */
 at: number, 
 /**
- * `14:05 today`.
+ * `14:05 today`; `14:00 to 14:15, last 7 days`.
  */
-when: string, };
+when: string, 
+/**
+ * What it is: `a turn of yours`, `14 turns`.
+ */
+said: string, 
+/**
+ * How many it stands for, as a share of the most one stands for.
+ */
+part: number, };

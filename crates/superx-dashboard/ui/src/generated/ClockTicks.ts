@@ -14,10 +14,7 @@ said: string,
  */
 hover: string, 
 /**
- * What each of them is: `a turn of yours`.
- */
-each: string, 
-/**
- * Each moment.
+ * Each moment; where days lie one on the other, each quarter hour that
+ * has one.
  */
 ticks: Array<ClockTick>, };

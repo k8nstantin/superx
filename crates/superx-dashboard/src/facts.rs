@@ -15,6 +15,7 @@ use crate::did::{Did, Edit, Printed};
 use crate::marks::{Mark, Marks};
 use crate::rows::Rows;
 use crate::signs::Heard;
+use crate::time::{window, Zone};
 use crate::who::Whos;
 
 /// A text that many facts share.
@@ -417,6 +418,8 @@ pub struct Facts {
     /// The session that has a reply: the first it was found in.
     home_of: HashMap<Text, SessionName>,
     seen: HashSet<u128>,
+    /// The time of the first line there is.
+    first: Option<DateTime<Utc>>,
     /// How many rows there are, by the hour.
     pub rows: Rows,
     /// What was set aside.
@@ -424,6 +427,15 @@ pub struct Facts {
 }
 
 impl Facts {
+    /// The first moment of what is held at `now`: of the day of the first
+    /// line or row there is, and of one that is `days` days back at most.
+    #[must_use]
+    pub fn from(&self, zone: Zone, now: DateTime<Utc>, days: u32) -> DateTime<Utc> {
+        let window = window(zone, now, days);
+        let first = self.first.into_iter().chain(self.rows.first()).min();
+        first.map_or(window, |at| window.max(zone.start_of(zone.day(at))))
+    }
+
     /// Puts in what a line of `session` says; not a second time.
     pub fn put(&mut self, session: &SessionName, line: Line) {
         if line.mark.is_some_and(|mark| !self.seen.insert(mark)) {
@@ -435,7 +447,8 @@ impl Facts {
                 self.sessions.entry(owner).or_default().put(fact);
             }
         }
-        if line.at.is_some() {
+        if let Some(at) = line.at {
+            self.first = Some(self.first.map_or(at, |first| first.min(at)));
             let held = self.sessions.entry(session.clone()).or_default();
             held.last = held.last.max(line.at);
         }
@@ -485,6 +498,7 @@ impl Facts {
     /// Lets go of every fact older than `from`.
     pub fn forget(&mut self, from: DateTime<Utc>) {
         self.rows.forget(from);
+        self.first = self.first.map(|first| first.max(from));
         self.sessions.retain(|_, session| session.forget(from));
         let sessions = &self.sessions;
         self.home_of.retain(|reply, home| {

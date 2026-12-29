@@ -34,6 +34,7 @@ pub struct First {
     began: Instant,
     /// How much it has read.
     pub amount: Amount,
+    since: Option<DateTime<Utc>>,
     tenths: u32,
 }
 
@@ -44,8 +45,15 @@ impl First {
         Self {
             began: Instant::now(),
             amount: Amount::default(),
+            since: None,
             tenths: 0,
         }
+    }
+
+    /// When the first row it met was written, `oldest` being the first of the
+    /// page just read.
+    pub fn since(&mut self, oldest: DateTime<Utc>) -> DateTime<Utc> {
+        *self.since.get_or_insert(oldest)
     }
 
     /// Says in the log that another tenth is read, when one is.
@@ -105,5 +113,12 @@ mod tests {
         assert_eq!(how_far(Lines::Event, at(900), window), 1.0);
         assert_eq!(how_far(Lines::Message, at(-5), window), 0.0);
         assert_eq!(how_far(Lines::Message, at(0), (at(0), at(0))), 0.0);
+    }
+
+    #[test]
+    fn how_far_it_is_counts_from_the_first_row_it_met() {
+        let mut first = First::new();
+        assert_eq!(first.since(at(100)), at(100));
+        assert_eq!(first.since(at(500)), at(100));
     }
 }

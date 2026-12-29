@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 
+use crate::board::month;
 use crate::facts::{Asked, Done, Facts, Piece, Reply, Session, SessionName, Text};
 use crate::models::Model;
 use crate::outside::Outside;
@@ -15,7 +16,7 @@ use crate::say::{Amount, Size, Twice};
 use crate::size::{Scale, Sizes};
 use crate::states::{state, Last, State};
 use crate::sums::Both;
-use crate::time::{window, Zone};
+use crate::time::Zone;
 
 /// A model's answer that took longer, while it wrote next to nothing, was this
 /// Mac asleep.
@@ -154,7 +155,7 @@ impl<'a> Work<'a> {
     ) -> Self {
         let mut work = Self {
             now,
-            from: window(zone, now, params.days),
+            from: facts.from(zone, now, params.days),
             zone,
             params,
             outside,
@@ -183,11 +184,17 @@ impl<'a> Work<'a> {
             });
         }
         work.turns.sort_by_key(|turn| turn.at);
-        work.sizes = Sizes::of(&work.replies, &params.size);
+        work.sizes = Sizes::of(&work.replies, &params.size, month(zone, now));
         for worked in &mut work.replies {
             worked.scale = work.sizes.scale(&worked.mind.model);
         }
         work
+    }
+
+    /// How many days back the window begins.
+    #[must_use]
+    pub fn days(&self) -> i64 {
+        (self.zone.day(self.now) - self.zone.day(self.from)).num_days()
     }
 
     /// The replies of a session, in the order they began.

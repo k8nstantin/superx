@@ -126,7 +126,7 @@ async fn sessions_answers_for_each_of_its_ranges_and_asks_no_database() {
     let rig = read().await;
     rig.gate.made();
     let router = pages(&rig, clock());
-    for range in ["24h", "7d", "30d"] {
+    for range in ["24h", "7d", "30d", "all"] {
         // Asked first, so that an answer held for it would be seen here.
         let status = ask(&router, get(&format!("/api/status?range={range}"))).await;
         assert!(json_of(status).await["now"].is_object());
@@ -140,7 +140,7 @@ async fn sessions_answers_for_each_of_its_ranges_and_asks_no_database() {
     }
     let without = json_of(ask(&router, get("/api/sessions")).await).await;
     assert_eq!(without["range"], json!("7d"));
-    for wrong in ["1h", "all", ""] {
+    for wrong in ["1h", "ever", ""] {
         let answer = ask(&router, get(&format!("/api/sessions?range={wrong}"))).await;
         assert_eq!(answer.status(), StatusCode::BAD_REQUEST, "{wrong}");
     }

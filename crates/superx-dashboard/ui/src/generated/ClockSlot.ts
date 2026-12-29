@@ -10,11 +10,12 @@ export type ClockSlot = {
  */
 at: number, 
 /**
- * How old it is: 0 the oldest of the clock, 1 the newest.
+ * How old it is: 0 a day, 1 the newest. All are 1 where days lie one on
+ * the other.
  */
 age: number, 
 /**
- * `11:45 to 12:00 today`.
+ * `11:45 to 12:00 today`; `11:45 to 12:00, last 7 days`.
  */
 when: string, 
 /**

@@ -65,7 +65,7 @@ function Head({ page }: { page: Sessions | null }) {
   )
 }
 
-const RANGES: Record<string, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' }
+const RANGES: Record<string, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days', all: 'All time' }
 
 type EveryProps = { page: Sessions; chosen: string; choose: (range: string) => void }
 

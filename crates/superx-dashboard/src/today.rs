@@ -26,7 +26,6 @@ use crate::work::{Work, Worked};
 pub mod advice;
 pub mod arena;
 pub mod boxes;
-pub mod clock;
 pub mod consumption;
 pub mod contexts;
 pub mod flow;
@@ -100,8 +99,6 @@ pub struct Today {
     pub one_size: OneSize,
     /// How many of the boxes have each tone.
     pub counts: Vec<boxes::Count>,
-    /// The last 24 hours as a clock.
-    pub clock: clock::DayClock,
     /// The sessions that run, are paused or ended.
     pub running: running::Running,
     /// The eight boxes.
@@ -204,7 +201,6 @@ pub fn today(
         page_secs: u32::try_from(params.page.as_secs()).unwrap_or(u32::MAX),
         one_size: one_size(&work),
         counts: boxes::counts(&boxes),
-        clock: clock::clock(&from),
         running: running::running(&from),
         boxes,
         arena: arena::arena(&from, &measured),
@@ -234,7 +230,7 @@ fn legend<'r, 'a: 'r>(
 
 /// The models of `replies`, each with its colour and what it used, the most
 /// tokens written first.
-fn by_model<'r, 'a: 'r>(
+pub(crate) fn by_model<'r, 'a: 'r>(
     page: &Page<'_, '_>,
     replies: impl Iterator<Item = &'r Worked<'a>>,
 ) -> Vec<(String, (String, Sum))> {

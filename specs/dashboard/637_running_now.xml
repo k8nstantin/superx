@@ -9,9 +9,8 @@
   that a click on a session opens it in this dashboard, live, with its export: version 3 adds the parent's page of a conversation. For what is built here it takes the place of the parent's steps 5, 6, 8, 9,
   10 and 12, as far as they build the page Status, and of those that build a conversation, the search in it and its export.
   The design is locked by the operator, 2026-12-28: nothing in it is changed.
-  Version 4 adds one section to it, by the operator's order of 2026-12-29: the clock of the last 24 hours with the tiles of the
-  sessions, as the board Entrance-Dial draws them. That board was drawn on 2026-12-26 and no spec had named it, so it was missing.
-  It is built on a branch of its own, feat/631-dashboard-clock.
+  Version 4 adds one chart to its section Models, by the operator's order of 2026-12-29: which model wrote, and when, as a clock, from the
+  board Entrance-Dial; and "all" is everything that was captured (choice 4). It is built on a branch of its own, feat/631-dashboard-clock.
   This repository is public. No product's name, no turn's text and no personal figure stands in this file, and none goes into the code, a
   fixture, a commit or a pull request.
 -->
@@ -32,8 +31,8 @@
   <design state="locked 2026-12-28" page="/Users/calexander/.claude/projects/-Users-calexander-gryphon-SuperX/dashboard-samples/locked/running-now-2026-12-28.html" rows="live.js beside it, which fills it">
     <rule>The page built is that page: the same parts, order, words, sizes, colours and distances. Only numbers, names and times may differ. It is held beside it at the same width before it is shown. What cannot be the same is asked first.</rule>
     <part name="menu">At the left: the name, Status, and at the foot the state of capture and of the adapters. The other entries of the design, and the count of running sessions that stands on the entry Sessions, come with the screen that opens them (parent, no-dead-ends).</part>
-    <part name="head">Status; the range in words and "as of" with the time; the seven ranges; the two sizes of a token; the sixteen tabs of the element sections, which stay at the top, and of which the one in view is marked.</part>
-    <part name="the last 24 hours" from="version 4" board="Entrance-Dial, in the folder the parent's element boards names">The first section, above Warnings: the clock and its legend and the tiles, as that board has them. Its eight lights are not drawn again: they are among the twenty lamps under it.</part>
+    <part name="head">Status; the range in words and "as of" with the time; the seven ranges; the two sizes of a token; the fifteen tabs of the element sections, which stay at the top, and of which the one in view is marked.</part>
+    <part name="which model, when" from="version 4" board="Entrance-Dial, in the folder the parent's element boards names">In the section Models, under the picture of thirty days and its table: the clock of that board, its legend in the row of the title. The tiles and the eight lights of the board are not drawn: the sessions are in Running now, the lights among the twenty lamps.</part>
     <part name="table">The section Running now, as the locked page has it, with its foot: what ended in the last day.</part>
     <part name="the sections">Those of the element sections, as the sample the operator adopted draws them. The sample is private and stays out of this repository.</part>
     <part name="the conversation">The page of a conversation and the box of its export, as the design draws them: the element conversation.</part>
@@ -41,18 +40,16 @@
   </design>
 
   <sections order="of the tabs" of="the range chosen, but where another span is named" definitions="stats.rs of superx-mod-ui at 4dbd49c9, written again; what differs is in the element differs">
-    <s name="Last 24 hours" from="version 4" of="the last 24 hours, whatever the range" files="today/clock.rs, today/running.rs">
-      <def name="the clock">A face of 24 hours, midnight at the top, with the hours by the clock on the wall. From a circle outward, a bar for each quarter hour of the 24 hours before now: tokens written, by model, one on the other, the model that wrote the most innermost; the oldest dim, the newest bright. The longest bar, or the usual day where that is longer, reaches the outer circle. The lengths are as counted, whatever the switch of the two sizes says; a bar's hover has its time, its model and its tokens in both. Everything on the face is placed by the minute and by the clock of now: an answer with nothing new in it stays the same one, and on a day the clocks change no bar lies on another (choice 14).</def>
-      <def name="the usual day">A dashed line: for each hour of the day, the middle one of what was written in it on the 29 whole days before today, for a quarter of it.</def>
-      <def name="turns and stops">Inside the circle, a white tick for each turn of the operator and a longer red one for each time the operator stopped an agent. Antigravity's lines do not say a stop, and the hover of the number says so.</def>
-      <def name="now">A hand with a green dot that pulses, unless the system asks for less motion.</def>
-      <def name="the middle">Tokens written, in the size chosen, and under it how many usual days that is: against the middle one of the 29 whole days before today, in the size chosen. While that is nothing: "no usual day yet". When there is one and either of the two has no size: "not known in one size".</def>
-      <def name="the legend">Each model with its tokens written in the 24 hours, the most first; how many turns and how many stops; the usual day.</def>
-      <def name="the table">Behind a button under the clock, as the parent's element charts asks of every chart: a row for each model of each quarter hour, each hour of the usual day, each turn and each stop.</def>
-      <def name="the tiles">One for each session that runs, then for each that is paused, in the order they began: product, task, model and effort; a ring of its context; tokens written and the share of thinking; its working time and how long ago its last line was; its replies in each five minutes of the last two hours. A click opens its conversation. Without one, a sentence says so and when the last one ended.</def></s>
     <s name="Warnings">Twenty lamps, each good, to be looked at, bad or not known, with a click to the section that says more; how many are of each. Under them six numbers: running, most agents at once in at_once_secs, tokens written and messages in the last hour, how long ago the last line came, hours with a message.</s>
     <s name="Running now">The element columns.</s>
-    <s name="Models">The picture of the page Today: which model and effort, 30 days; behind it its table.</s>
+    <s name="Models" clock="from version 4, stats/clock.rs">The picture of the page Today: which model and effort, 30 days; behind it its table. Under them which model wrote when, in the range:
+      <def name="the clock">A face of 24 hours, midnight at the top, with the hours by the clock on the wall. From a circle outward, a bar for each quarter hour of the day: tokens written, by model, one on the other, the model that wrote the most innermost. Of a range of 24 hours or less it holds that range, back from now, the oldest dim, the newest bright. Of a longer one the days lie one on the other, so a bar is all that was written at that time of day. The longest bar, or the usual day where that is longer, reaches the outer circle. The lengths are as counted, whatever the switch of the two sizes says; a bar's hover has its time, its model and its tokens in both. Everything on the face is placed by the minute and by the clock of now: an answer with nothing new in it stays the same one, and on a day the clocks change no bar lies on another (choice 14).</def>
+      <def name="the usual day">A dashed line: for each hour of the day, the middle one of what was written in it on the 29 whole days before today, for a quarter of it; under a longer range, as many times that as the range has days.</def>
+      <def name="turns and stops">Inside the circle, a white tick for each turn of the operator and a longer red one for each time the operator stopped an agent. Under a range longer than a day one tick stands for all of its quarter hour, and its hover says how many. Antigravity's lines do not say a stop, and the hover of the number says so.</def>
+      <def name="now">A hand with a green dot that pulses, unless the system asks for less motion.</def>
+      <def name="the middle">Tokens written, in the size chosen, and under it how many usual days that is: against the middle one of the 29 whole days before today, in the size chosen; of a longer range, its average day against that one. While that is nothing: "no usual day yet". When there is one and either of the two has no size: "not known in one size".</def>
+      <def name="the legend">Each model with its tokens written in the range, the most first; how many turns and how many stops; the usual day.</def>
+      <def name="the table">Behind a button under the clock, as the parent's element charts asks of every chart: a row for each model of each quarter hour, each hour of the usual day, each turn and each stop.</def></s>
     <s name="Worth">The last weeks, four at first: lines that landed and stayed for a million tokens written, and what each model wrote. A landing of more than apart_lines lines is drawn apart and counts nowhere.</s>
     <s name="You">The picture of the page Today: the day against the usual one.</s>
     <s name="Tokens">Where the tokens of seven days went; every token of the range; what left this machine, with files read, attachments; the consumption of the page Today.</s>
@@ -103,13 +100,13 @@
     <d>The lines an Antigravity call puts in and takes out are read from its own fields, Content, Replacement and Target; that dashboard counts none.</d>
     <d>A session's rows are every row of the range. That dashboard stops at the newest 20,000 rows of all sessions.</d>
     <d>Context is a share of the model's own size, not of one size for all.</d>
-    <d>Every section counts both agents. What "all" is, is what the program holds: attr_dashboard_days.</d>
+    <d>Every section counts both agents. What "all" is, is what the program holds: everything that was captured, back to attr_dashboard_days days.</d>
     <d>The model comparison credits a landing by its task, not by the hour it was made in, and follows a file that was moved.</d>
     <d>Parts past the number of colours are drawn together as "the rest", so that nothing is left out.</d>
     <d>The model comparison is part of the one answer of the page, not an answer of its own at /api/compare as in the parent: it is of the same moment, and what is slow in it, git, is asked beside it.</d>
   </differs>
 
-  <range>newest, 1h, 6h, 24h, 7d, 30d, all. A span is counted back from the moment; newest is from the attr_dashboard_newest_rows-th newest message row of all sessions, counted as Msgs counts; 30d and all end at the window the program holds, attr_dashboard_days. A session that runs or is paused is in the table at every range; its numbers are those of the range.</range>
+  <range>newest, 1h, 6h, 24h, 7d, 30d, all. A span is counted back from the moment; newest is from the attr_dashboard_newest_rows-th newest message row of all sessions, counted as Msgs counts; all begins on the day of the first line there is, attr_dashboard_days days back at most. A session that runs or is paused is in the table at every range; its numbers are those of the range.</range>
 
   <http>
     <route path="/api/status" query="range">The answer, every section in it, JSON with its types written by ts-rs, computed once for each state of the facts and each range, 304 for one already held, 503 with how far while the first read goes on, 400 for a range that is none of the seven, 500 with what failed. Without a range: attr_dashboard_default_range.</route>
@@ -119,7 +116,7 @@
     <route path="/api/find" query="q=WORDS, session=AGENT/KEY, before=ROW, everything">The lines that hold the words, how many were looked through, and the row to look on from.</route>
     <route path="/api/session/AGENT/KEY/export" query="include, tools, form, only">The file, as it is made. 400 for a choice that is missing or none of its values; An export that nobody takes any more holds back no other: where the parent has one at a time, the calls of all take turns, one at a time.</route>
     <failed>Each of these answers 500 with what failed when the database refuses or does not answer: never an empty page.</failed>
-    <route path="/">The page Status. <also>/session/AGENT/KEY/talk: the page of a conversation.</also> <also>/today: the page Today. /api/today stays with it: the page Status asks it for the last 24 hours, Models, You, the flow of the tokens, Consumption and the work by product and task.</also></route>
+    <route path="/">The page Status. <also>/session/AGENT/KEY/talk: the page of a conversation.</also> <also>/today: the page Today. /api/today stays with it: the page Status asks it for the picture of Models, You, the flow of the tokens, Consumption and the work by product and task.</also></route>
   </http>
 
   <opens>A row of Running now, a session named in Deviations, Quality or Fleet, and one that ended in the last day open its conversation in this dashboard, at its newest line. "All sessions" opens the list in the dashboard of today, at attr_dashboard_sessions_at, until the screen that takes it.</opens>
@@ -210,7 +207,7 @@
     <prove n="16" of="search">Any letter case, letters that are longer in small ones; the newest first; full, at the end, and when its time is over, and on from there; one call for each batch.</prove>
     <prove n="17" of="export">Each kind of line and each choice, line for line; rows byte for byte; many batches, and how many rows each asks for; a call refused and one never answered in the middle; a second one while nobody takes the first; each reason a row is left out; every value of every kind of line is in the file, those of fields no one knows too.</prove>
     <prove n="18" of="the routes">Each status; a call that fails or hangs is an error, and the next question is answered; a file of no session is asked for twice.</prove>
-    <prove n="19" of="the last 24 hours">Which quarter hour a reply is of, at its first and last second, at the first moment of the clock and at now; the bars, the legend and the middle are one sum; the usual day hour by hour, today not among its days; how many usual days, in each size, a day without a token among them, none yet, and not known in one size; no bar for a reply without a token; the same clock through a minute in which nothing happens; ninety-six bars side by side on the days summer time begins and ends; which turns and stops have a tick, as many as the picture You counts; nothing captured.</prove>
+    <prove n="19" of="the clock">Each range has its own tokens and says which it is; a range of more than a day lays its days one on the other and is measured by a day of it; which quarter hour a reply is of, at its first and last second, at the first moment of the clock and at now; the bars, the legend and the middle are one sum; the usual day hour by hour, today not among its days; how many usual days, in each size, a day without a token among them, none yet, and not known in one size; no bar for a reply without a token; the same clock through a minute in which nothing happens; ninety-six bars side by side on the days summer time begins and ends; which turns and stops have a tick, as many as the picture You counts; nothing captured.</prove>
     <not-tested>The page's drawing: it is held beside the locked page by pictures. What an answer takes at a hundred times the volume. The live database.</not-tested>
   </tests>
 
@@ -222,7 +219,7 @@
     <choice n="1">The page Today moves to /today, unchanged but for its menu, which leads to Sessions, and without a link.</choice>
     <choice n="2">The lines of a conversation scroll in a box of their own, so that its head and strip stay in view.</choice>
     <choice n="3">The design has the count of running sessions on the menu entry Sessions, so it comes with that entry.</choice>
-    <choice n="4">The calendar and the totals of "all held" are of attr_dashboard_days days, where the dashboard of today counts everything ever captured.</choice>
+    <choice n="4" changed="version 4">The calendar and the totals of "all held" count everything ever captured, as the old dashboard did. Until version 4 they counted 30 days; the operator ordered the rest back.</choice>
     <choice n="5">A model is compared only by turns that went into landings: one with a single large landing would lead what lasts.</choice>
     <choice n="6">"← Status" stands where the design has "← All sessions", and the link to the session's numbers is missing: both come with those screens.</choice>
     <choice n="7">The signs of the legend are switches; the design has them as a legend alone.</choice>
@@ -230,8 +227,8 @@
     <choice n="9">An export writes a line that repeats another once more, where that of today names it as unchanged: it holds every row.</choice>
     <choice n="10">futures-util, which the workspace's lock file held already, is named by this crate, for the stream of an export. No package is added.</choice>
     <choice n="11" from="version 4">The usual day of the clock is made of whole days, as every other usual day of the page. The board's sample made it of spans of 24 hours that end at this time of day.</choice>
-    <choice n="12" from="version 4">The clock is at the top of the page, above Warnings, and the table Running now stays where it is: a running session has its tile and its row.</choice>
-    <choice n="13" from="version 4">The clock always shows 24 hours, as its face does: the buttons of the range do not change it.</choice>
+    <choice n="12" from="version 4">The clock is in the section Models: it says which model wrote, and when. The operator would not have it at the top of the page.</choice>
+    <choice n="13" from="version 4">The clock follows the buttons of the range, by the operator's order. Of a range longer than a day its middle says the tokens of the whole range, and compares the average day of it with the usual one.</choice>
     <choice n="14" from="version 4">On a day the clocks change, what was before the change stands on the face an hour from where the clock on the wall had it, and its hover says the time that clock showed. The other way: each by its own clock, and an hour of bars on top of another's, or an hour of the face empty.</choice>
   </choices>
 

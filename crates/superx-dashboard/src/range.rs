@@ -88,7 +88,10 @@ impl Range {
             Self::Day => "last 24 hours".to_string(),
             Self::Week => "last 7 days".to_string(),
             Self::Month => "last 30 days".to_string(),
-            Self::All => format!("all {} days", work.params.days),
+            Self::All => {
+                let since = work.zone.day(work.from).format("%-d %B %Y");
+                format!("{}, since {since}", all(work))
+            }
         }
     }
 
@@ -101,6 +104,15 @@ impl Range {
             (_, None) => None,
         };
         from.map_or(work.from, |from| from.max(work.from))
+    }
+}
+
+/// All that is held, in words: `all 30 days`.
+#[must_use]
+pub fn all(work: &Work<'_>) -> String {
+    match work.days() {
+        ..=1 => "the first day".to_string(),
+        days => format!("all {days} days"),
     }
 }
 
