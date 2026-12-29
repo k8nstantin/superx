@@ -129,8 +129,8 @@ impl Reader {
     pub async fn texts(&self, lines: Lines, ids: &[Uuid]) -> Result<Vec<LineText>>;             // at most read_items, else an error
     pub async fn sessions(&self, after: Uuid) -> Result<Vec<NamedSession>>;                     // every page, to the last row
 }]]></file>
-    <query of="heads, message">SELECT id, valid_from AS at, string::len(raw_text ?? &lt;string&gt; $this) AS chars FROM type::record('message', $after>..) LIMIT $limit</query>
-    <query of="heads, event">SELECT id, valid_from AS at, lifecycle_event AS event, payload.kind AS kind, string::len(payload.raw_text ?? &lt;string&gt; (payload ?? '')) AS chars FROM type::record('telemetry_stream', $after>..) LIMIT $limit</query>
+    <query of="heads, message">SELECT id, string::len(raw_text ?? &lt;string&gt; $this) AS chars, valid_from AS at FROM type::record('message', $after>..) LIMIT $limit</query>
+    <query of="heads, event">SELECT id, string::len(payload.raw_text ?? &lt;string&gt; (payload ?? '')) AS chars, valid_from AS at, lifecycle_event AS event, payload.kind AS kind FROM type::record('telemetry_stream', $after>..) LIMIT $limit</query>
     <query of="texts, message">SELECT id, session, role, raw_text AS text, IF type::is_string(raw_text) THEN NONE ELSE { content: content, raw: raw, seq: seq, emitted_at: emitted_at } END AS instead FROM $ids LIMIT $limit</query>
     <query of="texts, event">SELECT id, lifecycle_event AS event, subject AS session, payload.session AS key, payload.kind AS kind, payload.raw_text AS text, IF type::is_string(payload.raw_text) THEN NONE ELSE payload END AS instead FROM $ids LIMIT $limit</query>
     <query of="sessions">SELECT id, target AS entity, payload.name AS name FROM type::record('state_ledger', $after>..) WHERE type = $attribute LIMIT $limit</query>
