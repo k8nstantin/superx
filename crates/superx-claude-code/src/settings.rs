@@ -1,6 +1,7 @@
 //! `param`: what one of the adapter's parameters is, and setting it. The
-//! running adapter reads them itself at the start of each pass, so a value set here needs no
-//! restart.
+//! running adapter reads them itself at the start of each pass, so a value set
+//! here needs no restart.
+//! Written from `superx-antigravity`'s `settings.rs` on 2026-12-29.
 //!
 //! A value of the wrong shape is refused before it is written: nothing that
 //! would run on a fallback, or stop capture, is ever set from here.

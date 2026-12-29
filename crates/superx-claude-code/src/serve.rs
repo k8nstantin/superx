@@ -142,8 +142,9 @@ async fn run_until(instance: &Instance, mut stop: watch::Receiver<bool>) -> Resu
     Ok(())
 }
 
-/// Registered and starting, active, and its pid file written: none when a stop came first. However it ends without
-/// running, the registry is told when the adapter's entity is known.
+/// Registered and starting, active, and its pid file written: none when a stop
+/// came first. However it ends without running, the registry is told when the
+/// adapter's entity is known.
 ///
 /// # Errors
 ///

@@ -1,4 +1,4 @@
-//! The SuperX instance this executable belongs to, the connection from
+//! The SuperX instance this executable belongs to: the connection from
 //! `<home>/params/superx.json`, the service password from
 //! `SUPERX_KERNEL_PASSWORD` or the credentials file beside the datastore. It
 //! reads them and never writes there. What is its own (its pid file, its lock,
@@ -75,7 +75,8 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Read the instance at `home`. A missing params file is the fallbacks, an unreadable one is an error.
+    /// Read the instance at `home`. A missing params file is the fallbacks, an
+    /// unreadable one is an error.
     ///
     /// # Errors
     ///

@@ -104,8 +104,7 @@ fn start_without_a_database_says_so_and_status_needs_none() {
 }
 
 /// A parameter is its fallback until it is set, and what was set after; the
-/// switch is one of them. A new start of the
-/// adapter reads what was set.
+/// switch is one of them. A new start of the adapter reads what was set.
 #[tokio::test]
 async fn a_parameter_is_shown_then_set_then_shown_as_set() {
     let rig = Rig::in_memory().await;
